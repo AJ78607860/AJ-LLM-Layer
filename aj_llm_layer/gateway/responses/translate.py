@@ -166,8 +166,7 @@ def anthropic_request(model: str, instructions: str | None, convo: Conversation,
         choice = _anthropic_tool_choice(req.get("tool_choice"))
         if choice:
             body["tool_choice"] = choice
-    if req.get("temperature") is not None:
-        body["temperature"] = min(float(req["temperature"]), 1.0)
+    # temperature/top_p are accepted from the caller but never forwarded: current Claude models reject them (HTTP 400).
     return body
 
 

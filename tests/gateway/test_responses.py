@@ -93,7 +93,7 @@ def test_anthropic_translation_of_tool_loop():
                              {"tools": TOOLS + [{"type": "web_search"}], "tool_choice": "required",
                               "max_output_tokens": 300, "temperature": 1.5, "text": {"format": {"type": "json_object"}}})
     assert body["system"].startswith("You are AJ.") and "JSON" in body["system"]
-    assert body["max_tokens"] == 300 and body["temperature"] == 1.0 and body["tool_choice"] == {"type": "any"}
+    assert body["max_tokens"] == 300 and "temperature" not in body and body["tool_choice"] == {"type": "any"}
     assert body["tools"][0]["input_schema"]["required"] == ["city"]
     assert body["tools"][1]["type"] == "web_search_20250305"
     roles = [m["role"] for m in body["messages"]]
