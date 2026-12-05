@@ -53,7 +53,7 @@ class AnthropicProvider:
                       "messages": _merge_turns(request)}
         if system:
             body["system"] = system
-        # No temperature/top_p/top_k: current Claude models (and API version 2026-10-21) reject sampling parameters
+        # No temperature/top_p/top_k: current Claude models reject sampling parameters
         # with HTTP 400 invalid_request_error, which made every Anthropic call fail as bad_request on staging.
         payload = post_json(self._client, NAME, self._url,
                             headers={"x-api-key": self._key, "anthropic-version": API_VERSION},

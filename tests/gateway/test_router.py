@@ -105,9 +105,22 @@ def test_two_transient_errors_then_fallback():
 @pytest.mark.parametrize("kind", [ErrorKind.BAD_REQUEST, ErrorKind.REFUSED])
 def test_bad_request_and_refusal_do_not_fall_back(kind):
     gw, fakes = make(openai=[kind])
+    if kind is ErrorKind.BAD_REQUEST:
+        # A 400 is often model-specific (e.g. Claude rejecting a parameter): the next PROVIDER gets the request.
+        out = gw.complete(req(data_class="non_personal"))
+        assert out.provider == "anthropic" and fakes["anthropic"].calls
+        return
     with pytest.raises(GatewayError) as exc:
         gw.complete(req(data_class="non_personal"))
     assert exc.value.kind is kind and fakes["anthropic"].calls == []
+
+
+def test_bad_request_everywhere_still_fails_and_skips_same_provider_models():
+    gw, fakes = make(openai=[ErrorKind.BAD_REQUEST], anthropic=[ErrorKind.BAD_REQUEST])
+    with pytest.raises(GatewayError) as exc:
+        gw.complete(req(data_class="non_personal"))
+    assert exc.value.kind is ErrorKind.BAD_REQUEST
+    assert len(fakes["openai"].calls) == 1 and len(fakes["anthropic"].calls) == 1
 
 
 def test_all_fail_raises_with_trail():
