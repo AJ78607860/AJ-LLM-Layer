@@ -139,15 +139,17 @@ def _anthropic_tools(tools: list) -> list[dict]:
 
 
 def _anthropic_tool_choice(choice):
+    """(tool_choice for Anthropic, extra system instruction). Current Claude models reject the forced types
+    ``any`` and ``tool`` with HTTP 400, so a forced choice is sent as ``auto`` plus an explicit instruction."""
     if choice in (None, "auto"):
-        return None
+        return None, None
     if choice == "none":
-        return {"type": "none"}
+        return {"type": "none"}, None
     if choice == "required":
-        return {"type": "any"}
+        return {"type": "auto"}, "You must answer by calling one of the provided tools."
     if isinstance(choice, dict) and choice.get("type") == "function" and choice.get("name"):
-        return {"type": "tool", "name": choice["name"]}
-    return None
+        return {"type": "auto"}, f"You must answer by calling the tool named {choice['name']}."
+    return None, None
 
 
 def anthropic_request(model: str, instructions: str | None, convo: Conversation, req: dict) -> dict:
@@ -163,11 +165,12 @@ def anthropic_request(model: str, instructions: str | None, convo: Conversation,
     tools = _anthropic_tools(req.get("tools"))
     if tools:
         body["tools"] = tools
-        choice = _anthropic_tool_choice(req.get("tool_choice"))
+        choice, must = _anthropic_tool_choice(req.get("tool_choice"))
         if choice:
             body["tool_choice"] = choice
-    if req.get("temperature") is not None:
-        body["temperature"] = min(float(req["temperature"]), 1.0)
+        if must:
+            body["system"] = (body.get("system", "") + "\n\n" + must).strip()
+    # temperature/top_p are accepted from the caller but never forwarded: current Claude models reject them (HTTP 400).
     return body
 
 

@@ -105,9 +105,22 @@ def test_two_transient_errors_then_fallback():
 @pytest.mark.parametrize("kind", [ErrorKind.BAD_REQUEST, ErrorKind.REFUSED])
 def test_bad_request_and_refusal_do_not_fall_back(kind):
     gw, fakes = make(openai=[kind])
+    if kind is ErrorKind.BAD_REQUEST:
+        # A 400 is often model-specific (e.g. Claude rejecting a parameter): the next PROVIDER gets the request.
+        out = gw.complete(req(data_class="non_personal"))
+        assert out.provider == "anthropic" and fakes["anthropic"].calls
+        return
     with pytest.raises(GatewayError) as exc:
         gw.complete(req(data_class="non_personal"))
     assert exc.value.kind is kind and fakes["anthropic"].calls == []
+
+
+def test_bad_request_everywhere_still_fails_and_skips_same_provider_models():
+    gw, fakes = make(openai=[ErrorKind.BAD_REQUEST], anthropic=[ErrorKind.BAD_REQUEST])
+    with pytest.raises(GatewayError) as exc:
+        gw.complete(req(data_class="non_personal"))
+    assert exc.value.kind is ErrorKind.BAD_REQUEST
+    assert len(fakes["openai"].calls) == 1 and len(fakes["anthropic"].calls) == 1
 
 
 def test_all_fail_raises_with_trail():
@@ -178,3 +191,14 @@ def test_request_defaults_to_personal_and_validates():
         req(purpose="Has Spaces")
     with pytest.raises(ValueError):
         CompletionRequest(messages=(Message(role="user", content="x"),), unknown_field=1)
+
+
+def test_routed_400_skips_that_providers_other_models():
+    """Routed mode can list several models per provider: after a 400, the provider's other models are skipped."""
+    gw, fakes = make({"AJ_LLM_SELECTION": "routed"}, openai=[ErrorKind.BAD_REQUEST] * 9,
+                     anthropic=[ErrorKind.BAD_REQUEST] * 9)
+    with pytest.raises(GatewayError) as exc:
+        gw.complete(req(data_class="non_personal", tier="fast"))
+    assert exc.value.kind is ErrorKind.BAD_REQUEST
+    assert len(fakes["openai"].calls) == 1 and len(fakes["anthropic"].calls) == 1
+    assert any(a.outcome == "skipped:bad_request" for a in exc.value.attempts)

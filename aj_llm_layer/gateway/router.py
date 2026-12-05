@@ -137,9 +137,13 @@ class Gateway:
         escalate_above: str | None = None      # tier of that answer; only stronger tiers next
         tier_of = {m.id: m.tier for m in self.catalog.models}
         rank = {"fast": 0, "standard": 1, "smart": 2}
+        rejected: set[str] = set()   # providers that answered 400: try a different provider, not their other models
         for cand in candidates:
             name, model = cand.provider, cand.model
             if escalate_above is not None and rank.get(tier_of.get(model, ""), -1) <= rank[escalate_above]:
+                continue
+            if name in rejected:
+                attempts.append(Attempt(provider=name, model=model, outcome="skipped:bad_request"))
                 continue
             blocked = self.health.blocked(name)
             if blocked:
@@ -197,8 +201,14 @@ class Gateway:
                     break
                 self._log(app, request, result.attempts, "ok", result)
                 return result
+            if last is not None and last.kind is ErrorKind.BAD_REQUEST and attempts and attempts[-1].provider == name \
+                    and attempts[-1].outcome == ErrorKind.BAD_REQUEST.value:
+                # A 400 is often a model-specific limit (an unsupported parameter or tool_choice): another provider
+                # may well accept the same request, so move on rather than fail the user.
+                rejected.add(name)
+                continue
             if last is not None and last.kind not in FALLBACK_KINDS and escalate_above is None:
-                break  # bad request / refusal: another model won't help
+                break  # refusal: another model won't help
         if held is not None:
             held = held.model_copy(update={"attempts": tuple(attempts),
                                            "cost_usd": None if spent is None else round(spent, 8)})

@@ -123,8 +123,12 @@ class ResponsesService:
 
         started = time.monotonic()
         last: ProviderError | None = None
+        rejected: set[str] = set()   # providers that answered 400: try a different provider, not their other models
         for cand in candidates:
             name, model = cand.provider, cand.model
+            if name in rejected:
+                attempts.append(Attempt(provider=name, model=model, outcome="skipped:bad_request"))
+                continue
             left = REQUEST_BUDGET - (time.monotonic() - started)
             if left < 5:
                 attempts.append(Attempt(provider=name, model=model, outcome="skipped:time_budget"))
@@ -194,6 +198,10 @@ class ResponsesService:
                                  "fallback_used": fallback, "understanding": understanding,
                                  "attempts": [a.model_dump() for a in attempts]},
                 }
+            if last is not None and last.kind is ErrorKind.BAD_REQUEST and attempts and attempts[-1].provider == name \
+                    and attempts[-1].outcome == ErrorKind.BAD_REQUEST.value:
+                rejected.add(name)   # model-specific 400: another provider may accept the same request
+                continue
             if last is not None and last.kind not in FALLBACK_KINDS:
                 break
         kind = last.kind if last else self._skip_kind(attempts)

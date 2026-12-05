@@ -91,9 +91,10 @@ def test_anthropic_translation_of_tool_loop():
     ])
     body = anthropic_request("claude-x", "You are AJ.", convo,
                              {"tools": TOOLS + [{"type": "web_search"}], "tool_choice": "required",
-                              "max_output_tokens": 300, "temperature": 1.5, "text": {"format": {"type": "json_object"}}})
+                              "max_output_tokens": 300, "temperature": 1.5, "top_p": 0.5, "text": {"format": {"type": "json_object"}}})
     assert body["system"].startswith("You are AJ.") and "JSON" in body["system"]
-    assert body["max_tokens"] == 300 and body["temperature"] == 1.0 and body["tool_choice"] == {"type": "any"}
+    assert body["max_tokens"] == 300 and "temperature" not in body and "top_p" not in body
+    assert body["tool_choice"] == {"type": "auto"} and "must answer by calling one of the provided tools" in body["system"]  # any/tool are rejected (400)
     assert body["tools"][0]["input_schema"]["required"] == ["city"]
     assert body["tools"][1]["type"] == "web_search_20250305"
     roles = [m["role"] for m in body["messages"]]
@@ -282,3 +283,17 @@ def test_time_budget_keeps_fallback_inside_the_callers_wait(monkeypatch):
     assert exc.value.status == 504
     assert all(t <= svc_mod.ATTEMPT_TIMEOUT for t in seen) and len(seen) <= 3
     assert any(a.outcome == "skipped:time_budget" for a in exc.value.attempts)
+
+
+def test_a_400_from_one_provider_moves_to_the_other():
+    """Claude rejecting a request (e.g. an unsupported field) must not fail AJ's chat when OpenAI can answer it."""
+    gw, _ = build(ALL, anthropic=[ErrorKind.BAD_REQUEST] * 9)
+    out = ResponsesService(gw).respond({"model": "claude-opus-5-5", "input": "hi"}, app="aj")
+    assert out["aj_layer"]["provider"] == "openai"
+    assert any(a["outcome"] == "bad_request" and a["provider"] == "anthropic" for a in out["aj_layer"]["attempts"])
+
+
+def test_named_tool_choice_is_auto_plus_instruction_for_anthropic():
+    from aj_llm_layer.gateway.responses.translate import _anthropic_tool_choice
+    choice, must = _anthropic_tool_choice({"type": "function", "name": "get_weather"})
+    assert choice == {"type": "auto"} and "get_weather" in must
