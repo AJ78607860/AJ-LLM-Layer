@@ -291,3 +291,9 @@ def test_a_400_from_one_provider_moves_to_the_other():
     out = ResponsesService(gw).respond({"model": "claude-opus-5-5", "input": "hi"}, app="aj")
     assert out["aj_layer"]["provider"] == "openai"
     assert any(a["outcome"] == "bad_request" and a["provider"] == "anthropic" for a in out["aj_layer"]["attempts"])
+
+
+def test_named_tool_choice_is_auto_plus_instruction_for_anthropic():
+    from aj_llm_layer.gateway.responses.translate import _anthropic_tool_choice
+    choice, must = _anthropic_tool_choice({"type": "function", "name": "get_weather"})
+    assert choice == {"type": "auto"} and "get_weather" in must

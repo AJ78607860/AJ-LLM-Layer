@@ -191,3 +191,14 @@ def test_request_defaults_to_personal_and_validates():
         req(purpose="Has Spaces")
     with pytest.raises(ValueError):
         CompletionRequest(messages=(Message(role="user", content="x"),), unknown_field=1)
+
+
+def test_routed_400_skips_that_providers_other_models():
+    """Routed mode can list several models per provider: after a 400, the provider's other models are skipped."""
+    gw, fakes = make({"AJ_LLM_SELECTION": "routed"}, openai=[ErrorKind.BAD_REQUEST] * 9,
+                     anthropic=[ErrorKind.BAD_REQUEST] * 9)
+    with pytest.raises(GatewayError) as exc:
+        gw.complete(req(data_class="non_personal", tier="fast"))
+    assert exc.value.kind is ErrorKind.BAD_REQUEST
+    assert len(fakes["openai"].calls) == 1 and len(fakes["anthropic"].calls) == 1
+    assert any(a.outcome == "skipped:bad_request" for a in exc.value.attempts)
