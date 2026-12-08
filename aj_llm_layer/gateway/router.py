@@ -254,7 +254,7 @@ class Gateway:
         if price:
             return round((usage.input_tokens * price[0] + usage.output_tokens * price[1]) / 1_000_000, 8)
         entry = self.catalog.get(model)
-        return entry.cost(usage.input_tokens, usage.output_tokens) if entry else None
+        return entry.cost(usage.input_tokens, usage.output_tokens, usage.cached_tokens) if entry else None
 
     def status(self) -> dict:
         status = self.config.status()

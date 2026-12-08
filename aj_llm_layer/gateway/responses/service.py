@@ -176,9 +176,10 @@ class ResponsesService:
                                for c in i.get("content") or [] if isinstance(c, dict)
                                and c.get("type") == "output_text")
                 log.info("llm_responses app=%s family=%s tier=%s provider=%s model=%s selection=%s latency_ms=%d "
-                         "in_tokens=%d out_tokens=%d tool_calls=%d chained=%s fallback=%s attempts=%s",
+                         "in_tokens=%d cached_tokens=%d out_tokens=%d tool_calls=%d chained=%s fallback=%s attempts=%s",
                          app, request.task_family, request.tier, name, model, cand.selection,
-                         int((time.monotonic() - started) * 1000), usage["input_tokens"], usage["output_tokens"],
+                         int((time.monotonic() - started) * 1000), usage["input_tokens"], usage.get("cached_tokens", 0),
+                         usage["output_tokens"],
                          sum(1 for i in output if i.get("type") == "function_call"), previous is not None, fallback,
                          ",".join(f"{a.provider}/{a.model}:{a.outcome}" for a in attempts))
                 return {
@@ -186,7 +187,7 @@ class ResponsesService:
                     "model": model, "output": output, "output_text": text,
                     "usage": {"input_tokens": usage["input_tokens"], "output_tokens": usage["output_tokens"],
                               "total_tokens": usage["input_tokens"] + usage["output_tokens"],
-                              "input_tokens_details": {"cached_tokens": 0},
+                              "input_tokens_details": {"cached_tokens": usage.get("cached_tokens", 0)},
                               "output_tokens_details": {"reasoning_tokens": 0}},
                     "instructions": instructions, "tools": tools, "tool_choice": body.get("tool_choice", "auto"),
                     "parallel_tool_calls": bool(body.get("parallel_tool_calls", True)),

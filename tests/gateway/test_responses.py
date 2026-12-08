@@ -9,7 +9,7 @@ from aj_llm_layer.gateway import ErrorKind, Gateway, ProviderError, SelectorSett
 from aj_llm_layer.gateway import http as gateway_http
 from aj_llm_layer.gateway.responses import ResponseStore, ResponsesService, UnsupportedInput, parse_input
 from aj_llm_layer.gateway.responses.items import Call, Image, Msg, Result, Text
-from aj_llm_layer.gateway.responses.translate import anthropic_output, anthropic_request, can_serve
+from aj_llm_layer.gateway.responses.translate import anthropic_output, anthropic_request, can_serve, openai_output
 
 from .test_router import Clock
 from .test_selection import Rng
@@ -92,16 +92,18 @@ def test_anthropic_translation_of_tool_loop():
     body = anthropic_request("claude-x", "You are AJ.", convo,
                              {"tools": TOOLS + [{"type": "web_search"}], "tool_choice": "required",
                               "max_output_tokens": 300, "temperature": 1.5, "top_p": 0.5, "text": {"format": {"type": "json_object"}}})
-    assert body["system"].startswith("You are AJ.") and "JSON" in body["system"]
+    system = "".join(b["text"] for b in body["system"])
+    assert system.startswith("You are AJ.") and "JSON" in system
     assert body["max_tokens"] == 300 and "temperature" not in body and "top_p" not in body
-    assert body["tool_choice"] == {"type": "auto"} and "must answer by calling one of the provided tools" in body["system"]  # any/tool are rejected (400)
+    assert body["tool_choice"] == {"type": "auto"} and "must answer by calling one of the provided tools" in system  # any/tool are rejected (400)
     assert body["tools"][0]["input_schema"]["required"] == ["city"]
     assert body["tools"][1]["type"] == "web_search_20250305"
     roles = [m["role"] for m in body["messages"]]
     assert roles == ["user", "assistant", "user"]
     assert body["messages"][1]["content"][0] == {"type": "tool_use", "id": "c1", "name": "get_weather",
                                                  "input": {"city": "Leeds"}}
-    assert body["messages"][2]["content"][0] == {"type": "tool_result", "tool_use_id": "c1", "content": "sunny"}
+    assert body["messages"][2]["content"][0] == {"type": "tool_result", "tool_use_id": "c1", "content": "sunny",
+                                                 "cache_control": {"type": "ephemeral"}}   # the newest block
 
 
 def test_anthropic_reply_becomes_responses_items():
@@ -112,7 +114,7 @@ def test_anthropic_reply_becomes_responses_items():
     assert items[0]["type"] == "message" and items[0]["content"][0]["text"] == "Checking"
     assert items[1]["type"] == "function_call" and items[1]["call_id"] == "toolu_9"
     assert json.loads(items[1]["arguments"]) == {"city": "York"}
-    assert usage == {"input_tokens": 7, "output_tokens": 3} and status == "completed"
+    assert usage == {"input_tokens": 7, "output_tokens": 3, "cached_tokens": 0} and status == "completed"
 
 
 def test_anthropic_cannot_take_openai_only_tools_or_non_https_images():
@@ -297,3 +299,50 @@ def test_named_tool_choice_is_auto_plus_instruction_for_anthropic():
     from aj_llm_layer.gateway.responses.translate import _anthropic_tool_choice
     choice, must = _anthropic_tool_choice({"type": "function", "name": "get_weather"})
     assert choice == {"type": "auto"} and "get_weather" in must
+
+
+# ----------------------------------------------------------------------------- prompt caching (AJ prod 8 Dec: 0 cached)
+AJ_PROMPT = "You are AJ. Rules that never change.\n\n--- CONTEXT FOR THIS USER AND THIS REQUEST ---\nCURRENT DATE AND TIME: Tue"
+
+
+def test_anthropic_caches_the_stable_prompt_and_not_the_per_request_context():
+    convo = parse_input([{"role": "user", "content": "hi"}])
+    body = anthropic_request("claude-x", AJ_PROMPT, convo, {"tools": TOOLS})
+    first, second = body["system"]
+    assert first["text"] == "You are AJ. Rules that never change.\n\n" and first["cache_control"] == {"type": "ephemeral"}
+    assert second["text"].startswith("--- CONTEXT FOR THIS USER") and "cache_control" not in second
+    assert body["messages"][-1]["content"][-1]["cache_control"] == {"type": "ephemeral"}
+
+
+def test_the_next_call_of_a_tool_loop_repeats_the_cached_prefix_exactly():
+    first = parse_input([{"role": "user", "content": "weather in Leeds?"}])
+    loop = parse_input([
+        {"role": "user", "content": "weather in Leeds?"},
+        {"type": "function_call", "call_id": "c1", "name": "get_weather", "arguments": '{"city":"Leeds"}'},
+        {"type": "function_call_output", "call_id": "c1", "output": "sunny"},
+    ])
+    a = anthropic_request("claude-x", AJ_PROMPT, first, {"tools": TOOLS})
+    b = anthropic_request("claude-x", AJ_PROMPT, loop, {"tools": TOOLS})
+    assert a["tools"] == b["tools"] and a["system"] == b["system"]
+    assert b["messages"][-1]["content"][-1]["type"] == "tool_result"
+    assert b["messages"][-1]["content"][-1]["cache_control"] == {"type": "ephemeral"}
+
+
+def test_a_prompt_without_the_context_marker_is_cached_whole():
+    body = anthropic_request("claude-x", "Plain system prompt.", parse_input([{"role": "user", "content": "x"}]), {})
+    assert body["system"] == [{"type": "text", "text": "Plain system prompt.", "cache_control": {"type": "ephemeral"}}]
+
+
+def test_anthropic_cache_reads_are_reported_as_cached_input_tokens():
+    payload = {"content": [{"type": "text", "text": "ok"}], "stop_reason": "end_turn",
+               "usage": {"input_tokens": 200, "cache_read_input_tokens": 9000, "cache_creation_input_tokens": 1000,
+                         "output_tokens": 50}}
+    _, usage, _ = anthropic_output(payload)
+    assert usage == {"input_tokens": 10200, "output_tokens": 50, "cached_tokens": 9000}
+
+
+def test_openai_cached_tokens_are_passed_through():
+    payload = {"output": [], "status": "completed",
+               "usage": {"input_tokens": 5000, "output_tokens": 20, "input_tokens_details": {"cached_tokens": 4096}}}
+    _, usage, _ = openai_output(payload)
+    assert usage["cached_tokens"] == 4096 and usage["input_tokens"] == 5000
