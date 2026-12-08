@@ -78,8 +78,10 @@ def openai_output(payload: dict) -> tuple[list[dict], dict, str]:
     """-> (output items, usage {input_tokens, output_tokens}, status)."""
     items = [i for i in (payload.get("output") or []) if isinstance(i, dict) and i.get("type") != "reasoning"]
     usage = payload.get("usage") or {}
+    details = usage.get("input_tokens_details") if isinstance(usage.get("input_tokens_details"), dict) else {}
     return items, {"input_tokens": int(usage.get("input_tokens") or 0),
-                   "output_tokens": int(usage.get("output_tokens") or 0)}, str(payload.get("status") or "completed")
+                   "output_tokens": int(usage.get("output_tokens") or 0),
+                   "cached_tokens": int(details.get("cached_tokens") or 0)}, str(payload.get("status") or "completed")
 
 
 # ------------------------------------------------------------- Anthropic ----
@@ -152,6 +154,32 @@ def _anthropic_tool_choice(choice):
     return None, None
 
 
+# Prompt caching (Anthropic). AJ keeps everything that changes per request below this line (ADR-033), so the text
+# above it - with the tools, which Anthropic puts first - is the same from one call to the next and is cached.
+CONTEXT_MARKER = "--- CONTEXT FOR THIS USER AND THIS REQUEST ---"
+_EPHEMERAL = {"type": "ephemeral"}
+
+
+def _system_blocks(system: list[str]) -> list[dict]:
+    """The system prompt as text blocks, with one cache breakpoint after its stable part: before AJ's per-request
+    CONTEXT section when it is there, else after the whole prompt (a tool loop's next call repeats it exactly)."""
+    text = "\n\n".join(system)
+    head, marker, tail = text.partition(CONTEXT_MARKER)
+    if marker and head.strip():
+        return [{"type": "text", "text": head, "cache_control": dict(_EPHEMERAL)},
+                {"type": "text", "text": marker + tail}]
+    return [{"type": "text", "text": text, "cache_control": dict(_EPHEMERAL)}]
+
+
+def _cache_last_message(messages: list[dict]) -> None:
+    """A second breakpoint on the newest block: the next call of the same tool loop re-reads the conversation so
+    far from the cache instead of paying for it again (Anthropic allows up to 4 breakpoints)."""
+    if messages and messages[-1].get("content"):
+        block = messages[-1]["content"][-1]
+        if isinstance(block, dict) and block.get("type") in {"text", "tool_result", "image"}:
+            block["cache_control"] = dict(_EPHEMERAL)
+
+
 def anthropic_request(model: str, instructions: str | None, convo: Conversation, req: dict) -> dict:
     system, messages = _anthropic_messages(convo)
     if instructions:
@@ -160,8 +188,6 @@ def anthropic_request(model: str, instructions: str | None, convo: Conversation,
         system.append("Respond with a single valid JSON object and nothing else.")
     body = {"model": model, "messages": messages,
             "max_tokens": int(req.get("max_output_tokens") or 4096)}
-    if system:
-        body["system"] = "\n\n".join(system)
     tools = _anthropic_tools(req.get("tools"))
     if tools:
         body["tools"] = tools
@@ -169,7 +195,10 @@ def anthropic_request(model: str, instructions: str | None, convo: Conversation,
         if choice:
             body["tool_choice"] = choice
         if must:
-            body["system"] = (body.get("system", "") + "\n\n" + must).strip()
+            system.append(must)
+    if system:
+        body["system"] = _system_blocks(system)
+    _cache_last_message(messages)
     # temperature/top_p are accepted from the caller but never forwarded: current Claude models reject them (HTTP 400).
     return body
 
@@ -193,8 +222,11 @@ def anthropic_output(payload: dict) -> tuple[list[dict], dict, str]:
     usage = payload.get("usage") or {}
     stop = payload.get("stop_reason")
     status = "incomplete" if stop == "max_tokens" else "completed"
-    return items, {"input_tokens": int(usage.get("input_tokens") or 0),
-                   "output_tokens": int(usage.get("output_tokens") or 0)}, status
+    # Anthropic's input_tokens leaves out cache reads and writes; AJ (like OpenAI) counts every input token.
+    read = int(usage.get("cache_read_input_tokens") or 0)
+    written = int(usage.get("cache_creation_input_tokens") or 0)
+    return items, {"input_tokens": int(usage.get("input_tokens") or 0) + read + written,
+                   "output_tokens": int(usage.get("output_tokens") or 0), "cached_tokens": read}, status
 
 
 def items_to_conversation(items: list[dict]) -> list:

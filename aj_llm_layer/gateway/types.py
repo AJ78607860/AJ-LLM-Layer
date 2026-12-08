@@ -71,8 +71,9 @@ class CompletionRequest(_Strict):
 
 
 class Usage(_Strict):
-    input_tokens: int = 0
+    input_tokens: int = 0          # every input token, cached reads included (as OpenAI reports it)
     output_tokens: int = 0
+    cached_tokens: int = 0         # the part of input_tokens served from the provider's prompt cache
 
 
 class Attempt(_Strict):
