@@ -23,7 +23,7 @@ import json
 import logging
 import os
 import time
-from typing import Callable
+from typing import Callable, Iterator
 
 import httpx
 
@@ -34,7 +34,8 @@ from .evidence import EvidenceLedger
 from .health import MemoryStore, ProviderHealth, build_store
 from .providers import AnthropicProvider, OpenAIProvider, Provider
 from .selector import Candidate, Selector, SelectorSettings
-from .types import Attempt, CompletionRequest, CompletionResult
+from .providers.base import Delta
+from .types import Attempt, CompletionRequest, CompletionResult, StreamEvent, ToolCall
 from .understand import resolve
 
 log = logging.getLogger("aj.llm_layer.gateway")
@@ -179,14 +180,16 @@ class Gateway:
                 self.ledger.record_attempt(family, model, ok=True, timeout=False,
                                            latency_ms=elapsed, cost_usd=cost)
                 call_id = self.ledger.new_call(family=family, model=model, provider=name, app=app)
-                failed_check = not raw.text.strip() or (request.json_mode and not _is_json(raw.text))
+                failed_check = (not raw.text.strip() and not raw.tool_calls) \
+                    or (request.json_mode and not _is_json(raw.text))
                 if failed_check:
                     self.ledger.grade_call(call_id, False, app=app)  # objective check failed
                 fallback = any(a.outcome != "ok" and (not a.outcome.startswith("skipped:")
                                                       or a.outcome.startswith(_FALLBACK_SKIPS))
                                for a in attempts)
                 result = CompletionResult(
-                    text=raw.text, provider=name, model=model, finish_reason=raw.finish_reason,
+                    text=raw.text, tool_calls=raw.tool_calls, replay=raw.replay,
+                    provider=name, model=model, finish_reason=raw.finish_reason,
                     usage=raw.usage, cost_usd=None if spent is None else round(spent, 8),
                     latency_ms=int((self._clock() - started) * 1000),
                     fallback_used=fallback, attempts=tuple(attempts), call_id=call_id,
@@ -227,6 +230,112 @@ class Gateway:
                                    for a in attempts))
         self._log(app, request, tuple(attempts), kind.value, None)
         raise GatewayError(kind, tuple(attempts), message)
+
+    def stream(self, request: CompletionRequest, *, app: str = "unknown") -> Iterator[StreamEvent]:
+        """`complete`, streamed: text events as the model writes, tool calls once their arguments are whole, then
+        one `done` event with the same CompletionResult `complete` returns (or one `error` event).
+
+        Same selection, gates, retry and fallback as `complete`, with one difference: once any text has been sent
+        to the caller, a failure ends the call with an `error` event instead of moving to another model, because
+        the caller has already shown those words. Before the first word, everything falls back as usual.
+        An empty answer is returned, not escalated: there is nothing to replace it with mid-stream."""
+        started = self._clock()
+        request, understanding = self.resolve(request)
+        candidates, attempts, _ = self._candidates(request)
+        family = request.task_family
+        last: ProviderError | None = None
+        spent: float | None = None
+        rejected: set[str] = set()
+        for cand in candidates:
+            name, model = cand.provider, cand.model
+            if name in rejected:
+                attempts.append(Attempt(provider=name, model=model, outcome="skipped:bad_request"))
+                continue
+            blocked = self.health.blocked(name)
+            if blocked:
+                attempts.append(Attempt(provider=name, model=model, outcome=f"skipped:{blocked}"))
+                continue
+            provider = self._providers[name]
+            if not hasattr(provider, "stream"):
+                attempts.append(Attempt(provider=name, model=model, outcome="skipped:no_streaming"))
+                continue
+            for attempt_no in (1, 2):
+                t0 = self._clock()
+                sent = False                  # has the caller seen any of this answer yet?
+                raw = None
+                try:
+                    for item in provider.stream(request, model):
+                        if isinstance(item, Delta):
+                            if item.kind == "text" and item.text:
+                                sent = True
+                                yield StreamEvent(type="text", text=item.text)
+                            elif item.kind == "thinking":
+                                yield StreamEvent(type="thinking")
+                        elif isinstance(item, ToolCall):
+                            sent = True
+                            yield StreamEvent(type="tool_call", tool_call=item)
+                        else:
+                            raw = item
+                    if raw is None:
+                        raise ProviderError(ErrorKind.UNAVAILABLE, name, "stream ended early")
+                except ProviderError as exc:
+                    elapsed = int((self._clock() - t0) * 1000)
+                    attempts.append(Attempt(provider=name, model=model, outcome=exc.kind.value, latency_ms=elapsed))
+                    last = exc
+                    self.health.record_failure(name, exc.kind)
+                    if exc.kind not in (ErrorKind.BAD_REQUEST, ErrorKind.REFUSED):
+                        self.ledger.record_attempt(family, model, ok=False, timeout=exc.kind is ErrorKind.TIMEOUT,
+                                                   latency_ms=elapsed, cost_usd=None)
+                    if sent:
+                        self._log(app, request, tuple(attempts), exc.kind.value, None)
+                        yield StreamEvent(type="error", error=exc.kind.value, attempts=tuple(attempts),
+                                          text=f"the answer stopped part way ({exc})")
+                        return
+                    if exc.kind in RETRY_KINDS and attempt_no == 1:
+                        if self._retry_delay:
+                            time.sleep(self._retry_delay)
+                        continue
+                    break
+                elapsed = int((self._clock() - t0) * 1000)
+                attempts.append(Attempt(provider=name, model=model, outcome="ok", latency_ms=elapsed))
+                cost = self._cost(model, raw.usage)
+                if cost is not None:
+                    spent = (spent or 0.0) + cost
+                self.health.record_success(name, cost)
+                self.ledger.record_attempt(family, model, ok=True, timeout=False, latency_ms=elapsed, cost_usd=cost)
+                call_id = self.ledger.new_call(family=family, model=model, provider=name, app=app)
+                if (not raw.text.strip() and not raw.tool_calls) or (request.json_mode and not _is_json(raw.text)):
+                    self.ledger.grade_call(call_id, False, app=app)
+                fallback = any(a.outcome != "ok" and (not a.outcome.startswith("skipped:")
+                                                      or a.outcome.startswith(_FALLBACK_SKIPS))
+                               for a in attempts)
+                result = CompletionResult(
+                    text=raw.text, tool_calls=raw.tool_calls, replay=raw.replay, provider=name, model=model,
+                    finish_reason=raw.finish_reason, usage=raw.usage,
+                    cost_usd=None if spent is None else round(spent, 8),
+                    latency_ms=int((self._clock() - started) * 1000), fallback_used=fallback,
+                    attempts=tuple(attempts), call_id=call_id, selection=cand.selection,
+                    task_family=family, tier=request.tier, understanding=understanding)
+                self._log(app, request, result.attempts, "ok", result)
+                yield StreamEvent(type="done", result=result)
+                return
+            if last is not None and last.kind is ErrorKind.BAD_REQUEST and attempts and attempts[-1].provider == name \
+                    and attempts[-1].outcome == ErrorKind.BAD_REQUEST.value:
+                rejected.add(name)
+                continue
+            if last is not None and last.kind not in FALLBACK_KINDS:
+                break
+        if last is not None:
+            kind, message = last.kind, f"all providers failed (last: {last})"
+        else:
+            reasons = [self.health.bench_reason(a.provider) for a in attempts
+                       if a.outcome.startswith("skipped:cooling_down")]
+            if any(a.outcome == "skipped:spend_limit_reached" for a in attempts):
+                reasons.append(ErrorKind.QUOTA)
+            kind = next((k for k in reasons if k), ErrorKind.NOT_CONFIGURED)
+            message = "no provider is available for this request"
+        self._log(app, request, tuple(attempts), kind.value, None)
+        yield StreamEvent(type="error", error=kind.value, attempts=tuple(attempts), text=message)
 
     def feedback(self, call_id: str, correct: bool, *, app: str) -> dict:
         call = self.ledger.grade_call(call_id, correct, app=app)

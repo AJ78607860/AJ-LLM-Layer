@@ -156,9 +156,9 @@ class Understanding:
 
 def understand(messages, system: str | None = None, *, json_mode: bool = False) -> Understanding:
     """Classify a conversation. `messages` is a sequence of objects with .role/.content."""
-    latest = next((m.content for m in reversed(messages) if m.role == "user"), "")
+    latest = next((m.content for m in reversed(messages) if m.role == "user" and m.content), "")
     text = latest[:_SCAN]
-    total_chars = sum(len(m.content) for m in messages) + len(system or "")
+    total_chars = sum(m.chars() if hasattr(m, "chars") else len(m.content) for m in messages) + len(system or "")
     signals: list[str] = []
 
     scores: dict[str, float] = {}

@@ -12,6 +12,12 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 Role = Literal["user", "assistant"]
 Tier = Literal["auto", "fast", "standard", "smart"]
 DataClass = Literal["personal", "non_personal"]
+# How hard the model thinks before it answers. None: the provider's default. Providers map it to their own
+# control (Anthropic output_config.effort with adaptive thinking; OpenAI reasoning_effort).
+Effort = Literal["low", "medium", "high", "xhigh", "max"]
+
+MAX_TOOLS = 64
+_TOOL_NAME = r"^[a-zA-Z0-9_-]{1,64}$"
 
 MAX_MESSAGES = 200
 MAX_CHARS = 400_000  # total prompt characters accepted per request
@@ -21,9 +27,67 @@ class _Strict(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
 
+class ToolDef(_Strict):
+    """A tool the model may call. `parameters` is a JSON Schema object for its arguments."""
+
+    name: str = Field(pattern=_TOOL_NAME)
+    description: str = Field(default="", max_length=4000)
+    parameters: dict = Field(default_factory=lambda: {"type": "object", "properties": {}})
+
+    @field_validator("parameters")
+    @classmethod
+    def _object_schema(cls, schema):
+        if schema.get("type") != "object":
+            raise ValueError("tool parameters must be a JSON Schema with type object")
+        return schema
+
+
+class ToolCall(_Strict):
+    """The model asked for a tool. `id` links the call to its ToolResult."""
+
+    id: str = Field(min_length=1, max_length=200)
+    name: str = Field(pattern=_TOOL_NAME)
+    arguments: dict = Field(default_factory=dict)
+
+
+class ToolResult(_Strict):
+    """What a tool returned, sent back in the next user turn."""
+
+    call_id: str = Field(min_length=1, max_length=200)
+    content: str = Field(default="", max_length=MAX_CHARS)
+    is_error: bool = False
+
+
+class Replay(_Strict):
+    """A provider's own record of an assistant turn (thinking blocks with their signatures, text, tool calls), in
+    its wire format. Echoed back unchanged when the next call goes to the same provider and model, so thinking
+    carries across a tool loop; ignored by any other model, which rebuilds the turn from text and tool_calls."""
+
+    provider: str
+    model: str
+    content: tuple[dict, ...] = ()
+
+
 class Message(_Strict):
     role: Role
-    content: str = Field(min_length=1, max_length=MAX_CHARS)
+    content: str = Field(default="", max_length=MAX_CHARS)
+    tool_calls: tuple[ToolCall, ...] = ()      # assistant turns only
+    tool_results: tuple[ToolResult, ...] = ()  # user turns only
+    replay: Replay | None = None               # assistant turns only
+
+    @model_validator(mode="after")
+    def _parts(self):
+        if self.role == "user" and (self.tool_calls or self.replay is not None):
+            raise ValueError("only an assistant turn carries tool_calls or replay")
+        if self.role == "assistant" and self.tool_results:
+            raise ValueError("only a user turn carries tool_results")
+        if not self.content and not self.tool_calls and not self.tool_results:
+            raise ValueError("a message needs content, tool_calls or tool_results")
+        return self
+
+    def chars(self) -> int:
+        return (len(self.content) + sum(len(r.content) for r in self.tool_results)
+                + sum(len(str(c.arguments)) for c in self.tool_calls))
 
 
 class CompletionRequest(_Strict):
@@ -44,11 +108,29 @@ class CompletionRequest(_Strict):
     timeout_seconds: float = Field(default=60.0, gt=0, le=600)
     providers: tuple[str, ...] | None = Field(default=None, max_length=8)
     model: str | None = Field(default=None, pattern=r"^[a-zA-Z0-9._:/-]{1,100}$")
+    # Native tool calling: the model answers in prose or asks for tools; see docs/GATEWAY.md.
+    tools: tuple[ToolDef, ...] = Field(default=(), max_length=MAX_TOOLS)
+    tool_choice: Literal["auto", "none"] = "auto"
+    effort: Effort | None = None
 
     @model_validator(mode="after")
     def _pinned_model(self):
         if self.model is not None and (not self.providers or len(self.providers) != 1):
             raise ValueError("an explicit model needs exactly one provider in `providers`")
+        return self
+
+    @model_validator(mode="after")
+    def _tools(self):
+        names = [t.name for t in self.tools]
+        if len(names) != len(set(names)):
+            raise ValueError("tool names must be unique")
+        if self.tools and self.json_mode:
+            raise ValueError("json_mode and tools can't be combined: the model answers in prose with tools")
+        asked = {c.id for m in self.messages for c in m.tool_calls}
+        for m in self.messages:
+            for r in m.tool_results:
+                if r.call_id not in asked:
+                    raise ValueError("a tool result answers no earlier tool call")
         return self
 
     @field_validator("task_family")
@@ -64,7 +146,7 @@ class CompletionRequest(_Strict):
     def _shape(cls, messages):
         if messages[-1].role != "user":
             raise ValueError("last message must be from the user")
-        total = sum(len(m.content) for m in messages)
+        total = sum(m.chars() for m in messages)
         if total > MAX_CHARS:
             raise ValueError("prompt too large")
         return messages
@@ -86,6 +168,8 @@ class Attempt(_Strict):
 
 class CompletionResult(_Strict):
     text: str
+    tool_calls: tuple[ToolCall, ...] = ()   # finish_reason "tool_calls": run them, send ToolResults back
+    replay: Replay | None = None            # put on the assistant Message you send back (keeps thinking)
     provider: str
     model: str
     finish_reason: str
@@ -99,3 +183,21 @@ class CompletionResult(_Strict):
     tier: str = ""           # the tier used
     understanding: dict = {} # how the family/tier were decided: source, confidence, rule names
     selection: str = ""      # why this model: proven | untested | explore | stronger_tier | ...
+
+
+class StreamEvent(_Strict):
+    """One event of a streamed completion (POST /v1/complete/stream, Gateway.stream, LLMClient.stream).
+
+    text      a piece of the answer, in order
+    thinking  the model is thinking (no content: providers don't return raw reasoning)
+    tool_call the model asked for a tool (arrives whole, once its arguments are complete)
+    done      the end: `result` is the same CompletionResult /v1/complete returns
+    error     the call failed: `error` is an ErrorKind value; after text was sent, no other model is tried
+    """
+
+    type: Literal["text", "thinking", "tool_call", "done", "error"]
+    text: str = ""
+    tool_call: ToolCall | None = None
+    result: CompletionResult | None = None
+    error: str = ""
+    attempts: tuple[Attempt, ...] = ()
