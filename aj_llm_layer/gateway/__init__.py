@@ -16,8 +16,9 @@ from .catalog import Catalog, CatalogModel, load_catalog
 from .evidence import EvidenceLedger
 from .router import Gateway
 from .selector import Selector, SelectorSettings
-from .types import Attempt, CompletionRequest, CompletionResult, Message, Usage
+from .types import (Attempt, CompletionRequest, CompletionResult, Message, Replay, StreamEvent, ToolCall, ToolDef,
+                    ToolResult, Usage)
 
 __all__ = ["Catalog", "CatalogModel", "EvidenceLedger", "Selector", "SelectorSettings", "load_catalog", "Attempt", "MemoryStore", "ProviderHealth", "RedisStore", "CompletionRequest", "CompletionResult", "ErrorKind",
            "Gateway", "GatewayConfig", "GatewayError", "Message", "ProviderConfig",
-           "ProviderError", "Usage", "load_config"]
+           "ProviderError", "Replay", "StreamEvent", "ToolCall", "ToolDef", "ToolResult", "Usage", "load_config"]

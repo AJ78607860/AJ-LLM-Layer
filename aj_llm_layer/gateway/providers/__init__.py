@@ -1,5 +1,5 @@
 from .anthropic import AnthropicProvider
-from .base import Provider, RawCompletion
+from .base import Delta, Provider, RawCompletion, StreamItem
 from .openai import OpenAIProvider
 
-__all__ = ["AnthropicProvider", "OpenAIProvider", "Provider", "RawCompletion"]
+__all__ = ["AnthropicProvider", "Delta", "OpenAIProvider", "Provider", "RawCompletion", "StreamItem"]
