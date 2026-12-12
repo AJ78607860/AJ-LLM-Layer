@@ -1,11 +1,14 @@
-"""OpenAI Chat Completions adapter."""
+"""OpenAI Chat Completions adapter: text, native tool calling (function tools), reasoning effort and streaming."""
 from __future__ import annotations
+
+import json
+from typing import Iterator
 
 import httpx
 
 from ..errors import ErrorKind, ProviderError
-from ..types import CompletionRequest, Usage
-from .base import RawCompletion, generic_status, post_json
+from ..types import CompletionRequest, ToolCall, Usage
+from .base import Delta, RawCompletion, StreamItem, generic_status, parse_arguments, post_json, stream_sse
 
 NAME = "openai"
 DEFAULT_BASE_URL = "https://api.openai.com/v1"
@@ -37,38 +40,118 @@ class OpenAIProvider:
         self._url = self._base + "/chat/completions"
         self._client = client or httpx.Client()
 
+    @property
+    def _headers(self) -> dict:
+        return {"Authorization": f"Bearer {self._key}"}
+
     def post(self, path: str, body: dict, timeout: float) -> dict:
         """Raw authenticated POST to this provider (used by the Responses translator)."""
-        return post_json(self._client, NAME, self._base + path, headers={"Authorization": f"Bearer {self._key}"},
+        return post_json(self._client, NAME, self._base + path, headers=self._headers,
                          body=body, timeout=timeout, classify=classify)
 
-    def complete(self, request: CompletionRequest, model: str) -> RawCompletion:
+    def body(self, request: CompletionRequest, model: str) -> dict:
         messages = []
         if request.system:
             messages.append({"role": "system", "content": request.system})
-        messages += [{"role": m.role, "content": m.content} for m in request.messages]
+        for m in request.messages:
+            messages += _messages(m)
         body: dict = {"model": model, "messages": messages,
                       "max_completion_tokens": request.max_tokens}
         if request.temperature is not None:
             body["temperature"] = request.temperature
         if request.json_mode:
             body["response_format"] = {"type": "json_object"}
-        payload = post_json(self._client, NAME, self._url,
-                            headers={"Authorization": f"Bearer {self._key}"},
-                            body=body, timeout=request.timeout_seconds, classify=classify)
+        if request.tools:
+            body["tools"] = [{"type": "function", "function": {"name": t.name, "description": t.description,
+                                                               "parameters": t.parameters}} for t in request.tools]
+            if request.tool_choice == "none":
+                body["tool_choice"] = "none"
+        if request.effort:
+            body["reasoning_effort"] = _EFFORT[request.effort]
+        return body
+
+    def complete(self, request: CompletionRequest, model: str) -> RawCompletion:
+        payload = post_json(self._client, NAME, self._url, headers=self._headers,
+                            body=self.body(request, model), timeout=request.timeout_seconds, classify=classify)
         try:
             choice = payload["choices"][0]
-            text = choice["message"].get("content") or ""
+            message = choice["message"]
+            text = message.get("content") or ""
             finish = choice.get("finish_reason") or "stop"
+            raw_calls = message.get("tool_calls") or []
         except (KeyError, IndexError, TypeError, AttributeError):
             raise ProviderError(ErrorKind.UNAVAILABLE, NAME, "malformed response") from None
+        calls = []
+        for c in raw_calls if isinstance(raw_calls, list) else []:
+            fn = (c or {}).get("function") or {}
+            args = parse_arguments(fn.get("arguments"))
+            if c.get("id") and fn.get("name") and args is not None:
+                calls.append(ToolCall(id=str(c["id"]), name=str(fn["name"]), arguments=args))
         if finish == "content_filter" and not text:
             raise ProviderError(ErrorKind.REFUSED, NAME, "content filter")
         usage = payload.get("usage") or {}
-        return RawCompletion(text=text, finish_reason=_finish(finish),
+        return RawCompletion(text=text, finish_reason=_finish(finish), tool_calls=tuple(calls),
                              usage=Usage(input_tokens=int(usage.get("prompt_tokens") or 0),
                                          output_tokens=int(usage.get("completion_tokens") or 0)))
 
+    def stream(self, request: CompletionRequest, model: str) -> Iterator[StreamItem]:
+        body = {**self.body(request, model), "stream": True, "stream_options": {"include_usage": True}}
+        text, finish, tokens_in, tokens_out = [], "stop", 0, 0
+        pending: dict[int, dict] = {}
+        for _event, data in stream_sse(self._client, NAME, self._url, headers=self._headers, body=body,
+                                       timeout=request.timeout_seconds, classify=classify):
+            if data.get("type") == "[DONE]":
+                break
+            if isinstance(data.get("error"), dict):
+                raise classify(500, data)
+            usage = data.get("usage") or {}
+            if usage:
+                tokens_in = int(usage.get("prompt_tokens") or tokens_in)
+                tokens_out = int(usage.get("completion_tokens") or tokens_out)
+            for choice in data.get("choices") or []:
+                delta = choice.get("delta") or {}
+                if delta.get("content"):
+                    text.append(str(delta["content"]))
+                    yield Delta("text", str(delta["content"]))
+                for tc in delta.get("tool_calls") or []:
+                    slot = pending.setdefault(int(tc.get("index") or 0), {"id": "", "name": "", "arguments": ""})
+                    fn = tc.get("function") or {}
+                    slot["id"] = tc.get("id") or slot["id"]
+                    slot["name"] = fn.get("name") or slot["name"]
+                    slot["arguments"] += str(fn.get("arguments") or "")
+                finish = choice.get("finish_reason") or finish
+        calls = []
+        for i in sorted(pending):
+            slot = pending[i]
+            args = parse_arguments(slot["arguments"])
+            if slot["id"] and slot["name"] and args is not None:
+                call = ToolCall(id=slot["id"], name=slot["name"], arguments=args)
+                calls.append(call)
+                yield call
+        if finish == "content_filter" and not text:
+            raise ProviderError(ErrorKind.REFUSED, NAME, "content filter")
+        yield RawCompletion(text="".join(text), finish_reason=_finish(finish), tool_calls=tuple(calls),
+                            usage=Usage(input_tokens=tokens_in, output_tokens=tokens_out))
+
+
+_EFFORT = {"low": "low", "medium": "medium", "high": "high", "xhigh": "high", "max": "high"}
+
+
+def _messages(m) -> list[dict]:
+    """One neutral Message as Chat Completions messages (tool results become `tool` messages)."""
+    if m.role == "assistant":
+        out: dict = {"role": "assistant", "content": m.content or None}
+        if m.tool_calls:
+            out["tool_calls"] = [{"id": c.id, "type": "function",
+                                  "function": {"name": c.name, "arguments": json.dumps(c.arguments)}}
+                                 for c in m.tool_calls]
+        return [out]
+    out_list = [{"role": "tool", "tool_call_id": r.call_id, "content": r.content or "(empty)"} for r in m.tool_results]
+    if m.content:
+        out_list.append({"role": "user", "content": m.content})
+    return out_list
+
 
 def _finish(reason: str) -> str:
-    return {"length": "max_tokens", "stop": "stop", "content_filter": "refused"}.get(reason, reason)
+    return {"length": "max_tokens", "stop": "stop", "content_filter": "refused",
+            "tool_calls": "tool_calls"}.get(reason, reason)

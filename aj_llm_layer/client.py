@@ -10,10 +10,13 @@ Only depends on httpx and the shared pydantic types.
 """
 from __future__ import annotations
 
+import json
+from typing import Iterator
+
 import httpx
 
 from .gateway.errors import ErrorKind, GatewayError
-from .gateway.types import Attempt, CompletionRequest, CompletionResult, Message
+from .gateway.types import Attempt, CompletionRequest, CompletionResult, Message, StreamEvent
 
 
 class LLMClient:
@@ -35,6 +38,38 @@ class LLMClient:
             raise GatewayError(ErrorKind.UNAVAILABLE, (), "LLM Layer unreachable") from None
         if response.status_code == 200:
             return CompletionResult.model_validate(response.json())
+        raise self._error(response)
+
+    def stream(self, request: CompletionRequest) -> Iterator[StreamEvent]:
+        """POST /v1/complete/stream: StreamEvents as they arrive, ending with one `done` or `error` event.
+        Raises GatewayError only when the Layer refuses the call before streaming (bad key, invalid request)."""
+        try:
+            with self._client.stream("POST", f"{self._url}/v1/complete/stream", headers=self._headers,
+                                     content=request.model_dump_json(), timeout=self._timeout) as response:
+                if response.status_code != 200:
+                    response.read()
+                    raise self._error(response)
+                data: list[str] = []
+                ended = False
+                for line in response.iter_lines():
+                    if line.startswith("data:"):
+                        data.append(line[5:].lstrip())
+                    elif not line and data:
+                        event = StreamEvent.model_validate(json.loads("\n".join(data)))
+                        data = []
+                        yield event
+                        if event.type in ("done", "error"):
+                            ended = True
+                            return
+                if not ended:
+                    yield StreamEvent(type="error", error=ErrorKind.UNAVAILABLE.value, text="LLM Layer stream ended early")
+        except httpx.TimeoutException:
+            yield StreamEvent(type="error", error=ErrorKind.TIMEOUT.value, text="LLM Layer timed out")
+        except httpx.HTTPError:
+            yield StreamEvent(type="error", error=ErrorKind.UNAVAILABLE.value, text="LLM Layer unreachable")
+
+    @staticmethod
+    def _error(response) -> GatewayError:
         try:
             payload = response.json()
         except ValueError:
@@ -44,8 +79,8 @@ class LLMClient:
         except ValueError:
             kind = ErrorKind.BAD_REQUEST if response.status_code in (400, 422) else ErrorKind.UNAVAILABLE
         attempts = tuple(Attempt.model_validate(a) for a in payload.get("attempts", []))
-        raise GatewayError(kind, attempts,
-                           payload.get("message") or f"LLM Layer returned HTTP {response.status_code}")
+        return GatewayError(kind, attempts,
+                            payload.get("message") or f"LLM Layer returned HTTP {response.status_code}")
 
     def feedback(self, call_id: str, correct: bool) -> dict:
         """Tell the Layer whether an answer was right; this is how it learns which model is best."""

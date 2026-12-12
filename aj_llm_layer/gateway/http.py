@@ -12,7 +12,7 @@ import secrets
 import threading
 
 from fastapi import APIRouter, Header, HTTPException, Request
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from starlette.concurrency import run_in_threadpool
 
@@ -105,6 +105,36 @@ async def complete(request: Request, authorization: str | None = Header(default=
             "error": exc.kind.value, "message": str(exc),
             "attempts": [a.model_dump() for a in exc.attempts]})
     return result.model_dump()
+
+
+@router.post("/v1/complete/stream")
+async def complete_stream(request: Request, authorization: str | None = Header(default=None)):
+    """`/v1/complete` as server-sent events: `text`, `thinking` and `tool_call` events while the model works, then
+    one `done` (data: the CompletionResult) or `error` (data: error, attempts). A request the Layer can't take at
+    all (bad key, invalid body) gets the same JSON error as /v1/complete, before any event."""
+    app = _authenticate(authorization)
+    body = bytearray()
+    async for chunk in request.stream():
+        body.extend(chunk)
+        if len(body) > MAX_BODY_BYTES:
+            raise HTTPException(status_code=413, detail="request too large")
+    try:
+        parsed = CompletionRequest.model_validate_json(bytes(body))
+    except ValidationError as exc:
+        errors = [{"loc": list(e["loc"]), "msg": e["msg"]} for e in exc.errors()]
+        return JSONResponse(status_code=422, content={"error": "invalid_request", "details": errors})
+    gateway = get_gateway()
+
+    def events():
+        try:
+            for event in gateway.stream(parsed, app=app):
+                yield f"event: {event.type}\ndata: {event.model_dump_json(exclude_defaults=True)}\n\n"
+        except Exception:  # noqa: BLE001 — the stream has started: report the failure as an event, never a trace
+            log.exception("llm_stream_failed app=%s", app)
+            yield 'event: error\ndata: {"type": "error", "error": "unavailable", "text": "the Layer failed mid-stream"}\n\n'
+
+    return StreamingResponse(events(), media_type="text/event-stream",
+                             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
 
 
 class Feedback(BaseModel):

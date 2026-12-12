@@ -1,4 +1,4 @@
-# LLM Layer execution gateway (v0.5)
+# LLM Layer execution gateway (v0.6)
 
 One place every AJ app sends its model calls: AJ Assistant, Calibre and anything built later.
 Apps never hold provider keys or vendor SDKs. They call the Layer, and the Layer:
@@ -131,7 +131,47 @@ GET  /v1/models        leaderboard
 GET  /v1/status        per provider: key present, approval, available, bench, spend
 ```
 
-**In-process (Python services):** `from aj_llm_layer.gateway import Gateway`, then `Gateway().complete(...)`, `.feedback(...)` and `.leaderboard()`.
+**In-process (Python services):** `from aj_llm_layer.gateway import Gateway`, then `Gateway().complete(...)`, `.stream(...)`, `.feedback(...)` and `.leaderboard()`.
+
+## Tools, thinking and streaming on `/v1/complete` (v0.6)
+
+**Native tool calling.** Send `tools` (name, description, JSON Schema `parameters`) and the model either answers in
+prose or asks for tools. The reply then has `finish_reason: "tool_calls"` and `tool_calls` (`id`, `name`,
+`arguments`). Run them, then send the conversation back with:
+
+- the model's turn as an assistant message with its `tool_calls` and the reply's `replay`, unchanged;
+- a user message with `tool_results` (`call_id`, `content`, optional `is_error`).
+
+`replay` is the provider's own record of that turn: thinking blocks with their signatures, text and tool calls.
+Anthropic needs it back unchanged for thinking to carry across a tool loop, so the Layer sends it as is when the
+next call goes to the same provider. Any other provider ignores it and rebuilds the turn from `content` and
+`tool_calls`, so fallback still works. Keep the conversation append-only: editing an earlier turn breaks Anthropic's
+thinking check.
+
+- `tool_choice`: `auto` (default) or `none`. A forced choice isn't offered: current Claude models reject it.
+- `json_mode` and `tools` can't be combined.
+- A tool call cut off at the token limit is dropped, never returned half-formed; `finish_reason` says `max_tokens`.
+- An empty text reply with tool calls is a normal tool turn, not a failed check.
+
+**Thinking.** `effort`: `low | medium | high | xhigh | max`, or leave it out for the provider's default.
+Anthropic: `output_config.effort` (current Claude models think adaptively; thinking can't be switched off on
+Opus 5.5, so effort is the control). OpenAI: `reasoning_effort` (`xhigh` and `max` become `high`). Thinking
+tokens count against `max_tokens`, so a turn that thinks hard needs room.
+
+**Streaming.** `POST /v1/complete/stream` takes the same body and returns server-sent events:
+
+```
+event: thinking   the model is reasoning (no content: raw reasoning is never returned)
+event: text       {"type":"text","text":"Cash is "}            pieces of the answer, in order
+event: tool_call  {"type":"tool_call","tool_call":{...}}      once its arguments are complete
+event: done       {"type":"done","result":{CompletionResult}}  same as /v1/complete
+event: error      {"type":"error","error":"quota","attempts":[...]}
+```
+
+Selection, gates, retry and fallback work as on `/v1/complete` until the first word is sent. After that a
+failure ends the stream with an `error` event: the caller has already shown those words, so no other model
+takes over mid-answer. An invalid request or bad key gets the usual JSON error before any event.
+`LLMClient.stream(request)` and `Gateway.stream(request, app=...)` yield the same events.
 
 ## Configuration (environment variables)
 
@@ -172,8 +212,7 @@ Generate a key: `python -c "import secrets; print(secrets.token_urlsafe(48))"`.
 
 ## Not yet built
 
-- Streaming.
-- Tool/function calling. AJ's main conversation needs it before it can move over.
+- Streaming and tool calling on `/v1/responses` (they are on `/v1/complete` since v0.6).
 - Images and audio.
 - Per-app budgets through CostOS.
 - An offline evaluation runner that grades every catalogue model on fixed test questions, so the leaderboard fills without waiting for live traffic.
