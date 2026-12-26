@@ -1,6 +1,6 @@
 """The owner's dashboard: a static page and the read-only endpoints behind it.
 
-`GET /dashboard` serves the page and its files. They hold no data, so they need no key. The page asks for the
+`GET /dashboard` serves the page and its files; `/login` opens the same page, and `/` leads there. They hold no data, so they need no key. The page asks for the
 owner's admin key, keeps it in memory only, and reads:
 
     GET /v1/admin/usage/overview   everything the dashboard shows
@@ -16,7 +16,7 @@ from datetime import datetime, timedelta, timezone
 from importlib import resources
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from fastapi.responses import JSONResponse, Response
+from fastapi.responses import JSONResponse, RedirectResponse, Response
 
 from .appkeys import parse_app_keys
 from .http import _enabled, get_gateway, require_admin
@@ -56,6 +56,19 @@ def page(name: str = "index.html"):
     if name not in _cache:   # only the files we ship, looked up by exact name: no path is ever opened
         raise HTTPException(status_code=404, detail="not found")
     return Response(_cache[name], media_type=_TYPES[name.rsplit(".", 1)[-1]], headers=_PAGE_HEADERS)
+
+
+@router.get("/login", include_in_schema=False)
+def login():
+    return page()
+
+
+@router.get("/", include_in_schema=False)
+def front_door():
+    """Someone who types only the address. The path is relative, so they stay on the domain they came by."""
+    if not _enabled():
+        raise HTTPException(status_code=404, detail="not found")
+    return RedirectResponse("/login", status_code=302, headers={"Cache-Control": "no-store"})
 
 
 @router.get("/v1/admin/usage/overview", dependencies=[Depends(require_admin)])

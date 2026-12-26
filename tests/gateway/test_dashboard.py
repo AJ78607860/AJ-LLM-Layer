@@ -503,3 +503,17 @@ def test_the_centre_is_limited_by_the_windows_height():
     css = WEB.joinpath("app.css").read_text()
     rule = re.search(r"\.stage \.orb\{([^}]*)\}", css)
     assert rule and "100vh" in rule[1] and "min(100%" in rule[1]
+
+
+@pytest.mark.parametrize("host", ["ajllm.example.com", "gateway.example.net"])
+def test_login_opens_the_dashboard_on_any_domain(client, monkeypatch, host):
+    at = {"Host": host}
+    login, dashboard = client.get("/login", headers=at), client.get("/dashboard", headers=at)
+    assert login.status_code == 200 and login.content == dashboard.content
+    assert login.headers["content-security-policy"] == dashboard.headers["content-security-policy"]
+    front = client.get("/", headers=at, follow_redirects=False)
+    assert front.status_code == 302 and front.headers["location"] == "/login"
+    assert client.get(READS[0], headers=at).status_code == 401
+    assert client.get(READS[0], headers={**at, **bearer(ADMIN)}).status_code == 200
+    monkeypatch.setenv("AJ_LLM_GATEWAY_ENABLED", "false")
+    assert client.get("/login").status_code == client.get("/").status_code == 404
