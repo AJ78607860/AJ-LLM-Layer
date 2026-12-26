@@ -175,7 +175,7 @@ takes over mid-answer. An invalid request or bad key gets the usual JSON error b
 
 ## The owner's dashboard
 
-`GET /dashboard` opens a page for the owner. It asks for `AJ_LLM_ADMIN_KEY`, keeps it in the tab's memory only (a reload forgets it) and shows:
+`GET /dashboard` opens a page for the owner. `/login` opens the same page, and `/` leads there, on whichever domain the service answers. It asks for `AJ_LLM_ADMIN_KEY`, keeps it in the tab's memory only (a reload forgets it) and shows:
 
 - **Platforms:** calls, spend, tokens, errors, p50 and p95 latency, quality, cost per right answer and models used, for each app.
 - **Models:** which are used most and which cost most.
