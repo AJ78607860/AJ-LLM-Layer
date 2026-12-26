@@ -9,7 +9,7 @@ AJ Personal Assistant remains on its existing router until a separately reviewed
 - Provider permission must be established by authenticated tenant policy, independently of routing scores.
 - Model ranking is offline only until evidence provenance, auth, p95 latency, circuit breaking, retry accounting, and sovereign restrictions are enforced.
 - Public benchmarks are priors, not permissions or validated real-world success.
-- Persistent production intelligence uses managed PostgreSQL with migrations, retention and least-privilege roles; no ephemeral SQLite as production memory.
+- Persistent production intelligence uses managed PostgreSQL with migrations, retention and least-privilege roles; no ephemeral SQLite as production memory. The gateway's evidence and usage history (counts, timings and costs only) are the exception today: they live in the gateway's Redis, which must save to disk and use `noeviction`. See [GATEWAY.md](GATEWAY.md).
 - Integrations: OpenRouter, LiteLLM and Portkey are prospective execution adapters; they are not currently configured or called.
 
 ## Deployment gate

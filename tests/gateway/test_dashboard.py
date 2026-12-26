@@ -475,3 +475,18 @@ def test_the_decision_says_who_chose_the_tier():
     gw = fresh()
     gw.complete(ask(tier="auto"), app="calibre")
     assert overview(gw, apps=["calibre"])["decision"]["asked"] is False
+
+
+def test_a_key_from_a_skipped_entry_names_its_app_without_the_header(monkeypatch):
+    spaced = "made up key with spaces in it, no comma".replace(",", "") + "x" * 10
+    for k, v in {**demo_env(), "AJ_LLM_GATEWAY_KEYS": KEYS + f",treasury_bot:too-short,spare_app:{spaced},{'q' * 40}"}.items():
+        monkeypatch.setenv(k, v)
+    gw = fresh()
+    gateway_http.set_gateway(gw)
+    try:
+        c = TestClient(app)
+        for key in ("too-short", spaced, "q" * 40, "w" * 40, ""):   # the last three can't be tied to an app
+            assert c.get("/v1/status", headers=bearer(key)).status_code == 401
+        assert gw.usage.failed_sign_ins(["2026-12-17"]) == {"treasury_bot": 1, "spare_app": 1, "?": 3}
+    finally:
+        gateway_http.set_gateway(None)

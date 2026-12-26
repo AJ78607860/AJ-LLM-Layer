@@ -16,7 +16,7 @@ from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from starlette.concurrency import run_in_threadpool
 
-from .appkeys import MIN_KEY_CHARS, parse_app_keys
+from .appkeys import MIN_KEY_CHARS, parse_app_keys, skipped_app
 from .errors import ErrorKind, GatewayError
 from .router import Gateway
 from .types import CompletionRequest
@@ -71,7 +71,8 @@ def _app_keys() -> dict[str, str]:
 
 def _authenticate(authorization: str | None, claimed: str | None = None) -> str:
     """The app this key belongs to. `claimed` (the X-AJ-App header) is never trusted: it only says which app's
-    count a failed sign-in goes to, and only if it names an app in AJ_LLM_GATEWAY_KEYS."""
+    count a failed sign-in goes to, and only if it names an app in AJ_LLM_GATEWAY_KEYS. A key that matches a skipped
+    entry says it without the header."""
     if not _enabled():
         raise HTTPException(status_code=404, detail="not found")
     keys = _app_keys()
@@ -87,7 +88,7 @@ def _authenticate(authorization: str | None, claimed: str | None = None) -> str:
         if secrets.compare_digest(supplied.encode(), key.encode()):
             app = name
     if app is None:
-        _sign_in_failed(claimed, keys)
+        _sign_in_failed(skipped_app(os.getenv("AJ_LLM_GATEWAY_KEYS"), supplied) or claimed, keys)
         raise HTTPException(status_code=401, detail="unauthorized")
     return app
 

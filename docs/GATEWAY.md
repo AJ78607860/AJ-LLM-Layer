@@ -210,7 +210,7 @@ GET /v1/admin/usage/calls?limit=100&app=calibre one row per call, last 7 days
 - Days and months are UTC. Costs are token usage at catalogue prices, not the provider's invoice.
 - Percentiles come from buckets 12% apart, so they are within about 6% of the exact figure.
 
-**Failed sign-ins per app.** A wrong key can't say whose it is. An app that also sends its name in `X-AJ-App` (`LLMClient(..., app="calibre")` does this) gets its failures counted under that name. The rest show as "Not matched to an app". The header is never trusted for anything else.
+**Failed sign-ins per app.** A wrong key can't say whose it is. An app that also sends its name in `X-AJ-App` (`LLMClient(..., app="calibre")` does this) gets its failures counted under that name. So does one whose own entry was skipped, because the key it sends matches that entry. The rest show as "Not matched to an app". The header is never trusted for anything else.
 
 **How a saving is worked out.** For each app, task family and model with at least 30 answered calls this month, the Layer prices the same calls and tokens on every other model. It suggests one only if it is at least 5% cheaper, passes the same bar routing uses, its likely accuracy range reaches the current model's, and it is allowed to see that app's data. Grades for a cheaper model may come from easier calls, so try a few calls before moving them all.
 

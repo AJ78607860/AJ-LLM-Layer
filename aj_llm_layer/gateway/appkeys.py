@@ -7,6 +7,7 @@ round, that text could be the key itself, so the entry is called "entry 3" inste
 from __future__ import annotations
 
 import re
+import secrets
 from dataclasses import dataclass
 
 MIN_KEY_CHARS = 32
@@ -48,3 +49,15 @@ def parse_app_keys(raw: str | None) -> tuple[dict[str, str], tuple[SkippedEntry,
         else:
             keys[app] = key
     return keys, tuple(skipped)
+
+
+def skipped_app(raw: str | None, supplied: str) -> str | None:
+    """The app whose skipped entry holds exactly this key. It still can't sign in: this only says whose failed
+    sign-in it was, so the dashboard can name the app whose entry needs fixing."""
+    found = None
+    names = {e.entry: e.app for e in parse_app_keys(raw)[1] if e.app}
+    for n, entry in enumerate((raw or "").split(","), 1):
+        key = entry.strip().partition(":")[2]
+        if n in names and key and secrets.compare_digest(key.encode(), supplied.encode()):
+            found = found or names[n]
+    return found
