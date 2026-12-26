@@ -173,12 +173,51 @@ failure ends the stream with an `error` event: the caller has already shown thos
 takes over mid-answer. An invalid request or bad key gets the usual JSON error before any event.
 `LLMClient.stream(request)` and `Gateway.stream(request, app=...)` yield the same events.
 
+## The owner's dashboard
+
+`GET /dashboard` opens a page for the owner. It asks for `AJ_LLM_ADMIN_KEY`, keeps it in the tab's memory only (a reload forgets it) and shows:
+
+- **Platforms:** calls, spend, tokens, errors, p50 and p95 latency, quality, cost per right answer and models used, for each app.
+- **Models:** which are used most and which cost most.
+- **Brain:** how many calls were chosen on evidence, were trying an unproven model, or were forced; one real decision explained; the leaderboard per task family; and what changed as grades came in.
+- **Savings:** where the same work would cost less at the same quality, with the evidence, and a plan.
+- **Keys:** active keys, skipped entries and why, last call, failed sign-ins.
+- **Budgets:** spend against app budgets and provider limits, and the day each passed 80% and 100%.
+
+It is read-only. Nothing on it can change a key, a budget or routing.
+
+The figures come from three endpoints. Each needs the admin key; an app's key gets a 401.
+
+```
+GET /v1/admin/usage/overview                    everything the dashboard shows
+GET /v1/admin/usage/daily?days=397&app=calibre  daily totals per app and model
+GET /v1/admin/usage/calls?limit=100&app=calibre one row per call, last 7 days
+```
+
+**What is recorded** (`usage.py`): app, provider, model, task family, tier, tokens in and out, cost, latency, how the call ended, why that model was chosen, and the grade once there is one. Never a prompt, an answer, a key or an app's free-text `purpose`.
+
+| Kept | For |
+|---|---|
+| One row per call | 7 days |
+| Daily detail (task family, reason chosen, quarter hour) and failed sign-ins | 62 days |
+| Daily totals per app and model, monthly totals per app, model and task family | 430 days (over 13 months) |
+
+- **History needs Redis.** Without `AJ_LLM_STATE_REDIS_URL` it is lost on restart, and the dashboard says so. Use an instance that saves to disk and has the `noeviction` policy, or old totals can vanish early. Allow roughly 0.5 KB per call for the 7 days of rows, plus a few tens of MB for 13 months of totals.
+- **History starts on the day this is deployed.** Earlier calls can't be recovered.
+- **Counting never blocks an answer.** If Redis is down, calls carry on and the dashboard says figures may be missing.
+- Days and months are UTC. Costs are token usage at catalogue prices, not the provider's invoice.
+- Percentiles come from buckets 12% apart, so they are within about 6% of the exact figure.
+
+**Failed sign-ins per app.** A wrong key can't say whose it is. An app that also sends its name in `X-AJ-App` (`LLMClient(..., app="calibre")` does this) gets its failures counted under that name. The rest show as "Not matched to an app". The header is never trusted for anything else.
+
+**How a saving is worked out.** For each app, task family and model with at least 30 answered calls this month, the Layer prices the same calls and tokens on every other model. It suggests one only if it is at least 5% cheaper, passes the same bar routing uses, its likely accuracy range reaches the current model's, and it is allowed to see that app's data. Grades for a cheaper model may come from easier calls, so try a few calls before moving them all.
+
 ## Configuration (environment variables)
 
 | Variable | Purpose | Default |
 |---|---|---|
 | `AJ_LLM_GATEWAY_ENABLED` | Turns on `/v1/*` (404 otherwise) | off |
-| `AJ_LLM_GATEWAY_KEYS` | Per-app keys `aj_assistant:<key>,calibre:<key>` (32+ chars each). A malformed entry is skipped and named in the log (never its key); the other apps keep working | no valid entry → 503 |
+| `AJ_LLM_GATEWAY_KEYS` | Per-app keys `aj_assistant:<key>,calibre:<key>` (32+ chars each). A malformed entry is skipped, with the reason in the log and on the dashboard (never any part of a key); the other apps keep working | no valid entry → 503 |
 | `OPENAI_API_KEY`, `ANTHROPIC_API_KEY` | Provider keys | none → provider skipped |
 | `AJ_LLM_SELECTION` | `routed` (evidence and price) or `ordered` (fixed provider order) | `routed` |
 | `AJ_LLM_STRATEGY` | `cost_efficient`, `quality_first`, `balanced`, `latency_sensitive` | `cost_efficient` |
@@ -187,8 +226,9 @@ takes over mid-answer. An invalid request or bad key gets the usual JSON error b
 | `AJ_LLM_CATALOG_PATH` / `AJ_LLM_DISABLED_MODELS` | Own catalogue file / switch models off | built-in / none |
 | `AJ_LLM_PERSONAL_DATA_PROVIDERS` | Providers approved for personal data (ADR-025) | `openai` |
 | `AJ_LLM_SPEND_LIMITS` | `{"openai":20,"anthropic":50}` USD per month | no limit |
-| `AJ_LLM_STATE_REDIS_URL` | Share credit, health and evidence across replicas | in-memory |
-| `AJ_LLM_ADMIN_KEY` | Owner key for the reset endpoint (32+ chars) | reset disabled |
+| `AJ_LLM_APP_BUDGETS` | `{"aj_assistant":320,"calibre":420}` USD per month for each app. Raises an alert on the dashboard; never blocks a call | no budgets |
+| `AJ_LLM_STATE_REDIS_URL` | Share credit, health, evidence and usage history across replicas and restarts | in-memory |
+| `AJ_LLM_ADMIN_KEY` | Owner key for the dashboard, its endpoints and the reset endpoint (32+ chars) | all of them off (503) |
 | `AJ_LLM_PROVIDER_ORDER`, `AJ_LLM_<PROVIDER>_MODEL_<TIER>` | `ordered` mode only | `openai,anthropic` |
 
 Generate a key: `python -c "import secrets; print(secrets.token_urlsafe(48))"`.
@@ -214,5 +254,5 @@ Generate a key: `python -c "import secrets; print(secrets.token_urlsafe(48))"`.
 
 - Streaming and tool calling on `/v1/responses` (they are on `/v1/complete` since v0.6).
 - Images and audio.
-- Per-app budgets through CostOS.
+- Budgets that block calls (CostOS). `AJ_LLM_APP_BUDGETS` only raises alerts.
 - An offline evaluation runner that grades every catalogue model on fixed test questions, so the leaderboard fills without waiting for live traffic.

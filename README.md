@@ -8,3 +8,8 @@ Apps (AJ Assistant, Calibre, ...) send model calls to `POST /v1/complete` or use
 from evidence of correct answers and price per task type. It skips providers that are
 out of credit, falls back on failures, and learns from graded answers (`/v1/feedback`,
 leaderboard at `/v1/models`). Off by default. See [docs/GATEWAY.md](docs/GATEWAY.md).
+
+The owner's dashboard at `/dashboard` shows what each app uses, what it costs, which models earn their place and
+where money could be saved. It is read-only and opens with the admin key. See
+[docs/GATEWAY.md](docs/GATEWAY.md#the-owners-dashboard). To look at it with made-up figures:
+`python -m tests.gateway.dashboard_demo`.

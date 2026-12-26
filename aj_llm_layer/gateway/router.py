@@ -23,6 +23,8 @@ import json
 import logging
 import os
 import time
+from contextlib import contextmanager
+from dataclasses import dataclass, field
 from typing import Callable, Iterator
 
 import httpx
@@ -32,16 +34,30 @@ from .config import GatewayConfig, ProviderConfig, load_config
 from .errors import FALLBACK_KINDS, RETRY_KINDS, ErrorKind, GatewayError, ProviderError
 from .evidence import EvidenceLedger
 from .health import MemoryStore, ProviderHealth, build_store
+from .insight import snapshot, standing
 from .providers import AnthropicProvider, OpenAIProvider, Provider
 from .selector import Candidate, Selector, SelectorSettings
 from .providers.base import Delta
 from .types import Attempt, CompletionRequest, CompletionResult, StreamEvent, ToolCall
 from .understand import resolve
+from .usage import Billed, Call, UsageLedger
 
 log = logging.getLogger("aj.llm_layer.gateway")
 
 _FACTORIES = {"openai": OpenAIProvider, "anthropic": AnthropicProvider}
 _FALLBACK_SKIPS = ("skipped:cooling_down", "skipped:spend_limit_reached", "skipped:provider_failed")
+
+
+@dataclass
+class Run:
+    """One call being answered: what the usage ledger needs to know once it ends."""
+    app: str
+    request: CompletionRequest
+    candidates: list[Candidate]
+    skipped: tuple[Attempt, ...]        # ruled out before anything was tried
+    billed: list[Billed] = field(default_factory=list)
+    failed_checks: set[str] = field(default_factory=set)   # call ids already graded wrong
+    counted: bool = False
 
 
 class Gateway:
@@ -52,6 +68,7 @@ class Gateway:
                  catalog: Catalog | None = None,
                  settings: SelectorSettings | None = None,
                  ledger: EvidenceLedger | None = None,
+                 usage: UsageLedger | None = None,
                  retry_delay: float = 0.5,
                  clock: Callable[[], float] = time.monotonic,
                  wall_clock: Callable[[], float] | None = None,
@@ -65,6 +82,9 @@ class Gateway:
         self.catalog = catalog or load_catalog(None if from_env else {})
         self.ledger = ledger or EvidenceLedger(self.health.store, catalog_version=self.catalog.version,
                                                clock=wall)
+        self.usage = usage or UsageLedger(self.health.store, clock=wall)
+        self.ledger.on_grade = self._graded
+        self.wall = wall
         self._clock = clock
         self._retry_delay = retry_delay
         self._configs: dict[str, ProviderConfig] = {p.name: p for p in self.config.providers}
@@ -131,6 +151,12 @@ class Gateway:
         started = self._clock()
         request, understanding = self.resolve(request)
         candidates, attempts, _ = self._candidates(request)
+        run = Run(app, request, candidates, tuple(attempts))
+        with self._always_counted(run, attempts, started):
+            return self._complete(run, attempts, understanding, started)
+
+    def _complete(self, run: Run, attempts: list[Attempt], understanding: dict, started: float) -> CompletionResult:
+        app, request, candidates = run.app, run.request, run.candidates
         family = request.task_family
         last: ProviderError | None = None
         held: CompletionResult | None = None   # answer that failed an objective check
@@ -174,6 +200,7 @@ class Gateway:
                 elapsed = int((self._clock() - t0) * 1000)
                 attempts.append(Attempt(provider=name, model=model, outcome="ok", latency_ms=elapsed))
                 cost = self._cost(model, raw.usage)
+                run.billed.append(Billed(name, model, raw.usage.input_tokens, raw.usage.output_tokens, cost))
                 if cost is not None:
                     spent = (spent or 0.0) + cost
                 self.health.record_success(name, cost)
@@ -184,6 +211,7 @@ class Gateway:
                     or (request.json_mode and not _is_json(raw.text))
                 if failed_check:
                     self.ledger.grade_call(call_id, False, app=app)  # objective check failed
+                    run.failed_checks.add(call_id)
                 fallback = any(a.outcome != "ok" and (not a.outcome.startswith("skipped:")
                                                       or a.outcome.startswith(_FALLBACK_SKIPS))
                                for a in attempts)
@@ -202,7 +230,7 @@ class Gateway:
                     held = held or result.model_copy(update={"attempts": tuple(attempts)})
                     escalate_above = tier_of[model]
                     break
-                self._log(app, request, result.attempts, "ok", result)
+                self._finish(run, result.attempts, "ok", result, started)
                 return result
             if last is not None and last.kind is ErrorKind.BAD_REQUEST and attempts and attempts[-1].provider == name \
                     and attempts[-1].outcome == ErrorKind.BAD_REQUEST.value:
@@ -215,7 +243,7 @@ class Gateway:
         if held is not None:
             held = held.model_copy(update={"attempts": tuple(attempts),
                                            "cost_usd": None if spent is None else round(spent, 8)})
-            self._log(app, request, held.attempts, "ok", held)
+            self._finish(run, held.attempts, "ok", held, started)
             return held
         if last is not None:
             kind, message = last.kind, f"all providers failed (last: {last})"
@@ -228,7 +256,7 @@ class Gateway:
             message = ("no provider is available for this request: "
                        + ", ".join(f"{a.provider}/{a.model} {a.outcome.removeprefix('skipped:')}"
                                    for a in attempts))
-        self._log(app, request, tuple(attempts), kind.value, None)
+        self._finish(run, tuple(attempts), kind.value, None, started)
         raise GatewayError(kind, tuple(attempts), message)
 
     def stream(self, request: CompletionRequest, *, app: str = "unknown") -> Iterator[StreamEvent]:
@@ -242,6 +270,12 @@ class Gateway:
         started = self._clock()
         request, understanding = self.resolve(request)
         candidates, attempts, _ = self._candidates(request)
+        run = Run(app, request, candidates, tuple(attempts))
+        with self._always_counted(run, attempts, started):
+            yield from self._stream(run, attempts, understanding, started)
+
+    def _stream(self, run: Run, attempts: list[Attempt], understanding: dict, started: float) -> Iterator[StreamEvent]:
+        app, request, candidates = run.app, run.request, run.candidates
         family = request.task_family
         last: ProviderError | None = None
         spent: float | None = None
@@ -287,7 +321,7 @@ class Gateway:
                         self.ledger.record_attempt(family, model, ok=False, timeout=exc.kind is ErrorKind.TIMEOUT,
                                                    latency_ms=elapsed, cost_usd=None)
                     if sent:
-                        self._log(app, request, tuple(attempts), exc.kind.value, None)
+                        self._finish(run, tuple(attempts), exc.kind.value, None, started)
                         yield StreamEvent(type="error", error=exc.kind.value, attempts=tuple(attempts),
                                           text=f"the answer stopped part way ({exc})")
                         return
@@ -299,6 +333,7 @@ class Gateway:
                 elapsed = int((self._clock() - t0) * 1000)
                 attempts.append(Attempt(provider=name, model=model, outcome="ok", latency_ms=elapsed))
                 cost = self._cost(model, raw.usage)
+                run.billed.append(Billed(name, model, raw.usage.input_tokens, raw.usage.output_tokens, cost))
                 if cost is not None:
                     spent = (spent or 0.0) + cost
                 self.health.record_success(name, cost)
@@ -306,6 +341,7 @@ class Gateway:
                 call_id = self.ledger.new_call(family=family, model=model, provider=name, app=app)
                 if (not raw.text.strip() and not raw.tool_calls) or (request.json_mode and not _is_json(raw.text)):
                     self.ledger.grade_call(call_id, False, app=app)
+                    run.failed_checks.add(call_id)
                 fallback = any(a.outcome != "ok" and (not a.outcome.startswith("skipped:")
                                                       or a.outcome.startswith(_FALLBACK_SKIPS))
                                for a in attempts)
@@ -316,7 +352,7 @@ class Gateway:
                     latency_ms=int((self._clock() - started) * 1000), fallback_used=fallback,
                     attempts=tuple(attempts), call_id=call_id, selection=cand.selection,
                     task_family=family, tier=request.tier, understanding=understanding)
-                self._log(app, request, result.attempts, "ok", result)
+                self._finish(run, result.attempts, "ok", result, started)
                 yield StreamEvent(type="done", result=result)
                 return
             if last is not None and last.kind is ErrorKind.BAD_REQUEST and attempts and attempts[-1].provider == name \
@@ -334,7 +370,7 @@ class Gateway:
                 reasons.append(ErrorKind.QUOTA)
             kind = next((k for k in reasons if k), ErrorKind.NOT_CONFIGURED)
             message = "no provider is available for this request"
-        self._log(app, request, tuple(attempts), kind.value, None)
+        self._finish(run, tuple(attempts), kind.value, None, started)
         yield StreamEvent(type="error", error=kind.value, attempts=tuple(attempts), text=message)
 
     def feedback(self, call_id: str, correct: bool, *, app: str) -> dict:
@@ -371,6 +407,59 @@ class Gateway:
             info.update(self.health.status(name))
             info["catalog_models"] = [m.id for m in self.catalog.models if m.provider == name]
         return status
+
+    @contextmanager
+    def _always_counted(self, run: Run, attempts: list[Attempt], started: float):
+        """A call that ends without reaching `_finish` still counts: the app hung up mid-stream, or a bug."""
+        try:
+            yield
+        except BaseException as exc:
+            if not run.counted:
+                self.count(run, attempts, error="stopped" if isinstance(exc, GeneratorExit) else "internal",
+                           latency_ms=int((self._clock() - started) * 1000))
+            raise
+
+    def _finish(self, run: Run, attempts, outcome: str, result: CompletionResult | None, started: float) -> None:
+        self._log(run.app, run.request, attempts, outcome, result)
+        if result is None:
+            self.count(run, attempts, error=outcome, latency_ms=int((self._clock() - started) * 1000))
+        else:
+            self.count(run, attempts, provider=result.provider, model=result.model, selection=result.selection,
+                       fallback=result.fallback_used, latency_ms=result.latency_ms, call_id=result.call_id)
+
+    def count(self, run: Run, attempts, *, latency_ms: int, provider: str = "", model: str = "", selection: str = "",
+              fallback: bool = False, error: str = "", call_id: str = "") -> None:
+        """Put one finished call in the usage ledger. Never raises."""
+        run.counted = True
+        try:
+            tried = [a for a in attempts if not a.outcome.startswith("skipped:")]
+            if error and tried:
+                provider, model = tried[-1].provider, tried[-1].model
+            if not selection and run.candidates:
+                selection = run.candidates[0].selection
+            request = run.request
+            decision = {"family": request.task_family, "tier": request.tier, "picked": "" if error else model,
+                        "selection": selection, "candidates": [[c.model, c.selection] for c in run.candidates],
+                        "skipped": [[a.model, a.outcome.removeprefix("skipped:")] for a in run.skipped]}
+            self.usage.record(Call(
+                app=run.app, family=request.task_family, tier=request.tier, personal=request.data_class == "personal",
+                selection=selection, first_pick=run.candidates[0].model if run.candidates else "",
+                provider=provider, model=model, ok=not error, fallback=fallback, error=error, latency_ms=latency_ms,
+                billed=tuple(run.billed), correct=False if call_id in run.failed_checks else None, call_id=call_id),
+                decision if run.candidates and self.config.selection == "routed" else None)
+        except Exception as exc:  # noqa: BLE001 - counting must never cost anyone their answer
+            log.warning("usage_not_recorded error=%s", type(exc).__name__)
+
+    def _graded(self, call_id: str, call: dict, correct: bool) -> None:
+        """After every grade: count it for the app, and note it if the family's standings changed."""
+        self.usage.graded(call_id, call, correct)
+        try:
+            family = call["family"]
+            before, after = self.usage.standing(family), snapshot(standing(self, family))
+            if before != after:
+                self.usage.learned(family, before or after, after)
+        except Exception as exc:  # noqa: BLE001
+            log.warning("standing_not_recorded error=%s", type(exc).__name__)
 
     @staticmethod
     def _log(app, request, attempts, outcome, result) -> None:

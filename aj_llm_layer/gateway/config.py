@@ -16,6 +16,9 @@ AJ_LLM_PERSONAL_DATA_PROVIDERS          providers approved for personal data, de
 AJ_LLM_PRICES                           optional JSON {"model-id": [usd_in_per_million, usd_out_per_million]}
 AJ_LLM_SPEND_LIMITS                     optional JSON {"openai": 20, "anthropic": 50} USD per month;
                                         provider is skipped once reached (needs AJ_LLM_PRICES)
+AJ_LLM_APP_BUDGETS                      optional JSON {"aj_assistant": 300, "calibre": 420} USD per month
+                                        for each app; only raises an alert on the dashboard, never
+                                        blocks a call
 AJ_LLM_STATE_REDIS_URL                  optional; shares credit/health state across replicas
 """
 from __future__ import annotations
@@ -47,6 +50,7 @@ class GatewayConfig:
     prices: dict[str, tuple[float, float]]
     spend_limits: dict[str, float] = field(default_factory=dict)
     selection: str = "routed"
+    app_budgets: dict[str, float] = field(default_factory=dict)
 
     def status(self) -> dict:
         """Content- and secret-free readiness summary."""
@@ -82,6 +86,7 @@ def load_config(env: dict[str, str] | None = None) -> GatewayConfig:
             base_url=(env.get(f"AJ_LLM_{upper}_BASE_URL") or "").strip() or None))
     return GatewayConfig(providers=tuple(providers), prices=_prices(env.get("AJ_LLM_PRICES")),
                          spend_limits=_limits(env.get("AJ_LLM_SPEND_LIMITS")),
+                         app_budgets=_budgets(env.get("AJ_LLM_APP_BUDGETS")),
                          selection="ordered" if (env.get("AJ_LLM_SELECTION") or "").strip().lower()
                          == "ordered" else "routed")
 
@@ -94,6 +99,19 @@ def _limits(raw: str | None) -> dict[str, float]:
         return {str(k).lower(): float(v) for k, v in data.items() if float(v) >= 0}
     except (ValueError, TypeError, AttributeError):
         return {}
+
+
+def _budgets(raw: str | None) -> dict[str, float]:
+    """App budgets. One bad entry is ignored; the others still count."""
+    try:
+        data = json.loads(raw or "{}")
+    except ValueError:
+        return {}
+    out = {}
+    for app, usd in (data.items() if isinstance(data, dict) else ()):
+        if isinstance(usd, (int, float)) and not isinstance(usd, bool) and 0 < usd < float("inf"):
+            out[str(app).strip()] = float(usd)
+    return out
 
 
 def _prices(raw: str | None) -> dict[str, tuple[float, float]]:

@@ -29,6 +29,10 @@ class BenchmarkCandidate(BaseModel):
 from .gateway.http import router as gateway_router
 app.include_router(gateway_router)
 
+# Owner's dashboard: /dashboard (a page with no data in it) and read-only /v1/admin/usage/*, behind AJ_LLM_ADMIN_KEY.
+from .gateway.dashboard import router as dashboard_router
+app.include_router(dashboard_router)
+
 # Metadata-only internal shadow endpoint; no model execution.
 from .shadow import router as shadow_router
 app.include_router(shadow_router)

@@ -11,11 +11,12 @@ import os
 import secrets
 import threading
 
-from fastapi import APIRouter, Header, HTTPException, Request
+from fastapi import APIRouter, Depends, Header, HTTPException, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from starlette.concurrency import run_in_threadpool
 
+from .appkeys import MIN_KEY_CHARS, parse_app_keys
 from .errors import ErrorKind, GatewayError
 from .router import Gateway
 from .types import CompletionRequest
@@ -23,7 +24,6 @@ from .types import CompletionRequest
 router = APIRouter()
 log = logging.getLogger("aj.llm_layer.gateway.http")
 MAX_BODY_BYTES = 2_000_000
-MIN_KEY_CHARS = 32
 
 _gateway: Gateway | None = None
 _lock = threading.Lock()
@@ -54,44 +54,32 @@ _warned_config: str | None = None
 def _app_keys() -> dict[str, str]:
     """Per-app keys from AJ_LLM_GATEWAY_KEYS (`app:key,app:key`).
 
-    A malformed entry is skipped and named in the log (never its key), and the other apps keep working
-    (AJ, 26 Dec 2026: one bad paste had switched off every app's key). With no valid entry at all the gateway
-    still fails closed (503). A skipped entry grants nothing: only a well-formed key can ever match.
+    A malformed entry is skipped and named in the log (never its key), and the other apps keep working: one bad
+    paste once switched off every app's key. With no valid entry at all the gateway still fails closed (503).
+    A skipped entry grants nothing: only a well-formed key can ever match. See appkeys.py for what is safe to name.
     """
     global _warned_config
     raw = os.getenv("AJ_LLM_GATEWAY_KEYS") or ""
-    keys: dict[str, str] = {}
-    problems: list[str] = []
-    for n, entry in enumerate(raw.split(","), 1):
-        entry = entry.strip()
-        if not entry:
-            continue
-        app, sep, key = entry.partition(":")
-        app = app.strip()
-        name = app if app and app.isascii() and app.replace("_", "").replace("-", "").isalnum() else f"entry {n}"
-        why = ("no `app:` before the key" if not (sep and app) else
-               f"key shorter than {MIN_KEY_CHARS} characters" if len(key) < MIN_KEY_CHARS else
-               "key has a character that isn't plain ASCII" if not key.isascii() else
-               "key has a space or line break in it" if any(c.isspace() for c in key) else
-               "the same app is listed twice" if app in keys else "")
-        if why:
-            problems.append(f"{name}: {why}")
-            continue
-        keys[app] = key
-    if problems and raw != _warned_config:  # once per configuration, not on every request
+    keys, skipped = parse_app_keys(raw)
+    if skipped and raw != _warned_config:  # once per configuration, not on every request
         _warned_config = raw
         log.warning("AJ_LLM_GATEWAY_KEYS: skipped %d malformed entr%s (%s); %d app key(s) active",
-                    len(problems), "y" if len(problems) == 1 else "ies", "; ".join(problems), len(keys))
+                    len(skipped), "y" if len(skipped) == 1 else "ies",
+                    "; ".join(f"{e.app or e.label}: {e.why}" for e in skipped), len(keys))
     return keys
 
 
-def _authenticate(authorization: str | None) -> str:
+def _authenticate(authorization: str | None, claimed: str | None = None) -> str:
+    """The app this key belongs to. `claimed` (the X-AJ-App header) is never trusted: it only says which app's
+    count a failed sign-in goes to, and only if it names an app in AJ_LLM_GATEWAY_KEYS."""
     if not _enabled():
         raise HTTPException(status_code=404, detail="not found")
     keys = _app_keys()
     if not keys:
         raise HTTPException(status_code=503, detail="gateway authentication not configured")
     if not authorization or not authorization.isascii() or not authorization.startswith("Bearer "):
+        if authorization or claimed:   # a bare visit with neither is a passer-by, not an app
+            _sign_in_failed(claimed, keys)
         raise HTTPException(status_code=401, detail="unauthorized")
     supplied = authorization[7:]
     app = None
@@ -99,8 +87,31 @@ def _authenticate(authorization: str | None) -> str:
         if secrets.compare_digest(supplied.encode(), key.encode()):
             app = name
     if app is None:
+        _sign_in_failed(claimed, keys)
         raise HTTPException(status_code=401, detail="unauthorized")
     return app
+
+
+def _sign_in_failed(claimed: str | None, keys: dict[str, str]) -> None:
+    known = {*keys, *(e.app for e in parse_app_keys(os.getenv("AJ_LLM_GATEWAY_KEYS"))[1] if e.app)}
+    name = (claimed or "").strip()
+    get_gateway().usage.sign_in_failed(name if name in known else None)
+
+
+def caller(authorization: str | None = Header(default=None), x_aj_app: str | None = Header(default=None)) -> str:
+    return _authenticate(authorization, x_aj_app)
+
+
+def require_admin(authorization: str | None = Header(default=None)) -> None:
+    """The owner's key (AJ_LLM_ADMIN_KEY). App keys never open an admin route."""
+    if not _enabled():
+        raise HTTPException(status_code=404, detail="not found")
+    admin = os.getenv("AJ_LLM_ADMIN_KEY") or ""
+    if len(admin) < MIN_KEY_CHARS:
+        raise HTTPException(status_code=503, detail="admin key not configured")
+    supplied = (authorization or "")[7:] if (authorization or "").startswith("Bearer ") else ""
+    if not supplied.isascii() or not secrets.compare_digest(supplied.encode(), admin.encode()):
+        raise HTTPException(status_code=401, detail="unauthorized")
 
 
 _STATUS = {ErrorKind.BAD_REQUEST: 400, ErrorKind.REFUSED: 422, ErrorKind.NOT_CONFIGURED: 503,
@@ -109,8 +120,7 @@ _STATUS = {ErrorKind.BAD_REQUEST: 400, ErrorKind.REFUSED: 422, ErrorKind.NOT_CON
 
 
 @router.post("/v1/complete")
-async def complete(request: Request, authorization: str | None = Header(default=None)):
-    app = _authenticate(authorization)
+async def complete(request: Request, app: str = Depends(caller)):
     body = bytearray()
     async for chunk in request.stream():
         body.extend(chunk)
@@ -132,11 +142,10 @@ async def complete(request: Request, authorization: str | None = Header(default=
 
 
 @router.post("/v1/complete/stream")
-async def complete_stream(request: Request, authorization: str | None = Header(default=None)):
+async def complete_stream(request: Request, app: str = Depends(caller)):
     """`/v1/complete` as server-sent events: `text`, `thinking` and `tool_call` events while the model works, then
     one `done` (data: the CompletionResult) or `error` (data: error, attempts). A request the Layer can't take at
     all (bad key, invalid body) gets the same JSON error as /v1/complete, before any event."""
-    app = _authenticate(authorization)
     body = bytearray()
     async for chunk in request.stream():
         body.extend(chunk)
@@ -181,12 +190,11 @@ def get_responses():
 
 
 @router.post("/v1/responses")
-async def responses(request: Request, authorization: str | None = Header(default=None),
+async def responses(request: Request, app: str = Depends(caller),
                     x_aj_data_class: str | None = Header(default=None)):
     """OpenAI-Responses-compatible: apps using the OpenAI SDK set base_url to the Layer and keep their code.
     The caller states its data class in `X-AJ-Data-Class` (missing = personal)."""
     from .responses import ResponsesError
-    app = _authenticate(authorization)
     body = bytearray()
     async for chunk in request.stream():
         body.extend(chunk)
@@ -207,9 +215,8 @@ async def responses(request: Request, authorization: str | None = Header(default
 
 
 @router.post("/v1/feedback")
-def feedback(body: Feedback, authorization: str | None = Header(default=None)):
+def feedback(body: Feedback, app: str = Depends(caller)):
     """Grade an earlier answer (right / wrong). This is what teaches the Layer which model is best."""
-    app = _authenticate(authorization)
     try:
         return get_gateway().feedback(body.call_id, body.correct, app=app)
     except KeyError:
@@ -221,23 +228,14 @@ def feedback(body: Feedback, authorization: str | None = Header(default=None)):
 
 
 @router.get("/v1/models")
-def models(task_family: str | None = None, authorization: str | None = Header(default=None)):
+def models(task_family: str | None = None, _app: str = Depends(caller)):
     """The leaderboard: every catalogued model with price and its track record per task family."""
-    _authenticate(authorization)
     return get_gateway().leaderboard(task_family)
 
 
 @router.post("/v1/admin/providers/{provider}/reset")
-def reset_provider(provider: str, authorization: str | None = Header(default=None)):
+def reset_provider(provider: str, _admin: None = Depends(require_admin)):
     """Owner action after topping up credits or replacing a key: un-bench the provider now."""
-    if not _enabled():
-        raise HTTPException(status_code=404, detail="not found")
-    admin = os.getenv("AJ_LLM_ADMIN_KEY") or ""
-    if len(admin) < MIN_KEY_CHARS:
-        raise HTTPException(status_code=503, detail="admin key not configured")
-    supplied = (authorization or "")[7:] if (authorization or "").startswith("Bearer ") else ""
-    if not supplied.isascii() or not secrets.compare_digest(supplied.encode(), admin.encode()):
-        raise HTTPException(status_code=401, detail="unauthorized")
     gateway = get_gateway()
     if provider not in {p.name for p in gateway.config.providers}:
         raise HTTPException(status_code=404, detail="unknown provider")
@@ -247,6 +245,5 @@ def reset_provider(provider: str, authorization: str | None = Header(default=Non
 
 
 @router.get("/v1/status")
-def status(authorization: str | None = Header(default=None)):
-    _authenticate(authorization)
+def status(_app: str = Depends(caller)):
     return {"providers": get_gateway().status()}

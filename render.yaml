@@ -19,6 +19,13 @@ services:
         sync: false
       - key: ANTHROPIC_API_KEY
         sync: false
+      # The dashboard (/dashboard) needs the admin key, and a Redis that saves to disk to keep its history.
+      - key: AJ_LLM_ADMIN_KEY
+        sync: false
+      - key: AJ_LLM_STATE_REDIS_URL
+        sync: false
+      - key: AJ_LLM_APP_BUDGETS
+        sync: false
       - key: AJ_LLM_OPENAI_MODEL_STANDARD
         sync: false
       - key: AJ_LLM_PERSONAL_DATA_PROVIDERS

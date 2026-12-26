@@ -22,7 +22,7 @@ import logging
 import threading
 import time
 from dataclasses import dataclass
-from typing import Callable, Protocol
+from typing import Callable, NamedTuple, Protocol
 
 from .errors import ErrorKind
 
@@ -41,6 +41,22 @@ class Bench:
     since: float
 
 
+class Add(NamedTuple):
+    """Add each amount to its field of the hash `key`, and keep the hash for `ttl` seconds from now."""
+    key: str
+    amounts: dict[str, float]
+    ttl: int
+
+
+class Put(NamedTuple):
+    """Set one text field of the hash `key`. With `keep_first`, an existing value is left alone."""
+    key: str
+    field: str
+    value: str
+    ttl: int
+    keep_first: bool = False
+
+
 class Store(Protocol):
     def get_bench(self, provider: str) -> Bench | None: ...
     def set_bench(self, provider: str, bench: Bench) -> None: ...
@@ -55,6 +71,10 @@ class Store(Protocol):
     def put(self, key: str, value: str, ttl: int) -> None: ...
     def fetch(self, key: str) -> str | None: ...
     def keys(self, prefix: str) -> list[str]: ...
+    # used by the usage ledger (usage.py): many counters in one round trip, each key with its own lifetime
+    def apply(self, adds: "list[Add]", sets: "list[Put]" = ()) -> None: ...
+    def read_many(self, keys: list[str]) -> list[dict[str, str]]: ...
+    def describe(self) -> dict: ...
 
 
 class MemoryStore:
@@ -64,6 +84,9 @@ class MemoryStore:
         self._hashes: dict[str, dict[str, float]] = {}
         self._lists: dict[str, list[float]] = {}
         self._values: dict[str, str] = {}
+        self._rows: dict[str, dict[str, float | str]] = {}
+        self._expires: dict[str, float] = {}
+        self._swept = 0.0
         self._lock = threading.Lock()
 
     def get_bench(self, provider):
@@ -119,6 +142,32 @@ class MemoryStore:
         with self._lock:
             return sorted(k for k in self._hashes if k.startswith(prefix))
 
+    def apply(self, adds, sets=()):
+        now = time.time()
+        with self._lock:
+            for key, amounts, ttl in adds:
+                row = self._rows.setdefault(key, {})
+                for field, amount in amounts.items():
+                    row[field] = float(row.get(field, 0.0)) + amount
+                self._expires[key] = now + ttl
+            for key, field, value, ttl, keep_first in sets:
+                row = self._rows.setdefault(key, {})
+                if not (keep_first and field in row):
+                    row[field] = value
+                self._expires[key] = now + ttl
+            if now - self._swept > 3600:  # memory has no expiry of its own
+                self._swept = now
+                for key in [k for k, until in self._expires.items() if until < now]:
+                    self._rows.pop(key, None)
+                    self._expires.pop(key, None)
+
+    def read_many(self, keys):
+        with self._lock:
+            return [{f: str(v) for f, v in self._rows.get(k, {}).items()} for k in keys]
+
+    def describe(self):
+        return {"kind": "memory", "ok": True}
+
 
 class RedisStore:
     """Shared state. Every operation falls back to a local MemoryStore on Redis errors."""
@@ -129,6 +178,7 @@ class RedisStore:
         self._r = client
         self._p = f"{self.PREFIX}{environment}:"
         self._local = MemoryStore()
+        self._ok = True
 
     def _safe(self, op, fallback):
         try:
@@ -221,6 +271,45 @@ class RedisStore:
             names = [m.decode() if isinstance(m, bytes) else m for m in members]
             return sorted(n for n in names if n.startswith(prefix))
         return self._safe(op, lambda: self._local.keys(prefix))
+
+    def apply(self, adds, sets=()):
+        def op():
+            pipe = self._r.pipeline(transaction=False)
+            for key, amounts, ttl in adds:
+                for field, amount in amounts.items():
+                    pipe.hincrbyfloat(self._p + key, field, amount)
+                pipe.expire(self._p + key, ttl)
+            for key, field, value, ttl, keep_first in sets:
+                (pipe.hsetnx if keep_first else pipe.hset)(self._p + key, field, value)
+                pipe.expire(self._p + key, ttl)
+            pipe.execute()
+            self._ok = True
+
+        def fallback():
+            self._ok = False
+            self._local.apply(adds, sets)
+        self._safe(op, fallback)
+
+    def read_many(self, keys):
+        def text(v):
+            return v.decode() if isinstance(v, bytes) else str(v)
+
+        def op():
+            pipe = self._r.pipeline(transaction=False)
+            for key in keys:
+                pipe.hgetall(self._p + key)
+            rows = [{text(f): text(v) for f, v in row.items()} for row in pipe.execute()]
+            self._ok = True
+            return rows
+
+        def fallback():
+            self._ok = False
+            return self._local.read_many(keys)
+        return self._safe(op, fallback) if keys else []
+
+    def describe(self):
+        """`ok` is whether the last usage read or write reached Redis."""
+        return {"kind": "redis", "ok": self._ok}
 
 
 class ProviderHealth:

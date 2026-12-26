@@ -1,0 +1,88 @@
+"""The owner's dashboard: a static page and the read-only endpoints behind it.
+
+`GET /dashboard` serves the page and its files. They hold no data, so they need no key. The page asks for the
+owner's admin key, keeps it in memory only, and reads:
+
+    GET /v1/admin/usage/overview   everything the dashboard shows
+    GET /v1/admin/usage/daily      daily totals per app and model, up to 13 months back
+    GET /v1/admin/usage/calls      one row per call, last 7 days
+
+All of it needs AJ_LLM_ADMIN_KEY. Nothing here writes: keys, budgets and routing are changed elsewhere, by hand.
+"""
+from __future__ import annotations
+
+import os
+from datetime import datetime, timedelta, timezone
+from importlib import resources
+
+from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi.responses import JSONResponse, Response
+
+from .appkeys import parse_app_keys
+from .http import _enabled, get_gateway, require_admin
+from .insight import overview
+from .usage import clean
+
+router = APIRouter()
+
+_TYPES = {"html": "text/html; charset=utf-8", "css": "text/css; charset=utf-8", "js": "text/javascript; charset=utf-8",
+          "svg": "image/svg+xml", "woff2": "font/woff2", "txt": "text/plain; charset=utf-8"}
+# Nothing from anywhere else can run, load or frame this page, and it can only talk to this gateway.
+_PAGE_HEADERS = {
+    "Content-Security-Policy": "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; "
+                               "font-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; "
+                               "frame-ancestors 'none'",
+    "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer", "X-Frame-Options": "DENY",
+    "Cache-Control": "no-cache", "X-Robots-Tag": "noindex"}
+_NO_STORE = {"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"}
+
+
+def _files() -> dict[str, bytes]:
+    return {f.name: f.read_bytes() for f in resources.files("aj_llm_layer.gateway").joinpath("web").iterdir()
+            if f.is_file() and f.name.rsplit(".", 1)[-1] in _TYPES}
+
+
+_cache: dict[str, bytes] | None = None
+
+
+@router.get("/dashboard", include_in_schema=False)
+@router.get("/dashboard/{name}", include_in_schema=False)
+def page(name: str = "index.html"):
+    global _cache
+    if not _enabled():
+        raise HTTPException(status_code=404, detail="not found")
+    if _cache is None:
+        _cache = _files()
+    if name not in _cache:   # only the files we ship, looked up by exact name: no path is ever opened
+        raise HTTPException(status_code=404, detail="not found")
+    return Response(_cache[name], media_type=_TYPES[name.rsplit(".", 1)[-1]], headers=_PAGE_HEADERS)
+
+
+@router.get("/v1/admin/usage/overview", dependencies=[Depends(require_admin)])
+def usage_overview():
+    keys, skipped = parse_app_keys(os.getenv("AJ_LLM_GATEWAY_KEYS"))
+    return JSONResponse(overview(get_gateway(), apps=list(keys), skipped=skipped), headers=_NO_STORE)
+
+
+@router.get("/v1/admin/usage/daily", dependencies=[Depends(require_admin)])
+def usage_daily(days: int = Query(default=31, ge=1, le=397), app: str | None = Query(default=None, max_length=64)):
+    """Daily totals per app and model, oldest first. Days are UTC."""
+    gateway = get_gateway()
+    today = datetime.fromtimestamp(gateway.wall(), timezone.utc)
+    dates = [(today - timedelta(days=n)).strftime("%Y-%m-%d") for n in range(days - 1, -1, -1)]
+    rows = [{"date": date, "app": a, "provider": provider, "model": model,
+             **{name: int(v.get(field, 0)) for name, field in (
+                 ("calls", "calls"), ("failed", "failed"), ("stopped", "stopped"), ("fallback", "fallback"),
+                 ("tokens_in", "in"), ("tokens_out", "out"), ("graded", "graded"), ("correct", "correct"),
+                 ("unpriced", "unpriced"))},
+             "cost_usd": round(v.get("cost", 0.0), 8),
+             "errors": {k[4:]: int(n) for k, n in v.items() if k.startswith("err:")}}
+            for date, day in gateway.usage.days(dates).items() for (a, provider, model), v in sorted(day.items())
+            if app is None or a == clean(app)]
+    return JSONResponse({"days": days, "rows": rows}, headers=_NO_STORE)
+
+
+@router.get("/v1/admin/usage/calls", dependencies=[Depends(require_admin)])
+def usage_calls(limit: int = Query(default=100, ge=1, le=1000), app: str | None = Query(default=None, max_length=64)):
+    """The newest calls, last 7 days: who, which model, what kind of task, how it went. Never what was said."""
+    return JSONResponse({"calls": get_gateway().usage.calls(app=app and clean(app), limit=limit)}, headers=_NO_STORE)
