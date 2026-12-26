@@ -496,3 +496,10 @@ def test_a_key_from_a_skipped_entry_names_its_app_without_the_header(monkeypatch
         assert gw.usage.failed_sign_ins(["2026-12-17"]) == {"treasury_bot": 1, "spare_app": 1, "?": 3}
     finally:
         gateway_http.set_gateway(None)
+
+
+def test_the_centre_is_limited_by_the_windows_height():
+    """Sized by width alone, the ring ran off the bottom of a big screen. Browser checks aren't in CI; this is."""
+    css = WEB.joinpath("app.css").read_text()
+    rule = re.search(r"\.stage \.orb\{([^}]*)\}", css)
+    assert rule and "100vh" in rule[1] and "min(100%" in rule[1]

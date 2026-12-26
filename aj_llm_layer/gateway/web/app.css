@@ -131,4 +131,12 @@ body{margin:0}
 .cut{overflow:hidden;text-overflow:ellipsis}
 .chart{display:block;width:100%;height:100%}
 .root{min-height:100vh}
+/* The centre is limited by the window's height as well as its width, so the home screen fits without scrolling.
+   308px is everything above and below it; at the boards' 1440 by 900 this comes to the size they show. */
+@container (min-width:900.02px){.stage .orb{align-self:center;width:min(100%,max(380px,(100vh - 308px)*700/668))}}
 .door .logo{flex:0 0 26px;width:152px;margin-bottom:8px}
+/* A laptop window with the browser's bars showing is shorter than the boards: the home screen's cards close up. */
+@media (max-height:880px){@container (min-width:900.02px){
+.home .L,.home .R{gap:10px}.home .panel{padding:11px 16px;gap:5px}.home .row{padding:6px 0 0}
+.home .low{margin-bottom:-100px}.home .low [role=img]{height:28px!important}.home .R .link{min-height:38px}
+}}

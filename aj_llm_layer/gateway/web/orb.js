@@ -49,15 +49,16 @@ class Orb {
       const ink = light ? '#11142A' : '#E9ECF6', ink3 = light ? '#5A6180' : '#8E97B5';
       const base = () => ctx.setTransform(S, 0, 0, S, 0, -TOP * S);
       ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.clearRect(0, 0, W, H2); base();
-      const pulse = (heart(t) - 1) / .18, split = ease((t - 1.4) / 1.8);
+      /* on a big screen the drawing grows but its words stay near the size of the panels' */
+      const word = Math.min(1, 1.15 * VW * dpr / W), pulse = (heart(t) - 1) / .18, split = ease((t - 1.4) / 1.8);
       /* the 24-hour ring: when each platform called today */
-      const R = 300, at = (h) => -Math.PI / 2 + h / 24 * 6.2832, lab = small ? 22 : 13;
+      const R = 300, at = (h) => -Math.PI / 2 + h / 24 * 6.2832, lab = small ? 22 : 13 * word;
       ctx.save(); ctx.globalAlpha = ease(t - 2.4); ctx.strokeStyle = light ? 'rgba(11,95,117,.35)' : 'rgba(150,238,255,.28)'; ctx.lineWidth = 1;
       ctx.beginPath(); ctx.arc(CX, CY, R, 0, 6.2832); ctx.stroke();
       for (let h = 0; h < 24; h++) { const a = at(h), l = h % 6 ? 4 : 9; ctx.beginPath(); ctx.moveTo(CX + Math.cos(a) * (R - l), CY + Math.sin(a) * (R - l)); ctx.lineTo(CX + Math.cos(a) * R, CY + Math.sin(a) * R); ctx.stroke(); }
       if (full) { ctx.fillStyle = ink3; ctx.font = '500 ' + lab + 'px "JetBrains Mono", monospace'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
         [['00', 0], ['06', 6], ['12', 12], ['18', 18]].forEach(([s, h]) => { const a = at(h), q = R + (h % 12 ? lab + 7 : -20 - lab / 3); ctx.fillText(s, CX + Math.cos(a) * q, CY + Math.sin(a) * q); });
-        ctx.fillStyle = sel >= 0 ? ink : ink3; ctx.font = '600 ' + (small ? 24 : 14) + 'px Inter, system-ui, sans-serif'; ctx.fillText(sel >= 0 ? APPS[sel].name + ' today' : 'Today', CX, CY - R - (small ? 22 : 18)); }
+        ctx.fillStyle = sel >= 0 ? ink : ink3; ctx.font = '600 ' + (small ? 24 : 14 * word) + 'px Inter, system-ui, sans-serif'; ctx.fillText(sel >= 0 ? APPS[sel].name + ' today' : 'Today', CX, CY - R - (small ? 22 : 18)); }
       ctx.strokeStyle = light ? 'rgba(76,110,245,.35)' : 'rgba(123,147,255,.45)'; ctx.lineWidth = 2.5; ctx.beginPath(); ctx.arc(CX, CY, R, -Math.PI / 2, at(NOW_H)); ctx.stroke();
       ctx.fillStyle = light ? '#4C6EF5' : '#A8B8FF'; ctx.beginPath(); ctx.arc(CX + Math.cos(at(NOW_H)) * R, CY + Math.sin(at(NOW_H)) * R, 4.5, 0, 6.2832); ctx.fill();
       APPS.forEach((app, i) => app.runs.forEach((h) => { const on = sel === i, off = sel >= 0 && !on, rr = R + (i % 2 ? 6 : -6);
@@ -102,7 +103,7 @@ class Orb {
       if (full && split > .6) for (const L of order) {
         const dx = L.sx - CX, dy = L.sy - CY, dl = Math.hypot(dx, dy) || 1, hot = L.app.hot, packed = crowd < 1, fs = small ? (packed ? 20 : 25) : packed ? 15 : 17, sub = small || (packed && !hot) ? '' : L.app.sub, name = packed && L.app.name.length > 13 ? L.app.name.slice(0, 12).trim() + '…' : L.app.name;
         const x = L.sx + dx / dl * L.sr * .78, y = L.sy + dy / dl * L.sr * .78, q = fs * .55, f1 = '600 ' + fs + 'px Inter, system-ui, sans-serif', f2 = '500 14.5px "JetBrains Mono", monospace';
-        ctx.save(); ctx.globalAlpha = (sel < 0 || sel === L.i ? 1 : .6) * ease((split - .6) / .4); ctx.textBaseline = 'middle'; ctx.textAlign = 'left';
+        ctx.save(); ctx.translate(x, y); ctx.scale(word, word); ctx.translate(-x, -y); ctx.globalAlpha = (sel < 0 || sel === L.i ? 1 : .6) * ease((split - .6) / .4); ctx.textBaseline = 'middle'; ctx.textAlign = 'left';
         ctx.font = f1; const w1 = ctx.measureText(name).width; ctx.font = f2; const w2 = sub ? ctx.measureText(sub).width : 0, lz = fs * 1.3, w = Math.max(w1 + lz + q + 17, w2) + 24, h = sub ? 52 : fs * 1.75, bx = Math.max(2, Math.min(VW - w - 2, x - w / 2)), by = y - h / 2, y1 = by + (sub ? 18 : h / 2);
         ctx.fillStyle = light ? 'rgba(255,255,255,.94)' : 'rgba(8,10,22,.86)'; ctx.strokeStyle = hot ? (light ? 'rgba(178,112,10,.75)' : 'rgba(255,196,107,.75)') : light ? 'rgba(11,95,117,.45)' : 'rgba(150,238,255,.55)'; ctx.lineWidth = small ? 1.8 : 1; ctx.beginPath(); ctx.roundRect(bx, by, w, h, 8); ctx.fill(); ctx.stroke();
         const pic = self.logo(L.app.id, light), lx = bx + 11, ly = y1 - lz / 2;

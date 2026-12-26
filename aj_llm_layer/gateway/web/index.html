@@ -55,7 +55,7 @@
   </header>
 
   <template data-if="is.platforms">
-  <main class="stage">
+  <main class="stage home">
     <canvas class="lines" data-ref="lines" aria-hidden="true"></canvas>
     <div class="col L">
       <section class="{{budgetPanel}}" data-a="budgets" data-s="--c:#B197FC">
@@ -114,6 +114,7 @@
         <template data-each="firsts" data-as="f">
           <div data-s="display:flex; justify-content:space-between; gap:10px; padding:5px 0; border-top:1px dashed var(--line)"><span data-s="font-size:15px">{{f.family}}</span><span class="mono mid" data-s="font-size:13px; align-self:center">{{f.model}}</span></div>
         </template>
+        <template data-if="noFirsts"><p class="mid" data-s="font-size:15px">Nothing to compare yet. It needs graded answers.</p></template>
       </section>
       <section class="panel low" data-s="--c:#7C93FF">
         <header class="ph"><span class="ic" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#0B0E1C" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 17l6-6 4 4 8-9"/></svg></span><h2>Spend this month</h2><span class="mono" data-s="font-size:17px">{{all.month}}</span></header>
