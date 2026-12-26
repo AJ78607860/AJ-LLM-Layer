@@ -124,6 +124,17 @@ class ResponsesService:
         run = Run(app, request, candidates, tuple(attempts))
 
         started = time.monotonic()
+        try:
+            return self._run(run, attempts, started, body=body, convo=convo, previous=previous, data_class=data_class,
+                             tools=tools, instructions=instructions, understanding=understanding)
+        except Exception:
+            if not run.counted:   # a fault of ours still counts as a call
+                self.gw.count(run, attempts, error="internal", latency_ms=int((time.monotonic() - started) * 1000))
+            raise
+
+    def _run(self, run: Run, attempts: list[Attempt], started: float, *, body: dict, convo: Conversation, previous,
+             data_class: str, tools: list, instructions, understanding: dict) -> dict:
+        app, request, candidates, prev_id = run.app, run.request, run.candidates, body.get("previous_response_id")
         last: ProviderError | None = None
         rejected: set[str] = set()   # providers that answered 400: try a different provider, not their other models
         for cand in candidates:

@@ -144,6 +144,11 @@ def test_the_responses_endpoint_counts_answers_and_failures():
         ResponsesService(gw).respond({"input": "hello there"}, app="aj_assistant", data_class="personal")
     row = today(gw)["aj_assistant", "openai", "gpt-mini"]   # small talk goes to the fast tier
     assert (row["calls"], row["failed"], row["err:quota"], row["in"]) == (2, 1, 1, 20)
+    gw.health.reset("openai")
+    gw._providers = {"openai": None}   # a fault of ours
+    with pytest.raises(AttributeError):
+        ResponsesService(gw).respond({"input": "hello there"}, app="aj_assistant", data_class="personal")
+    assert sum(r.get("err:internal", 0) for r in today(gw).values()) == 1
 
 
 def test_a_grade_lands_on_the_day_of_the_call_and_on_its_row():

@@ -109,7 +109,7 @@ def test_routing_execution_adapter_pins_provider_and_model():
 
 
 def test_one_malformed_key_entry_no_longer_locks_out_every_app(setup, monkeypatch, caplog):
-    """AJ, 26 Dec 2026: a bad paste of one new key switched off every app. Now only that entry is skipped."""
+    """One bad paste once switched off every app. Now only that entry is skipped."""
     client, _ = setup
     monkeypatch.setenv("AJ_LLM_GATEWAY_KEYS",
                        f"aj_assistant:{AJ_KEY}, calibre:{CALIBRE_KEY},caliber_qa:{'q' * 30} trailing")

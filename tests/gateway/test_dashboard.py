@@ -19,7 +19,7 @@ from aj_llm_layer.gateway.insight import overview
 from aj_llm_layer.gateway.usage import DAY, Billed, Call, increments
 
 from .dashboard_demo import ADMIN, APPS, KEYS, NOW, H, L, O, S, T, demo_env, demo_gateway
-from .test_router import BASE_ENV, Fake
+from .test_router import Fake
 
 WEB = resources.files("aj_llm_layer.gateway").joinpath("web")
 READS = ("/v1/admin/usage/overview", "/v1/admin/usage/daily", "/v1/admin/usage/calls")
@@ -418,3 +418,21 @@ def test_odd_app_names_are_shown_as_text():
     odd = 'x"><img src=x onerror=alert(1)>|y'
     add(gw, 40, app=odd, ok=False)
     fill(overview(gw, apps=[odd]))
+
+
+def test_a_call_over_http_reaches_the_dashboard(monkeypatch):
+    for k, v in demo_env().items():
+        monkeypatch.setenv(k, v)
+    gw = fresh()
+    gateway_http.set_gateway(gw)
+    try:
+        c = TestClient(app)
+        body = {"messages": [{"role": "user", "content": "hi"}], "data_class": "non_personal", "task_family": "writing"}
+        reply = c.post("/v1/complete", json=body, headers=bearer(APP_KEY)).json()
+        assert c.post("/v1/feedback", json={"call_id": reply["call_id"], "correct": True}, headers=bearer(APP_KEY)).status_code == 200
+        o = c.get(READS[0], headers=bearer(ADMIN)).json()
+        p = next(p for p in o["platforms"] if p["id"] == "aj_assistant")
+        assert (p["calls"], p["graded"], p["last_call"]) == (1, 1, NOW) and p["spend_today"] == pytest.approx(reply["cost_usd"])
+        assert p["models"][0]["model"] == reply["model"] and o["how"]["trying"] == 1
+    finally:
+        gateway_http.set_gateway(None)
