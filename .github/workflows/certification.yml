@@ -13,18 +13,28 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.13'
-      - uses: actions/checkout@v4
-        with:
-          repository: AJ78607860/AJ-Personal-Assistant
-          ref: ec57d34cb43199916fc7551a6a7bdc47dc06e7d1
-          path: sender-source
       - name: Install declared dependencies and disposable Redis
         run: |
           python -m pip install --upgrade pip
           python -m pip install -e '.[dev]'
           sudo apt-get update
           sudo apt-get install -y redis-server
-      - name: Synthetic receiver, Redis and actual sender contract tests
+      - name: Synthetic receiver and Redis tests
+        run: AJ_TEST_REDIS_SERVER="$(command -v redis-server)" python -m pytest -q
+      # Paused on pull requests while the sender, AJ Assistant, is on hold. To run it: Actions > shadow-certification >
+      # Run workflow. To turn it back on for every pull request, delete the two `if:` lines below. Either way it needs an
+      # Actions secret, AJ_SENDER_READ_TOKEN: a fine-grained token with read-only "Contents" access to that one
+      # private repository.
+      - uses: actions/checkout@v4
+        if: github.event_name == 'workflow_dispatch'
+        with:
+          repository: AJ78607860/AJ-Personal-Assistant
+          ref: ec57d34cb43199916fc7551a6a7bdc47dc06e7d1
+          path: sender-source
+          token: ${{ secrets.AJ_SENDER_READ_TOKEN || github.token }}
+          persist-credentials: false
+      - name: Actual sender contract tests
+        if: github.event_name == 'workflow_dispatch'
         env:
           AJ_SENDER_SOURCE: ${{ github.workspace }}/sender-source
-        run: AJ_TEST_REDIS_SERVER="$(command -v redis-server)" python -m pytest -q
+        run: AJ_TEST_REDIS_SERVER="$(command -v redis-server)" python -m pytest -q tests/test_aj_sender_contract.py

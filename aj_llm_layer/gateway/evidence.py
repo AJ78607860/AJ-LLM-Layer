@@ -42,6 +42,7 @@ class EvidenceLedger:
         self.store = store
         self.catalog_version = catalog_version
         self._clock = clock
+        self.on_grade: Callable[[str, dict, bool], None] | None = None   # told about every graded call
 
     @staticmethod
     def _key(family: str, model: str) -> str:
@@ -62,7 +63,8 @@ class EvidenceLedger:
     def new_call(self, *, family: str, model: str, provider: str, app: str) -> str:
         call_id = "call_" + secrets.token_hex(12)
         self.store.put(f"call:{call_id}", json.dumps(
-            {"family": family, "model": model, "provider": provider, "app": app}), CALL_TTL)
+            {"family": family, "model": model, "provider": provider, "app": app,
+             "at": self._clock()}), CALL_TTL)
         return call_id
 
     # -- grading ---------------------------------------------------------------
@@ -85,6 +87,8 @@ class EvidenceLedger:
             raise ValueError("call already graded")
         self.store.put(f"graded:{call_id}", "1", CALL_TTL)
         self.grade(call["family"], call["model"], correct)
+        if self.on_grade:
+            self.on_grade(call_id, call, correct)
         return call
 
     # -- read side -------------------------------------------------------------

@@ -20,4 +20,4 @@ testpaths = ["tests"]
 
 [tool.setuptools.package-data]
 "aj_llm_layer.certification" = ["*.json"]
-"aj_llm_layer.gateway" = ["*.json"]
+"aj_llm_layer.gateway" = ["*.json", "web/*"]

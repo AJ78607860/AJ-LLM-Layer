@@ -46,3 +46,28 @@ class FakeRedis:
     def lrange(self, key, start, stop):
         items = self.data.get(key, [])
         return [str(v).encode() for v in (items[start:] if stop == -1 else items[start:stop + 1])]
+
+    def hset(self, key, field, value):
+        self.data.setdefault(key, {})[field] = value
+
+    def hsetnx(self, key, field, value):
+        self.data.setdefault(key, {}).setdefault(field, value)
+
+    def pipeline(self, transaction=True):
+        return _Pipeline(self)
+
+
+class _Pipeline:
+    """Queues calls and runs them together, like redis-py's."""
+
+    def __init__(self, client):
+        self._client, self._queue = client, []
+
+    def __getattr__(self, name):
+        def queue(*args):
+            self._queue.append((name, args))
+            return self
+        return queue
+
+    def execute(self):
+        return [getattr(self._client, name)(*args) for name, args in self._queue]

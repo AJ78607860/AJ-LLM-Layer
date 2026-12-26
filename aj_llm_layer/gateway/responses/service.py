@@ -18,7 +18,8 @@ import time
 from ..errors import FALLBACK_KINDS, RETRY_KINDS, ErrorKind, ProviderError
 from ..types import Attempt, CompletionRequest, Message, Usage
 from .items import Conversation, UnsupportedInput, parse_input
-from ..router import _FALLBACK_SKIPS
+from ..router import _FALLBACK_SKIPS, Run
+from ..usage import Billed
 from .store import ResponseStore
 from .translate import (anthropic_output, anthropic_request, can_serve, items_to_conversation, new_id,
                         openai_output, openai_request, wants_json)
@@ -120,8 +121,20 @@ class ResponsesService:
         if previous is not None:   # keep a tool loop on the model that started it, when it's still usable
             sticky = [c for c in candidates if (c.provider, c.model) == (previous.provider, previous.model)]
             candidates = sticky + [c for c in candidates if c not in sticky]
+        run = Run(app, request, candidates, tuple(attempts), understanding["tier_source"] == "app")
 
         started = time.monotonic()
+        try:
+            return self._run(run, attempts, started, body=body, convo=convo, previous=previous, data_class=data_class,
+                             tools=tools, instructions=instructions, understanding=understanding)
+        except Exception:
+            if not run.counted:   # a fault of ours still counts as a call
+                self.gw.count(run, attempts, error="internal", latency_ms=int((time.monotonic() - started) * 1000))
+            raise
+
+    def _run(self, run: Run, attempts: list[Attempt], started: float, *, body: dict, convo: Conversation, previous,
+             data_class: str, tools: list, instructions, understanding: dict) -> dict:
+        app, request, candidates, prev_id = run.app, run.request, run.candidates, body.get("previous_response_id")
         last: ProviderError | None = None
         rejected: set[str] = set()   # providers that answered 400: try a different provider, not their other models
         for cand in candidates:
@@ -163,6 +176,7 @@ class ResponsesService:
                 ms = int((time.monotonic() - t0) * 1000)
                 attempts.append(Attempt(provider=name, model=model, outcome="ok", latency_ms=ms))
                 cost = self.gw._cost(model, Usage(**usage))
+                run.billed.append(Billed(name, model, usage["input_tokens"], usage["output_tokens"], cost))
                 self.gw.health.record_success(name, cost)
                 self.gw.ledger.record_attempt(request.task_family, model, ok=True, timeout=False,
                                               latency_ms=ms, cost_usd=cost)
@@ -181,6 +195,8 @@ class ResponsesService:
                          int((time.monotonic() - started) * 1000), usage["input_tokens"], usage["output_tokens"],
                          sum(1 for i in output if i.get("type") == "function_call"), previous is not None, fallback,
                          ",".join(f"{a.provider}/{a.model}:{a.outcome}" for a in attempts))
+                self.gw.count(run, attempts, provider=name, model=model, selection=cand.selection, fallback=fallback,
+                              latency_ms=int((time.monotonic() - started) * 1000), call_id=call_id)
                 return {
                     "id": response_id, "object": "response", "created_at": int(time.time()), "status": status,
                     "model": model, "output": output, "output_text": text,
@@ -208,6 +224,7 @@ class ResponsesService:
         status, etype, code = _ERROR[kind]
         log.warning("llm_responses app=%s family=%s tier=%s outcome=%s attempts=%s", app, request.task_family,
                     request.tier, kind.value, ",".join(f"{a.provider}/{a.model}:{a.outcome}" for a in attempts))
+        self.gw.count(run, attempts, error=kind.value, latency_ms=int((time.monotonic() - started) * 1000))
         message = (f"no model could answer ({kind.value})" if last is None else f"all models failed (last: {last})")
         raise ResponsesError(status, message, etype, code, attempts=tuple(attempts))
 
