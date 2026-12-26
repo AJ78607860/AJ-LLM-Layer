@@ -178,7 +178,7 @@ takes over mid-answer. An invalid request or bad key gets the usual JSON error b
 | Variable | Purpose | Default |
 |---|---|---|
 | `AJ_LLM_GATEWAY_ENABLED` | Turns on `/v1/*` (404 otherwise) | off |
-| `AJ_LLM_GATEWAY_KEYS` | Per-app keys `aj_assistant:<key>,calibre:<key>` (32+ chars each) | none → 503 |
+| `AJ_LLM_GATEWAY_KEYS` | Per-app keys `aj_assistant:<key>,calibre:<key>` (32+ chars each). A malformed entry is skipped and named in the log (never its key); the other apps keep working | no valid entry → 503 |
 | `OPENAI_API_KEY`, `ANTHROPIC_API_KEY` | Provider keys | none → provider skipped |
 | `AJ_LLM_SELECTION` | `routed` (evidence and price) or `ordered` (fixed provider order) | `routed` |
 | `AJ_LLM_STRATEGY` | `cost_efficient`, `quality_first`, `balanced`, `latency_sensitive` | `cost_efficient` |

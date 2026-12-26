@@ -106,3 +106,38 @@ def test_routing_execution_adapter_pins_provider_and_model():
     result = adapter.complete(Request(model="claude-routed", task_family="cortex_analysis", prompt="x"))
     assert result.model == "claude-routed" and fakes["anthropic"].calls == ["claude-routed"]
     assert fakes["openai"].calls == []
+
+
+def test_one_malformed_key_entry_no_longer_locks_out_every_app(setup, monkeypatch, caplog):
+    """AJ, 26 Dec 2026: a bad paste of one new key switched off every app. Now only that entry is skipped."""
+    client, _ = setup
+    monkeypatch.setenv("AJ_LLM_GATEWAY_KEYS",
+                       f"aj_assistant:{AJ_KEY}, calibre:{CALIBRE_KEY},caliber_qa:{'q' * 30} trailing")
+    with caplog.at_level("WARNING", logger="aj.llm_layer.gateway.http"):
+        assert client.post("/v1/complete", json=BODY, headers=auth(CALIBRE_KEY)).status_code == 200
+        assert client.post("/v1/complete", json=BODY, headers=auth(AJ_KEY)).status_code == 200
+        bad = "q" * 30 + " trailing"
+        assert client.post("/v1/complete", json=BODY, headers=auth(bad)).status_code == 401
+    assert "caliber_qa: key has a space or line break in it" in caplog.text
+    assert "q" * 30 not in caplog.text                      # the key itself is never logged
+
+
+@pytest.mark.parametrize("entry,why", [
+    ("noseparator" + "k" * 40, "no `app:` before the key"),
+    ("short:abc", "key shorter than 32 characters"),
+    ("uni:" + "é" * 40, "key has a character that isn't plain ASCII"),
+    (f"aj_assistant:{'z' * 40}", "the same app is listed twice"),
+])
+def test_each_kind_of_bad_entry_is_named_and_skipped(setup, monkeypatch, caplog, entry, why):
+    client, _ = setup
+    monkeypatch.setattr(gateway_http, "_warned_config", None)
+    monkeypatch.setenv("AJ_LLM_GATEWAY_KEYS", f"aj_assistant:{AJ_KEY},{entry}")
+    with caplog.at_level("WARNING", logger="aj.llm_layer.gateway.http"):
+        assert client.post("/v1/complete", json=BODY, headers=auth(AJ_KEY)).status_code == 200
+    assert why in caplog.text
+
+
+def test_with_no_valid_entry_it_still_fails_closed(monkeypatch):
+    monkeypatch.setenv("AJ_LLM_GATEWAY_ENABLED", "true")
+    monkeypatch.setenv("AJ_LLM_GATEWAY_KEYS", "a:short,b:" + "x" * 10)
+    assert TestClient(app).post("/v1/complete", json=BODY, headers=auth("short")).status_code == 503

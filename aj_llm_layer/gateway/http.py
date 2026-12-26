@@ -48,16 +48,40 @@ def _enabled() -> bool:
     return (os.getenv("AJ_LLM_GATEWAY_ENABLED") or "").strip().lower() == "true"
 
 
+_warned_config: str | None = None
+
+
 def _app_keys() -> dict[str, str]:
+    """Per-app keys from AJ_LLM_GATEWAY_KEYS (`app:key,app:key`).
+
+    A malformed entry is skipped and named in the log (never its key), and the other apps keep working
+    (AJ, 26 Dec 2026: one bad paste had switched off every app's key). With no valid entry at all the gateway
+    still fails closed (503). A skipped entry grants nothing: only a well-formed key can ever match.
+    """
+    global _warned_config
+    raw = os.getenv("AJ_LLM_GATEWAY_KEYS") or ""
     keys: dict[str, str] = {}
-    for entry in (os.getenv("AJ_LLM_GATEWAY_KEYS") or "").split(","):
-        app, sep, key = entry.strip().partition(":")
-        if not entry.strip():
+    problems: list[str] = []
+    for n, entry in enumerate(raw.split(","), 1):
+        entry = entry.strip()
+        if not entry:
             continue
-        if not (sep and app and len(key) >= MIN_KEY_CHARS and key.isascii()
-                and not any(c.isspace() for c in key)):
-            return {}  # malformed configuration fails closed
+        app, sep, key = entry.partition(":")
+        app = app.strip()
+        name = app if app and app.isascii() and app.replace("_", "").replace("-", "").isalnum() else f"entry {n}"
+        why = ("no `app:` before the key" if not (sep and app) else
+               f"key shorter than {MIN_KEY_CHARS} characters" if len(key) < MIN_KEY_CHARS else
+               "key has a character that isn't plain ASCII" if not key.isascii() else
+               "key has a space or line break in it" if any(c.isspace() for c in key) else
+               "the same app is listed twice" if app in keys else "")
+        if why:
+            problems.append(f"{name}: {why}")
+            continue
         keys[app] = key
+    if problems and raw != _warned_config:  # once per configuration, not on every request
+        _warned_config = raw
+        log.warning("AJ_LLM_GATEWAY_KEYS: skipped %d malformed entr%s (%s); %d app key(s) active",
+                    len(problems), "y" if len(problems) == 1 else "ies", "; ".join(problems), len(keys))
     return keys
 
 
