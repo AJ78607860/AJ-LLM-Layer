@@ -346,7 +346,8 @@ def _findings(gateway, month, boards) -> tuple[list[dict], list[dict]]:
         if not cheaper:
             continue
         if x is None or x["state"] != "proven":
-            rejected.append({**base, "reason": "current_unproven", "graded": x["graded"] if x else 0})
+            rejected.append({**base, "reason": "current_unproven", "graded": x["graded"] if x else 0,
+                             "restricted": family in RESTRICTED_FAMILIES})
             continue
         good, blocked = [], []
         for cost, r in cheaper:

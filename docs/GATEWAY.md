@@ -202,7 +202,7 @@ GET /v1/admin/usage/calls?limit=100&app=calibre one row per call, last 7 days
 | Daily detail (task family, reason chosen, quarter hour) and failed sign-ins | 62 days |
 | Daily totals per app and model, monthly totals per app, model and task family | 430 days (over 13 months) |
 
-- **History needs Redis.** Without `AJ_LLM_STATE_REDIS_URL` it is lost on restart, and the dashboard says so. Use an instance that saves to disk and has the `noeviction` policy, or old totals can vanish early. Allow roughly 0.5 KB per call for the 7 days of rows, plus a few tens of MB for 13 months of totals.
+- **History needs Redis.** Without `AJ_LLM_STATE_REDIS_URL` it is lost on restart, and the dashboard says so. Use an instance that saves to disk and has the `noeviction` policy, or old totals can vanish early. Allow roughly 0.5 KB per call for the 7 days of rows, plus about 10 MB for 13 months of totals.
 - **History starts on the day this is deployed.** Earlier calls can't be recovered.
 - **Counting never blocks an answer.** If Redis is down, calls carry on and the dashboard says figures may be missing.
 - Days and months are UTC. Costs are token usage at catalogue prices, not the provider's invoice.

@@ -2,7 +2,7 @@
    a 24-hour ring. Drawn on a canvas; `Orb` only needs the numbers. */
 'use strict';
 const VW = 700, VH = 668, TOP = 4, CX = 350, CY = 350;   /* the window on the drawing */
-const MOST_LOBES = 10;                                   /* past this the lobes stop being readable; the lists show everyone */
+const MOST_LOBES = 9;                                    /* past this the lobes stop being readable; the lists show everyone */
 const seeded = (seed) => () => { seed |= 0; seed = (seed + 0x6d2b79f5) | 0; let t = Math.imul(seed ^ (seed >>> 15), 1 | seed); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
 
 class Orb {
@@ -65,7 +65,7 @@ class Orb {
         ctx.beginPath(); ctx.arc(CX + Math.cos(at(h)) * rr, CY + Math.sin(at(h)) * rr, on ? 3.8 : 2.4, 0, 6.2832); ctx.fill(); }));
       ctx.restore();
       /* the flower: turns slowly and sways, so near lobes are larger and brighter */
-      const turn = t * .035, yaw = .32 * Math.sin(t * .17), D = 130 * split, R0 = (90 * (.35 + .65 * crowd) + 62 * (1 - split)) * (1 + .045 * pulse);
+      const turn = t * .035, yaw = .32 * Math.sin(t * .17), D = (130 + 45 * (1 - crowd)) * split, R0 = (90 * (.1 + .9 * crowd) + 62 * (1 - split)) * (1 + .045 * pulse);
       for (const L of lobes) { const a = L.ang + turn, wob = 4 * Math.sin(t * .8 + L.i), x = Math.cos(a) * (D + wob), y = Math.sin(a) * (D + wob), z = x * Math.sin(yaw), f = 700 / (700 - z);
         L.sx = CX + x * Math.cos(yaw) * f; L.sy = CY + y * f; L.sr = R0 * f * (1 + (L.k - 1) * split); L.z = z; }
       const order = [...lobes].sort((p, q) => p.z - q.z);
@@ -100,15 +100,15 @@ class Orb {
       if (full) { say('Ledgers Lab LLM', .2, 1.6); say(APPS.length + (APPS.length === 1 ? ' platform' : ' platforms'), 1.6, 3.4); }
       /* the tags on the lobes' outer edges */
       if (full && split > .6) for (const L of order) {
-        const dx = L.sx - CX, dy = L.sy - CY, dl = Math.hypot(dx, dy) || 1, hot = L.app.hot, fs = small ? 25 : 17, sub = small ? '' : L.app.sub;
+        const dx = L.sx - CX, dy = L.sy - CY, dl = Math.hypot(dx, dy) || 1, hot = L.app.hot, packed = crowd < 1, fs = small ? (packed ? 20 : 25) : packed ? 15 : 17, sub = small || (packed && !hot) ? '' : L.app.sub, name = packed && L.app.name.length > 13 ? L.app.name.slice(0, 12).trim() + '…' : L.app.name;
         const x = L.sx + dx / dl * L.sr * .78, y = L.sy + dy / dl * L.sr * .78, q = fs * .55, f1 = '600 ' + fs + 'px Inter, system-ui, sans-serif', f2 = '500 14.5px "JetBrains Mono", monospace';
         ctx.save(); ctx.globalAlpha = (sel < 0 || sel === L.i ? 1 : .6) * ease((split - .6) / .4); ctx.textBaseline = 'middle'; ctx.textAlign = 'left';
-        ctx.font = f1; const w1 = ctx.measureText(L.app.name).width; ctx.font = f2; const w2 = sub ? ctx.measureText(sub).width : 0, lz = fs * 1.3, w = Math.max(w1 + lz + q + 17, w2) + 24, h = sub ? 52 : fs * 1.75, bx = Math.max(2, Math.min(VW - w - 2, x - w / 2)), by = y - h / 2, y1 = by + (sub ? 18 : h / 2);
+        ctx.font = f1; const w1 = ctx.measureText(name).width; ctx.font = f2; const w2 = sub ? ctx.measureText(sub).width : 0, lz = fs * 1.3, w = Math.max(w1 + lz + q + 17, w2) + 24, h = sub ? 52 : fs * 1.75, bx = Math.max(2, Math.min(VW - w - 2, x - w / 2)), by = y - h / 2, y1 = by + (sub ? 18 : h / 2);
         ctx.fillStyle = light ? 'rgba(255,255,255,.94)' : 'rgba(8,10,22,.86)'; ctx.strokeStyle = hot ? (light ? 'rgba(178,112,10,.75)' : 'rgba(255,196,107,.75)') : light ? 'rgba(11,95,117,.45)' : 'rgba(150,238,255,.55)'; ctx.lineWidth = small ? 1.8 : 1; ctx.beginPath(); ctx.roundRect(bx, by, w, h, 8); ctx.fill(); ctx.stroke();
         const pic = self.logo(L.app.id, light), lx = bx + 11, ly = y1 - lz / 2;
         if (pic) { ctx.save(); if (pic.bare) ctx.drawImage(pic, lx - lz * .14, ly - lz * .14, lz * 1.28, lz * 1.28); else { ctx.beginPath(); ctx.roundRect(lx, ly, lz, lz, lz * .24); ctx.clip(); ctx.drawImage(pic, lx, ly, lz, lz); ctx.strokeStyle = light ? 'rgba(60,72,140,.4)' : 'rgba(160,176,240,.45)'; ctx.lineWidth = 1.5; ctx.stroke(); } ctx.restore(); }
         else { ctx.save(); ctx.strokeStyle = ink3; ctx.lineWidth = small ? 1.8 : 1.2; ctx.setLineDash([3, 3]); ctx.beginPath(); ctx.roundRect(lx + 1, ly + 1, lz - 2, lz - 2, lz * .24); ctx.stroke(); ctx.restore(); }
-        ctx.fillStyle = ink; ctx.font = f1; ctx.fillText(L.app.name, lx + lz + 8, y1 + .5);
+        ctx.fillStyle = ink; ctx.font = f1; ctx.fillText(name, lx + lz + 8, y1 + .5);
         const qx = lx + lz + 8 + w1 + 9 + q / 2; ctx.beginPath(); ctx.arc(qx, y1, q / 2, 0, 7); if (L.app.calls) { ctx.fillStyle = hot ? (light ? '#D98A12' : '#FFC46B') : light ? '#137A4C' : '#3ECF8E'; ctx.fill(); } else { ctx.strokeStyle = ink3; ctx.stroke(); }
         if (sub) { ctx.fillStyle = hot ? (light ? '#8A5200' : '#FFC46B') : light ? '#3A4060' : '#AEB8D6'; ctx.font = f2; ctx.fillText(sub, bx + 12, by + 38); }
         ctx.restore();

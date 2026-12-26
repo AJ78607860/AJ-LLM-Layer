@@ -93,7 +93,7 @@
       </div>
       <div class="cards">
         <template data-each="cards" data-as="c">
-          <button type="button" class="pcard" data-click="c.pick"><b data-s="display:flex; align-items:center; gap:7px; font-size:15px; font-weight:600; letter-spacing:-.01em; white-space:nowrap"><i class="lg" data-s="{{c.lg}};width:22px;height:22px"></i>{{c.name}}<i class="{{c.sq}}" data-s="margin-left:auto"></i></b><span class="mono" data-s="font-size:14px">{{c.line}}</span><span class="{{c.subCls}}" data-s="font-size:13px">{{c.sub}}</span></button>
+          <button type="button" class="pcard" data-click="c.pick"><b data-s="display:flex; align-items:center; gap:7px; font-size:15px; font-weight:600; letter-spacing:-.01em; white-space:nowrap"><i class="lg" data-s="{{c.lg}};width:22px;height:22px"></i><span class="cut">{{c.name}}</span><i class="{{c.sq}}" data-s="margin-left:auto"></i></b><span class="mono" data-s="font-size:14px">{{c.line}}</span><span class="{{c.subCls}}" data-s="font-size:13px">{{c.sub}}</span></button>
         </template>
       </div>
     </div>

@@ -75,10 +75,11 @@ function viewModel(d, ui) {
       : 'The gateway is set to a fixed order. To act on it, set AJ_LLM_SELECTION to routed.');
   const findings = d.findings.map((f) => ({ lg: LG(f.app), app: f.app, title: `${nameOf(f.app)}’s ${familyName(f.family).toLowerCase()} calls${d.findings.some((g) => g !== f && g.app === f.app && g.family === f.family) ? ' on ' + unbroken(f.model) : ''} would cost ${pc(f.less)} less on ${unbroken(f.suggested)} at the same quality.`, save: whole(f.saving), why: why(f),
     rows: f.rows.map((r) => ({ id: r.model, role: r.role, lb: pc(r.accuracy_lower_bound), graded: num(r.graded), cpc: small(r.cost_per_correct_usd), p95: secs(r.latency_p95_ms), cost: whole(r.cost) })) }));
+  const STAKES = 'High-stakes work never moves to a cheaper model on evidence alone.';
   const notWhy = (r) => ({
     personal_data: `${r.other} is cheaper at the same quality, but ${provider(r.other_provider)} isn’t approved for personal data.`,
-    current_unproven: `Can’t say yet: ${r.model} has ${num(r.graded)} of the ${set.samples} graded answers needed, or hasn’t cleared the bar.`,
-    learning: r.restricted ? 'High-stakes work never moves to a cheaper model on evidence alone.' : r.stale ? `Can’t say yet: the grades for ${r.other} are too old to count.` : `Can’t say yet: ${r.other} has ${num(r.graded)} of the ${set.samples} graded answers needed.`,
+    current_unproven: r.restricted ? STAKES : r.graded < d.settings.min_samples ? `Can’t say yet: ${r.model}, used now, has ${num(r.graded)} of the ${set.samples} graded answers needed.` : `Can’t compare: ${r.model}, used now, doesn’t clear the ${set.bar} bar itself or its grades are too old.`,
+    learning: r.restricted ? STAKES : r.stale ? `Can’t say yet: the grades for ${r.other} are too old to count.` : `Can’t say yet: ${r.other} has ${num(r.graded)} of the ${set.samples} graded answers needed.`,
     below_bar: `${r.other} is cheaper, but it doesn’t clear the ${set.bar} bar.`, lower_quality: `${r.other} is cheaper and clears the bar, but it is measurably worse than ${r.model}.`,
     no_key: `${r.other} is cheaper at the same quality, but there is no ${provider(r.other_provider)} key.`, routing_already_prefers: `Nothing to do: routing already prefers ${r.other} for new calls.` }[r.reason] || '');
   const nots = d.not_suggested.map((r) => ({ lg: LG(r.app), app: r.app, t: `${nameOf(r.app)}’s ${familyName(r.family).toLowerCase()}.`, d: notWhy(r) }));
