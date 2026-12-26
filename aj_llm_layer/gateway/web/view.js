@@ -5,6 +5,7 @@
 const KNOWN = {
   ajassistant: ['AJ Assistant', 'aj_assistant.svg'], calibre: ['Caliber', 'caliber.svg'], caliber: ['Caliber', 'caliber.svg'],
   caliberqa: ['Caliber QA', 'caliber.svg'], calibreqa: ['Caliber QA', 'caliber.svg'], quadrahelm: ['Quadrahelm', 'quadrahelm.svg'],
+  paymentschaser: ['Payments Chaser', 'arena.svg'],   /* the first letter of the Arena wordmark: the whole word can't be read at this size */
   ledgerslab: ['Ledgers Lab', ['ledgerslab-symbol-light.svg', 'ledgerslab-symbol-ink.svg']] };
 const known = (id) => KNOWN[String(id).toLowerCase().replace(/[^a-z0-9]/g, '')];
 const plain = (id) => { const s = String(id).replace(/[_-]+/g, ' ').trim(); return s.charAt(0).toUpperCase() + s.slice(1); };
