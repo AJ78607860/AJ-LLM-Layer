@@ -1,5 +1,6 @@
 """The owner's dashboard: who may read it, what it works out, and that every view fills in. All data is made up."""
 import json
+import random
 import re
 import shutil
 import subprocess
@@ -50,10 +51,10 @@ def client(demo, monkeypatch):
     gateway_http.set_gateway(None)
 
 
-def fresh(env=None, now=NOW):
+def fresh(env=None, now=NOW, seed=1):
     return Gateway(load_config({"OPENAI_API_KEY": "x", "ANTHROPIC_API_KEY": "x", **(env or {})}),
                    providers={"openai": Fake("openai", []), "anthropic": Fake("anthropic", [])},
-                   wall_clock=lambda: now, retry_delay=0)
+                   wall_clock=lambda: now, retry_delay=0, rng=random.Random(seed))
 
 
 def add(gw, n=100, *, app="calibre", model=S, family="extraction", tier="standard", selection="proven", ok=True, personal=False,
@@ -222,15 +223,20 @@ def test_the_leaderboard_agrees_with_what_routing_does():
     assert (states[S], chosen[S]) == ("proven", "proven") and (states[L], chosen[L]) == ("poor", "proven_poor")
 
 
-def test_what_the_brain_learns_is_noted_once():
+@pytest.mark.parametrize("seed", range(12))
+def test_what_the_brain_learns_is_noted_once(seed):
+    """Two equally priced models are tried at random, so either can prove itself first. One may then overtake."""
     from .test_usage import ask
-    gw = fresh()
-    for _ in range(80):   # two equally priced models share these at random
+    gw = fresh(seed=seed)
+    for _ in range(80):
         out = gw.complete(ask(), app="calibre")
         gw.feedback(out.call_id, True, app="calibre")
     events = overview(gw, apps=["calibre"])["learned"]["events"]
-    assert events and all(e["kind"] == "proven" and e["family"] == "writing" for e in events)
-    assert len({e["model"] for e in events}) == len(events)
+    proven = [e for e in events if e["kind"] == "proven"]
+    assert proven and all(e["kind"] in ("proven", "best") and e["family"] == "writing" for e in events)
+    assert len({(e["kind"], e["model"]) for e in events}) == len(events)
+    assert sum(1 for e in proven if e.get("best")) == 1   # only the first to pass became best value by passing
+    assert all(e["over"] in {x["model"] for x in proven} for e in events if e["kind"] == "best")
 
 
 def test_forced_and_chosen_calls_are_split(figures):

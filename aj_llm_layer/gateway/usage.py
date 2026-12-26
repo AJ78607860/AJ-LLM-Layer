@@ -223,7 +223,8 @@ class UsageLedger:
             was = before["models"].get(model)
             if was and was != state and state in ("proven", "poor"):
                 events.append({"kind": state, "model": model,
-                               **({"best": True} if state == "proven" and after["best"] == model else {})})
+                               **({"best": True} if state == "proven" and after["best"] == model
+                                  and not before["best"] else {})})
         if before["best"] and after["best"] and before["best"] != after["best"]:
             events.append({"kind": "best", "model": after["best"], "over": before["best"]})
         self.store.apply([], [
