@@ -392,8 +392,8 @@ def fill(data):
 def test_every_view_fills_in(figures):
     shown = fill(figures)
     assert "Quadrahelm is over budget" in shown["platforms"] and "3 things need a look" in shown["platforms"]
-    assert "treasury_bot" in shown["keys"] and "shorter than 32 characters" in shown["keys"] and "14" in shown["keys"]
-    assert "Caliber’s extraction calls on" in shown["efficiency"] and "at the same quality" in shown["efficiency"]
+    assert "treasury_bot" in shown["keys"] and "The key is shorter than 32 characters" in shown["keys"] and "14" in shown["keys"]
+    assert "Caliber’s extraction calls" in shown["efficiency"] and "at the same quality" in shown["efficiency"]
     assert "Ledgers Lab names its own model" in shown["choose"] and "Picked: passes" in shown["choose"]
     assert "Best value" in shown["brain"] and "went over its $180 budget" in shown["budgets"]
     for name in ("AJ Assistant", "Caliber", "Caliber QA", "Ledgers Lab", "Quadrahelm"):
@@ -436,3 +436,42 @@ def test_a_call_over_http_reaches_the_dashboard(monkeypatch):
         assert p["models"][0]["model"] == reply["model"] and o["how"]["trying"] == 1
     finally:
         gateway_http.set_gateway(None)
+
+
+def test_the_words_match_the_approved_screens(figures):
+    """What was signed off on the boards, word for word, wherever the figures allow it."""
+    shown = fill(figures)
+    for view, words in {
+        "platforms": ["One key entry was skipped", "treasury_bot: key too short.", "Mostly rate limits."],
+        "models": [f"{figures['totals']['calls']:,} calls today", "most used first", "Not used today"],
+        "choose": ["Trying an untested model", "How the brain keeps learning.", "Caliber, extraction, standard tier, 16:40",
+                   "Picked: passes, and costs least per right answer", "Passes, but costs slightly more and is slower",
+                   "Backup only: a stronger, dearer tier", "Not considered: Caliber asked for standard, not fast"],
+        "brain": ["of calls try an untested model", "fell below the 80% bar and moved to last resort", "and became best value"],
+        "efficiency": ["Move Caliber’s extraction to the fast tier", "clears the same 80% bar and answers in less than half the time",
+                       "clears the same bar at half the price", "Stop Ledgers Lab forcing one model",
+                       "Looked at, not suggested"],
+        "compare": ["trend is against last month"],
+        "keys": ["so this app can’t sign in. The other six keep working."],
+        "budgets": ["Quadrahelm passed 80% of its budget."],
+    }.items():
+        for w in words:
+            assert w in shown[view], (view, w)
+
+
+def test_long_lists_are_kept_short_until_asked_for(figures):
+    shown = fill(figures)
+    assert len(figures["findings"]) > 2 and shown["efficiency"].count("less, this month so far") == 2
+    assert shown["efficiency/all"].count("less, this month so far") == len(figures["findings"])
+    assert "Show all" in shown["choose"] and "gpt-6.2-astra" not in shown["choose"]
+    assert "gpt-6.2-astra" in shown["choose/all"] and "Show fewer" in shown["choose/all"]
+
+
+def test_the_decision_says_who_chose_the_tier():
+    from .test_usage import ask
+    gw = fresh()
+    gw.complete(ask(tier="standard"), app="calibre")
+    assert overview(gw, apps=["calibre"])["decision"]["asked"] is True
+    gw = fresh()
+    gw.complete(ask(tier="auto"), app="calibre")
+    assert overview(gw, apps=["calibre"])["decision"]["asked"] is False

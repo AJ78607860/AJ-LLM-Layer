@@ -179,12 +179,14 @@ takes over mid-answer. An invalid request or bad key gets the usual JSON error b
 
 - **Platforms:** calls, spend, tokens, errors, p50 and p95 latency, quality, cost per right answer and models used, for each app.
 - **Models:** which are used most and which cost most.
-- **Brain:** how many calls were chosen on evidence, were trying an unproven model, or were forced; one real decision explained; the leaderboard per task family; and what changed as grades came in.
+- **Brain:** how many calls were chosen on evidence, were trying an untested model, or were forced; one real decision explained; the leaderboard per task family; and what changed as grades came in.
 - **Savings:** where the same work would cost less at the same quality, with the evidence, and a plan.
 - **Keys:** active keys, skipped entries and why, last call, failed sign-ins.
 - **Budgets:** spend against app budgets and provider limits, and the day each passed 80% and 100%.
 
 It is read-only. Nothing on it can change a key, a budget or routing.
+
+Quality and cost per right answer cover the last 30 days. The trend compares this month with the same days last month. On Models, shares of calls are today's and shares of spend are this month's. Savings and the example decision show a short list first; "Show all" opens the rest.
 
 The figures come from three endpoints. Each needs the admin key; an app's key gets a 401.
 

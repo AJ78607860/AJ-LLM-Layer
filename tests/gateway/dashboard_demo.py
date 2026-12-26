@@ -122,11 +122,11 @@ def demo_gateway(*, calm: bool = False, now: float = NOW) -> Gateway:
             store.push_capped(f"lat:{family}:{model}", slow, 500)
             store.put(f"lastgrade:{family}:{model}", str(int(now - 3600)), DAY)
     learned = [(5, {"kind": "best", "model": S, "over": O, "family": "coding"}), (13, {"kind": "poor", "model": T, "family": "extraction"}),
-               (20, {"kind": "proven", "model": H, "family": "writing"})]
+               (20, {"kind": "proven", "model": H, "family": "writing", "best": True})]
     store.apply([Add(f"use:auth:{day_of(now)}", {"calibre": 2.0, **({} if calm else {"caliber_qa": 5.0}), "?": 14.0}, DAY)], [
         Put("use:since", "at", str(int(now - 199 * DAY)), KEEP_TOTALS), Put("use:lastfail", "?", str(int(now - 26880)), DAY),
         Put("use:decision", "calibre", json.dumps({
-            "at": int(now), "family": "extraction", "tier": "standard", "picked": S, "selection": "proven",
+            "at": int(now), "family": "extraction", "tier": "standard", "asked": True, "picked": S, "selection": "proven",
             "candidates": [[S, "proven"], [L, "proven"], [O, "stronger_tier"], [A, "stronger_tier"]], "skipped": []}), KEEP_TOTALS),
         *(Put("use:learned", f"{n}", json.dumps({**e, "at": int(now - n * DAY)}), KEEP_TOTALS) for n, e in learned)])
     store.describe = lambda: {"kind": "redis", "ok": True}   # as it looks once a Redis is set

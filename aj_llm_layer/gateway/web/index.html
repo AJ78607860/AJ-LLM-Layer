@@ -183,7 +183,7 @@
         </template>
       </section>
       <template data-if="p.busy"><section class="panel" data-s="--c:#3ECF8E">
-        <header class="ph"><span class="ic" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#0B0E1C" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 17l6-6 4 4 8-9M15 6h6v6"/></svg></span><h2>Savings</h2><button type="button" class="link" data-click="go.efficiency">Evidence</button></header>
+        <header class="ph"><span class="ic" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#0B0E1C" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 17l6-6 4 4 8-9M15 6h6v6"/></svg></span><h2>Savings</h2><button type="button" class="link" data-click="go.evidence">Evidence</button></header>
         <p data-s="font-size:15px">{{p.tip}}</p>
       </section></template>
     </div>
@@ -207,12 +207,12 @@
     <div class="col">
       <template data-if="is.compare">
         <section class="panel" data-s="--c:#7C93FF">
-          <header class="ph"><span class="ic" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#0B0E1C" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="6" rx="2"/><rect x="3" y="14" width="18" height="6" rx="2"/></svg></span><h2>Side by side</h2><span class="dim" data-s="font-size:13px">trend on last month</span></header>
+          <header class="ph"><span class="ic" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#0B0E1C" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="6" rx="2"/><rect x="3" y="14" width="18" height="6" rx="2"/></svg></span><h2>Side by side</h2><span class="dim" data-s="font-size:13px">trend is against last month</span></header>
           <div class="scroll"><table class="t stack tight">
             <thead><tr><th scope="col">Platform</th><th scope="col" data-s="text-align:left">Key</th><th scope="col">Calls</th><th scope="col">Tokens</th><th scope="col">Today</th><th scope="col">Month</th><th scope="col">Trend</th><th scope="col">Errors</th><th scope="col">Time p50</th><th scope="col">Time p95</th><th scope="col">Quality</th><th scope="col">Per right answer</th></tr></thead>
             <tbody><template data-each="side" data-as="x"><tr><th scope="row"><button type="button" data-click="x.pick" data-s="border:0; background:none; padding:0; min-height:44px; display:inline-flex; align-items:center; gap:10px; font-size:16px; font-weight:600; color:var(--ink)"><i class="lg" data-s="{{x.lg}}"></i>{{x.name}}<i class="{{x.sq}}"></i></button></th><td data-l="Key" data-s="text-align:left; color:{{x.kInk}}">{{x.key}}</td><td data-l="Calls today" class="mono">{{x.calls}}</td><td data-l="Tokens today" class="mono">{{x.tokens}}</td><td data-l="Spend today" class="mono">{{x.today}}</td><td data-l="This month" class="mono" data-s="color:{{x.mInk}}">{{x.month}}</td><td data-l="On last month" class="mono">{{x.trend}}</td><td data-l="Errors" class="mono" data-s="color:{{x.eInk}}">{{x.err}}</td><td data-l="p50 latency" class="mono">{{x.p50}}</td><td data-l="p95 latency" class="mono">{{x.p95}}</td><td data-l="Right answers" class="mono">{{x.q}}</td><td data-l="Cost per right answer" class="mono">{{x.cpc}}</td></tr></template></tbody>
           </table></div>
-          <p class="dim" data-s="font-size:13px; padding-top:4px">Quality is the share of graded answers that were right. Quality and cost per right answer cover the last 30 days. Trend compares this month with the same days last month. p50 is a typical call, p95 the slowest 1 in 20. “Unknown” means fewer than {{set.samples}} graded. Amber is over budget or above 3% errors.</p>
+          <p class="dim" data-s="font-size:13px; padding-top:4px">Quality is the share of graded answers that were right. p50 is a typical call, p95 the slowest 1 in 20. “Unknown” means fewer than {{set.samples}} graded. Amber is over budget or above 3% errors.</p>
         </section>
       </template>
 
@@ -221,7 +221,7 @@
           <template data-each="tops" data-as="t"><section class="panel" data-s="--c:#7C93FF; gap:4px"><span class="mid">{{t.l}}</span><strong class="mono" data-s="font-size:19px; font-weight:600">{{t.id}}</strong><span data-s="font-size:15px">{{t.d}}</span></section></template>
         </div>
         <section class="panel" data-s="--c:#7C93FF">
-          <header class="ph"><span class="ic" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#0B0E1C" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v4M12 17v4M3 12h4M17 12h4M6 6l2.5 2.5M15.5 15.5L18 18M6 18l2.5-2.5M15.5 8.5L18 6"/></svg></span><h2>Every model</h2><span class="dim" data-s="font-size:13px">this month, most used first</span></header>
+          <header class="ph"><span class="ic" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#0B0E1C" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v4M12 17v4M3 12h4M17 12h4M6 6l2.5 2.5M15.5 15.5L18 18M6 18l2.5-2.5M15.5 8.5L18 6"/></svg></span><h2>Every model</h2><span class="dim" data-s="font-size:13px">most used first</span></header>
           <table class="t stack">
             <thead><tr><th scope="col">Model</th><th scope="col" data-s="text-align:left">Share of calls</th><th scope="col" data-s="text-align:left">Share of spend</th><th scope="col">This month</th><th scope="col">Per call</th><th scope="col">Time p95</th><th scope="col">Quality</th></tr></thead>
             <tbody><template data-each="models" data-as="m"><tr><th scope="row"><span data-s="display:flex; flex-direction:column; gap:2px"><span class="mono" data-s="font-size:15px">{{m.id}}</span><span class="dim withlg" data-s="font-size:13px; font-weight:500; gap:7px"><i class="lg" data-s="{{m.lg}};width:18px;height:18px"></i>{{m.who}}</span></span></th>
@@ -246,7 +246,7 @@
           <div class="steps"><template data-each="steps" data-as="x"><div><em>{{x.n}}</em><b>{{x.t}}</b><span class="mid" data-s="font-size:14px">{{x.d}}</span></div></template></div>
         </section>
         <template data-if="dec"><section class="panel" data-s="--c:#3BC9DB">
-          <header class="ph"><span class="ic" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#0B0E1C" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="M16 16l5 5"/></svg></span><h2>One decision, step by step</h2></header>
+          <header class="ph"><span class="ic" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#0B0E1C" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="M16 16l5 5"/></svg></span><h2>One decision, step by step</h2><template data-if="dec.more"><button type="button" class="link all" data-click="dec.flip">{{dec.moreText}}</button></template></header>
           <p class="dim withlg" data-s="font-size:13px; gap:8px"><i class="lg" data-s="{{dec.lg}};width:20px;height:20px"></i>{{dec.line}}</p>
           <table class="t stack">
             <thead><tr><th scope="col">Model</th><th scope="col">Quality, lower bound</th><th scope="col">Per right answer</th><th scope="col">Time p95</th><th scope="col" data-s="text-align:left">Result</th></tr></thead>
@@ -282,7 +282,7 @@
 
       <template data-if="is.efficiency">
         <section class="panel" data-s="--c:#3ECF8E; padding:20px 22px">
-          <header class="ph"><span class="ic" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#0B0E1C" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 17l6-6 4 4 8-9M15 6h6v6"/></svg></span><h2>Cost-saving plan</h2><span class="dim" data-s="font-size:13px">for a full month</span></header>
+          <header class="ph"><span class="ic" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#0B0E1C" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 17l6-6 4 4 8-9M15 6h6v6"/></svg></span><h2>Cost-saving plan</h2><span class="dim" data-s="font-size:13px">for a full month</span><template data-if="moreSavings"><button type="button" class="link all" data-click="flipSavings">{{savingsText}}</button></template></header>
           <div class="three"><div data-s="display:flex; flex-direction:column; gap:2px"><span class="big">{{plan.now}}</span><span class="mid">expected this month</span></div><div data-s="display:flex; flex-direction:column; gap:2px"><span class="big">{{plan.after}}</span><span class="mid">with the plan</span></div><div data-s="display:flex; flex-direction:column; gap:2px"><span class="big" data-s="color:var(--good)">{{plan.save}}</span><span class="mid">less each month, {{plan.pct}}</span></div></div>
           <template data-each="plan.steps" data-as="x"><div class="plan"><em>{{x.n}}</em><div data-s="flex:1"><strong class="withlg" data-s="font-size:16px; font-weight:600"><i class="lg" data-s="{{x.lg}}"></i><span>{{x.t}}</span></strong><span class="mid" data-s="font-size:15px">{{x.d}}</span></div><span class="mono" data-s="font-size:17px; font-weight:600; white-space:nowrap">{{x.v}}</span></div></template>
         </section>

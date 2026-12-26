@@ -121,7 +121,7 @@ class ResponsesService:
         if previous is not None:   # keep a tool loop on the model that started it, when it's still usable
             sticky = [c for c in candidates if (c.provider, c.model) == (previous.provider, previous.model)]
             candidates = sticky + [c for c in candidates if c not in sticky]
-        run = Run(app, request, candidates, tuple(attempts))
+        run = Run(app, request, candidates, tuple(attempts), understanding["tier_source"] == "app")
 
         started = time.monotonic()
         try:

@@ -34,14 +34,17 @@ const inWords = (n) => ['no', 'one', 'two', 'three', 'four', 'five', 'six', 'sev
 const familyName = (f) => plain(f);
 const provider = (p) => ({ openai: 'OpenAI', anthropic: 'Anthropic' }[p] || plain(p));
 const unbroken = (id) => id.replace(/-/g, '\u2060-\u2060');
-const ENDED = { timeout: 'timed out', rate_limit: 'rate limited', unavailable: 'provider outage', quota: 'out of credit', auth: 'provider refused our key', refused: 'refused by the model', bad_request: 'request not accepted', not_configured: 'no model available', internal: 'gateway fault' };
+const ENDED = { timeout: 'timed out', rate_limit: 'rate limited', unavailable: 'provider outage', quota: 'out of credit', auth: 'provider refused our key', refused: 'refused', bad_request: 'request not accepted', not_configured: 'no model available', internal: 'gateway fault' };
 const ended = (k) => ENDED[k] || plain(k).toLowerCase();
+const MOSTLY = { timeout: 'timeouts', rate_limit: 'rate limits', unavailable: 'provider outages', refused: 'refusals', bad_request: 'requests not accepted', internal: 'gateway faults' };
+const mostly = (k) => MOSTLY[k] || ended(k);
 
 function viewModel(d, ui) {
   const { view, light } = ui, T = d.totals, set = { bar: pc(d.settings.min_quality), samples: num(d.settings.min_samples) };
   const LG = (id) => logoCss(id, light), NOLOGO = LG(''), HIDE = 'display:none';
   const go = {}; ['platforms', 'compare', 'models', 'choose', 'brain', 'efficiency', 'keys', 'budgets'].forEach((v) => { go[v] = () => ui.go(v); });
-  const open = (id) => () => ui.go('platform', id);
+  const open = (id) => () => ui.go('platform', id), all4 = ui.app === 'all', flipAll = (v) => () => ui.go(v, all4 ? '' : 'all');
+  go.evidence = () => ui.go('efficiency', 'all');
   const now = d.generated_at, today = (ts) => dayMonth(ts) === dayMonth(now) && now - ts < 86400;
   const when = (ts) => ts == null ? 'Never' : today(ts) ? 'Today ' + clock(ts) : dayMonth(ts);
   const month = monthOf(d.month.name), shortMonth = month.slice(0, 3), left = d.month.days - d.month.day, daysLeft = left ? `with ${count(left, 'day')} left` : 'on the last day';
@@ -70,11 +73,12 @@ function viewModel(d, ui) {
   d.keys.skipped.filter((e) => !(e.app && apps.some((a) => a.id === e.app && a.key === 'active'))).forEach((e) => side.push({ name: e.app ? nameOf(e.app) : 'Entry ' + e.entry, lg: e.app ? LG(e.app) : NOLOGO, key: 'Not working', kInk: 'var(--warn)', pick: go.keys, sq: 'sq w', calls: '0', tokens: '0', today: '$0', month: '$0', mInk: 'inherit', trend: '–', err: '–', eInk: 'inherit', p50: '–', p95: '–', q: '–', cpc: '–' }));
 
   /* savings */
-  const why = (f) => `Same quality means both clear the ${set.bar} bar and their likely ranges overlap. ` + (f.pinned ? `${nameOf(f.app)} names ${f.model} itself, so nothing else is tried. To act on it, have it stop naming a model.`
-    : f.suggested_tier !== f.asked_tier ? `These calls go to the ${f.asked_tier} tier, so ${f.suggested} is never considered. To act on it, have ${nameOf(f.app)} ask for the ${f.suggested_tier} tier for ${familyName(f.family).toLowerCase()}. The grades for ${f.suggested} may come from easier calls, so move a few first.`
-      : 'The gateway is set to a fixed order. To act on it, set AJ_LLM_SELECTION to routed.');
-  const findings = d.findings.map((f) => ({ lg: LG(f.app), app: f.app, title: `${nameOf(f.app)}’s ${familyName(f.family).toLowerCase()} calls${d.findings.some((g) => g !== f && g.app === f.app && g.family === f.family) ? ' on ' + unbroken(f.model) : ''} would cost ${pc(f.less)} less on ${unbroken(f.suggested)} at the same quality.`, save: whole(f.saving), why: why(f),
-    rows: f.rows.map((r) => ({ id: r.model, role: r.role, lb: pc(r.accuracy_lower_bound), graded: num(r.graded), cpc: small(r.cost_per_correct_usd), p95: secs(r.latency_p95_ms), cost: whole(r.cost) })) }));
+  const why = (f, i) => { const n = nameOf(f.app), fam = familyName(f.family).toLowerCase(), same = `Same quality means both clear the ${set.bar} bar and their likely ranges overlap. `;
+    if (f.pinned) return same + `${n} names ${f.model} itself, so nothing else is tried. To act on it, have it stop naming a model.`;
+    if (f.suggested_tier === f.asked_tier) return same + 'The gateway is set to a fixed order. To act on it, set AJ_LLM_SELECTION to routed.';
+    return (i ? `${n} asks for the ${f.asked_tier} tier, so the cheaper ${f.suggested_tier} model is never considered. ` : same) + `To act on it, have ${n} ask for the ${f.suggested_tier} tier for ${fam}. Move a few first: these grades may come from easier calls.`; };
+  const findings = d.findings.map((f, i) => ({ lg: LG(f.app), app: f.app, title: `${nameOf(f.app)}’s ${familyName(f.family).toLowerCase()} calls${d.findings.some((g) => g !== f && g.app === f.app && g.family === f.family) ? ' on ' + unbroken(f.model) : ''} would cost ${pc(f.less)} less on ${unbroken(f.suggested)} at the same quality.`, save: whole(f.saving), why: why(f, i),
+    rows: f.rows.map((r) => ({ id: r.model, role: r.role, lb: pc(r.accuracy_lower_bound), graded: num(r.graded), cpc: small(r.cost_per_correct_usd), p95: secs(r.latency_p95_ms), cost: r.cost < 1 ? money(r.cost) : '$' + num(r.cost) })) }));
   const STAKES = 'High-stakes work never moves to a cheaper model on evidence alone.';
   const notWhy = (r) => ({
     personal_data: `${r.other} is cheaper at the same quality, but ${provider(r.other_provider)} isn’t approved for personal data.`,
@@ -84,13 +88,15 @@ function viewModel(d, ui) {
     no_key: `${r.other} is cheaper at the same quality, but there is no ${provider(r.other_provider)} key.`, routing_already_prefers: `Nothing to do: routing already prefers ${r.other} for new calls.` }[r.reason] || '');
   const nots = d.not_suggested.map((r) => ({ lg: LG(r.app), app: r.app, t: `${nameOf(r.app)}’s ${familyName(r.family).toLowerCase()}.`, d: notWhy(r) }));
   const step = (s) => {
-    if (s.kind === 'move') { const fam = familyName(s.family).toLowerCase(); return { t: s.pinned ? `Let the gateway choose for ${nameOf(s.app)}’s ${fam}` : s.suggested_tier !== s.asked_tier ? `Move ${nameOf(s.app)}’s ${fam} to the ${s.suggested_tier} tier` : `Move ${nameOf(s.app)}’s ${fam} to ${s.suggested}`,
-      d: `${s.suggested} clears the same ${set.bar} bar for ${pc(s.cost_after / s.cost_now)} of the cost. Try it on a few calls first.`, v: '−' + whole(s.saving) }; }
-    if (s.kind === 'stop_forcing') return { t: `Stop ${nameOf(s.app)} forcing one model`, d: `It names ${s.model} on ${pc(s.share)} of its calls, so cheaper models are never tried. Saving unknown until enough answers are graded.`, v: 'Unknown' };
-    return { t: `Give ${nameOf(s.app)} a budget`, d: 'It spends without one. This saves nothing by itself, but you’d be alerted.', v: 'Control' };
+    const n = nameOf(s.app), fam = s.family && familyName(s.family).toLowerCase(), perDay = (c) => num(Math.max(1, c * d.month.to_full_month / d.month.days));
+    if (s.kind === 'move') { const share = s.cost_after / s.cost_now, half = share >= .45 && share <= .55, quick = s.p95_now && s.p95_after < s.p95_now / 2;
+      return { t: s.pinned ? `Stop ${n} forcing one model` : s.suggested_tier !== s.asked_tier ? `Move ${n}’s ${fam} to the ${s.suggested_tier} tier` : `Move ${n}’s ${fam} to ${s.suggested}`,
+        d: (s.pinned ? `It names ${s.model} for ${fam}. ` : '') + `${s.suggested} clears the same ${half && !quick ? '' : set.bar + ' '}bar ${quick ? 'and answers in less than half the time' : half ? 'at half the price' : `for ${pc(share)} of the cost`}.`, v: '−' + whole(s.saving) }; }
+    if (s.kind === 'stop_forcing') return { t: `Stop ${n} forcing one model`, d: `It names ${s.model} on ${perDay(s.calls)} calls a day, so cheaper models are never tried. Saving unknown until ${set.samples} answers are graded.`, v: 'Unknown' };
+    return { t: `Give ${n} a budget`, d: (d.plan.steps.filter((x) => x.kind === 'set_budget').length === 1 ? 'It is the only busy platform without one.' : 'It has none.') + ' This saves nothing by itself, but you’d be alerted.', v: 'Control' };
   };
   const moves = d.plan.steps.filter((s) => s.kind === 'move').length;
-  const plan = { now: whole(d.plan.month_now), after: whole(d.plan.month_after), save: whole(d.plan.saving), pct: d.plan.month_now ? pc(d.plan.saving / d.plan.month_now) : '0%', steps: d.plan.steps.map((s, i) => ({ n: String(i + 1), lg: LG(s.app), ...step(s) })),
+  const plan = { now: whole(d.plan.month_now), after: whole(d.plan.month_after), save: whole(d.plan.saving), pct: d.plan.month_now ? pc(d.plan.saving / d.plan.month_now) : '0%', steps: d.plan.steps.map((s, i) => ({ n: String(i + 1), lg: LG(s.app), ...step(s) })).slice(0, all4 ? 99 : 4),
     short: moves ? `Save ${whole(d.plan.saving)} a month with ${inWords(moves)} change${moves === 1 ? '' : 's'}, at the same quality of answer.` : 'Nothing to suggest yet. It needs graded answers to compare models.' };
 
   /* the opened platform */
@@ -99,10 +105,10 @@ function viewModel(d, ui) {
     const o = over(a), e = bad(a), answered = a.calls - a.failed - a.stopped, tip = findings.find((f) => f.app === a.id), not = nots.find((n) => n.app === a.id);
     return { name: nameOf(a.id), lg: LG(a.id), lgR: isBare(a.id) ? '0' : '9px', sq: sq(a), today: a.spend_today ? money(a.spend_today) : '$0', month: whole(a.spend_month),
       trend: a.trend == null ? '' : `${a.trend < 0 ? 'Down' : 'Up'} ${Math.abs(Math.round(a.trend * 100))}% on last month`, trendCls: o ? 'amber' : 'mid', spendPanel: 'panel' + (o ? ' warm' : ''), outPanel: 'panel' + (e ? ' warm' : ''),
-      tin: mill(a.tokens_in), tout: mill(a.tokens_out), last: when(a.last_call), busy: a.calls > 0, none: !a.models.length, noModels: a.last_call ? 'None today.' : 'None yet. This key has never made a call.',
+      tin: mill(a.tokens_in), tout: mill(a.tokens_out), last: when(a.last_call).replace('Today ', ''), busy: a.calls > 0, none: !a.models.length, noModels: a.last_call ? 'None today.' : 'None yet. This key has never made a call.',
       from: '1 ' + shortMonth, to: d.month.day + ' ' + shortMonth, chartLabel: `Spend for each day of ${month} so far`, chart: { points: a.spend_days, colour: o ? (light ? '#D98A12' : '#FFC46B') : '#7C93FF' },
       budgetLine: a.budget ? (o ? `${whole(a.spend_month - a.budget)} over its ${whole(a.budget)} budget, ${daysLeft}.` : `${whole(a.budget - a.spend_month)} left of ${whole(a.budget)}.`) : 'No budget set.', budgetCls: o ? 'amber' : 'mid',
-      line: a.key === 'removed' ? 'This platform’s key is no longer in the list, so it can’t call.' : !a.last_call ? 'The key works, but nothing has called with it yet.' : [o && 'Over budget. Calls are still being answered.', e && `More errors than usual, mostly ${ended(Object.keys(a.errors)[0])}.`].filter(Boolean).join(' ') || (a.calls ? 'Working normally.' : 'No calls yet today.'), lineCls: hot(a) ? 'amber' : 'mid',
+      line: a.key === 'removed' ? 'This platform’s key is no longer in the list, so it can’t call.' : !a.last_call ? 'The key works, but nothing has called with it yet.' : [o && 'Over budget. Calls are still being answered.', e && `More errors than usual, mostly ${mostly(Object.keys(a.errors)[0])}.`].filter(Boolean).join(' ') || (a.calls ? 'Working normally.' : 'No calls yet today.'), lineCls: hot(a) ? 'amber' : 'mid',
       tasks: Object.entries(a.families).slice(0, 5).map(([k, n]) => ({ name: familyName(k), n: num(n), fill: meter(n / a.calls).fill })),
       models: a.models.map((m) => ({ id: m.model, text: count(m.calls, 'call') + ', ' + money(m.spend), ...meter(m.calls / a.calls) })),
       stats: a.calls ? [{ v: num(a.calls), l: 'calls today', c: 'inherit' }, { v: pct(err(a)), l: 'errors', c: e ? 'var(--warn)' : 'inherit' }, { v: secs(a.p50_ms), l: 'p50 latency', c: 'inherit' }, { v: secs(a.p95_ms), l: 'p95 latency', c: 'inherit' }, { v: a.quality == null ? 'Unknown' : pc(a.quality), l: 'right answers', c: 'inherit' }, { v: small(a.cost_per_correct), l: 'per right answer', c: 'inherit' }]
@@ -112,29 +118,35 @@ function viewModel(d, ui) {
   })();
 
   /* every model */
-  const ms = d.models, calls = ms.reduce((s, m) => s + m.calls, 0), spend = ms.reduce((s, m) => s + m.spend, 0), part = (n, of) => of ? n / of : 0;
-  const models = ms.map((m) => ({ id: m.model, lg: m.calls ? LG(m.used_most_by) : HIDE, who: m.calls ? 'Used most by ' + nameOf(m.used_most_by) : 'Not used this month', cs: pc(part(m.calls, calls)), cf: meter(part(m.calls, calls)).fill, ss: pc(part(m.spend, spend)), sf: meter(part(m.spend, spend), part(m.spend, spend) > 1.5 * part(m.calls, calls)).fill,
+  const ms = d.models, calls = ms.reduce((s, m) => s + m.calls_today, 0), spend = ms.reduce((s, m) => s + m.spend, 0), part = (n, of) => of ? n / of : 0;
+  const models = ms.map((m) => ({ id: m.model, lg: m.calls_today ? LG(m.used_most_by) : HIDE, who: m.calls_today ? 'Used most by ' + nameOf(m.used_most_by) : 'Not used today', cs: pc(part(m.calls_today, calls)), cf: meter(part(m.calls_today, calls)).fill, ss: pc(part(m.spend, spend)), sf: meter(part(m.spend, spend), part(m.spend, spend) > 1.5 * part(m.calls_today, calls)).fill,
     month: whole(m.spend), each: m.per_call == null ? '–' : small(m.per_call), p95: m.p95_ms == null ? '–' : secs(m.p95_ms), q: m.quality == null ? 'Unknown' : pc(m.quality) }));
-  const used = ms.filter((m) => m.calls), dear = [...used].sort((x, y) => y.spend - x.spend)[0], each = used.filter((m) => m.per_call != null).sort((x, y) => y.per_call - x.per_call)[0], first = used[0];
-  const tops = !first ? [{ l: 'Used the most', id: 'None yet', d: 'No calls this month.' }] : [{ l: 'Used the most', id: first.model, d: `${count(first.calls, 'call')} this month, ${pc(first.calls / calls)} of them` }, { l: 'Costs the most', id: dear.model, d: `${whole(dear.spend)} this month, ${pc(part(dear.spend, spend))} of spend` },
+  const used = ms.filter((m) => m.calls_today || m.calls), inUse = ms.filter((m) => m.calls_today).length, dear = [...used].sort((x, y) => y.spend - x.spend)[0], each = used.filter((m) => m.per_call != null).sort((x, y) => y.per_call - x.per_call)[0], first = used[0];
+  const tops = !first ? [{ l: 'Used the most', id: 'None yet', d: 'No calls this month.' }] : [{ l: 'Used the most', id: first.model, d: `${count(first.calls_today, 'call')} today` + (calls ? `, ${pc(first.calls_today / calls)} of them` : '') }, { l: 'Costs the most', id: dear.model, d: `${whole(dear.spend)} this month, ${pc(part(dear.spend, spend))} of spend` },
     ...(each ? [{ l: 'Dearest per call', id: each.model, d: `${small(each.per_call)} a call` + (each !== first && first.per_call ? `, ${(each.per_call / first.per_call).toFixed(each.per_call / first.per_call < 3 ? 1 : 0)} times the most used` : '') }] : [])];
 
   /* forced or chosen */
   const H = d.how, sum = H.chosen + H.trying + H.forced, C3 = ['var(--grad)', '#3BC9DB', 'var(--amb)'], seg = (n, c) => `width:${(part(n, sum) * 100).toFixed(1)}%;background:${c}`, dot = (c) => 'width:12px;height:12px;border-radius:3px;background:' + c;
   const forcers = [...new Set(H.forced_by.map((f) => f.app))];
-  const how = { label: `${pc(part(H.chosen, sum))} chosen, ${pc(part(H.trying, sum))} trying an unproven model, ${pc(part(H.forced, sum))} forced`, a: seg(H.chosen, C3[0]), b: seg(H.trying, C3[1]), c: seg(H.forced, C3[2]), keys: [
-    { v: pc(part(H.chosen, sum)), dot: dot(C3[0]), lg: HIDE, t: 'Chosen on evidence', d: 'Quality first, then lowest cost.' }, { v: pc(part(H.trying, sum)), dot: dot(C3[1]), lg: HIDE, t: 'Trying an unproven model', d: 'Cheapest first. How the brain keeps learning.' },
+  const how = { label: `${pc(part(H.chosen, sum))} chosen, ${pc(part(H.trying, sum))} trying an untested model, ${pc(part(H.forced, sum))} forced`, a: seg(H.chosen, C3[0]), b: seg(H.trying, C3[1]), c: seg(H.forced, C3[2]), keys: [
+    { v: pc(part(H.chosen, sum)), dot: dot(C3[0]), lg: HIDE, t: 'Chosen on evidence', d: 'Quality first, then lowest cost.' }, { v: pc(part(H.trying, sum)), dot: dot(C3[1]), lg: HIDE, t: 'Trying an untested model', d: 'How the brain keeps learning.' },
     { v: pc(part(H.forced, sum)), dot: dot(C3[2]), lg: forcers[0] ? LG(forcers[0]) : HIDE, t: H.fixed_order ? 'Forced by a setting' : 'Forced by the platform', d: H.fixed_order ? 'The gateway is set to a fixed order (AJ_LLM_SELECTION).' : !forcers.length ? 'No platform names its own model.' : forcers.length === 1 ? nameOf(forcers[0]) + ' names its own model.' : `${nameOf(forcers[0])} and ${count(forcers.length - 1, 'other')} name their own model.` }] };
   const decide = { cost_efficient: ['Cost decides', 'Lowest cost per right answer wins. If two tie, the faster one wins.'], quality_first: ['Quality decides', 'The most accurate wins, then the lowest cost.'], balanced: ['A balance decides', 'Quality, cost and speed are weighed together.'], latency_sensitive: ['Speed decides', 'The fastest that passes wins.'] }[d.settings.strategy];
   const steps = [['Read the call', 'What kind of task is it, and does it need a fast, standard or smart model?'], ['Rule out', 'No key, no credit, over its limit, too long, or not approved for personal data.'], ['Quality must pass', `Proven at least ${set.bar} right, on ${set.samples} or more graded answers, and reliable.`], decide, ['Have a backup', 'If it fails, try the next model, then a stronger one.']].map(([t, x], i) => ({ n: String(i + 1), t, d: x }));
   const D = d.decision;
   const RULED = { personal_data_not_approved: 'its provider isn’t approved for personal data', no_api_key: 'no key for its provider', spend_limit_reached: 'its provider is over the spend limit', context_limit: 'the call was too long for it', output_limit: 'the answer could be too long for it', provider_not_configured: 'its provider isn’t set up' };
-  const reason = (w) => { const [k, v, more] = w.split(':'); return {
-    picked: ['sq', { proven: 'Picked: passes, and best on the rule in step 4', explore: 'Picked: an unproven model, tried so the brain keeps learning', untested: 'Picked: nothing is proven yet, so the cheapest goes first', stronger_tier: 'Picked: a stronger model, after the others couldn’t answer', escalated: 'Picked: a stronger model, after a weaker answer failed a check', proven_poor: 'Picked as a last resort: nothing better was available' }[v] || 'Picked'],
-    proven: ['sq o', 'Passes, but costs more per right answer'], untested: ['sq o', 'Not proven yet, so it waits behind proven models'], explore: ['sq o', 'Unproven: tried first, but it didn’t answer'], proven_poor: ['sq w', 'Below the bar: last resort'], stronger_tier: ['sq o', 'Backup only: a stronger tier'],
-    weaker_tier: ['sq w', `Not considered: this call needed ${D && D.tier}, not ${v}`], skipped: ['sq w', 'Ruled out: ' + (RULED[v] || (v === 'cooling_down' ? 'its provider is resting after ' + ended(more) : plain(v || '').toLowerCase()))] }[k] || ['sq o', plain(k)]; };
-  const whyRows = D ? D.models.map((m) => { const [s, t] = reason(m.why); return { id: m.model, sq: s, t, lb: m.accuracy_lower_bound == null ? '–' : pc(m.accuracy_lower_bound), cpc: small(m.cost_per_correct_usd), p95: secs(m.latency_p95_ms) }; }) : [];
-  const dec = D && { lg: LG(D.app), line: `${nameOf(D.app)}, ${familyName(D.family).toLowerCase()}, ${D.tier} tier, ${when(D.at).replace(/^Today/, 'today at')}. The figures are as they stand now.` };
+  const best = D && D.models[0], cost = (m) => m && m.cost_per_correct_usd, passed = D ? D.models.filter((m) => m.why === 'proven') : [];
+  const cheapest = cost(best) != null && passed.every((m) => cost(m) == null || cost(m) >= cost(best));
+  const runnerUp = (m) => cost(best) == null || cost(m) == null ? 'Passes, but ranked lower' : cost(m) < cost(best) ? 'Passes, but ranked lower on the rule in step 4'
+    : `Passes, but costs ${cost(m) < cost(best) * 1.1 ? 'slightly more' : 'more'}` + (m.latency_p95_ms > best.latency_p95_ms ? ' and is slower' : ' per right answer');
+  const reason = (m) => { const [k, v, more] = m.why.split(':'); return {
+    picked: ['sq', { proven: cheapest ? 'Picked: passes, and costs least per right answer' : 'Picked: passes, and best on the rule in step 4', explore: 'Picked: an unproven model, tried so the brain keeps learning', untested: 'Picked: nothing is proven yet, so the cheapest goes first', stronger_tier: 'Picked: a stronger model, after the others couldn’t answer', escalated: 'Picked: a stronger model, after a weaker answer failed a check', proven_poor: 'Picked as a last resort: nothing better was available' }[v] || 'Picked'],
+    proven: ['sq o', runnerUp(m)], untested: ['sq o', 'Not proven yet, so it waits behind proven models'], explore: ['sq o', 'Unproven: tried first, but it didn’t answer'], proven_poor: ['sq w', 'Below the bar: last resort'], stronger_tier: ['sq o', 'Backup only: a stronger' + (cost(m) > cost(best) ? ', dearer' : '') + ' tier'],
+    weaker_tier: ['sq w', `Not considered: ${D.asked ? nameOf(D.app) + ' asked for' : 'this call needed'} ${D.tier}, not ${v}`], skipped: ['sq w', 'Ruled out: ' + (RULED[v] || (v === 'cooling_down' ? 'its provider is resting after ' + ended(more) : plain(v || '').toLowerCase()))] }[k] || ['sq o', plain(k)]; };
+  /* one row for each reason; the rest are a tap away */
+  const kinds = new Set(), firstOfEach = D ? D.models.filter((m) => { const k = m.why.split(':').slice(0, 2).join(':'); return !kinds.has(k) && kinds.add(k); }) : [];
+  const whyRows = D ? (all4 ? D.models : firstOfEach).map((m) => { const [s, t] = reason(m); return { id: m.model, sq: s, t, lb: m.accuracy_lower_bound == null ? '–' : pc(m.accuracy_lower_bound), cpc: small(m.cost_per_correct_usd), p95: secs(m.latency_p95_ms) }; }) : [];
+  const dec = D && { lg: LG(D.app), line: `${nameOf(D.app)}, ${familyName(D.family).toLowerCase()}, ${D.tier} tier, ${today(D.at) ? clock(D.at) : when(D.at) + '. The figures are as they stand now'}`, more: D.models.length > firstOfEach.length, moreText: all4 ? 'Show fewer' : 'Show all', flip: flipAll('choose') };
 
   /* the brain */
   const fams = d.families_by_use, fam = fams.includes(ui.family) ? ui.family : fams[0], rows = fam ? d.families[fam] : [];
@@ -142,22 +154,23 @@ function viewModel(d, ui) {
   const board = rows.map((m, i) => ({ id: m.model, note: m.state === 'learning' ? (m.restricted ? 'High stakes, never promoted' : m.stale ? 'Grades too old to count' : m.graded ? `Still learning, ${num(m.graded)} of ${set.samples}` : 'Not tested yet') : i === 0 && m.state === 'proven' ? 'Best value' : NOTE[m.state], noteCls: m.state === 'poor' ? 'amber' : i === 0 && m.state === 'proven' ? 'mid' : 'dim',
     lb: m.accuracy_lower_bound == null ? '–' : pc(m.accuracy_lower_bound), graded: num(m.graded), cpc: small(m.cost_per_correct_usd), p95: secs(m.latency_p95_ms), fail: m.failure_rate == null ? 'Unknown' : pct(m.failure_rate), pick: m.picked_share == null ? '–' : pc(m.picked_share), track: 'flex:0 1 116px;min-width:70px', fill: meter(m.accuracy_lower_bound, m.state === 'poor').fill + (m.state === 'learning' ? ';opacity:.45' : '') }));
   const seen = d.learned.months.filter((m) => m.cost_per_correct != null), ends = (m) => m ? monthOf(m.month).slice(0, 3) + ' ' + small(m.cost_per_correct) : '';
-  const LEARNED = { proven: (e) => `${e.model} passed ${set.samples} graded answers and cleared the ${set.bar} bar.`, poor: (e) => `${e.model} fell below the bar and moved to last resort.`, best: (e) => `${e.model} overtook ${e.over} on cost per right answer.` };
+  const LEARNED = { proven: (e) => `${e.model} passed ${set.samples} graded answers and ${e.best ? 'became best value' : `cleared the ${set.bar} bar`}.`, poor: (e) => `${e.model} fell below the ${set.bar} bar and moved to last resort.`, best: (e) => `${e.model} overtook ${e.over} on cost per right answer.` };
   const events = d.learned.events.slice(0, 5).map((e) => ({ d: dayMonth(e.at), t: familyName(e.family) + ': ' + LEARNED[e.kind](e) }));
   const learn = { chart: { points: seen.length ? seen.map((m) => m.cost_per_correct) : [0], colour: light ? '#137A4C' : '#3ECF8E' }, label: seen.length ? `Cost per right answer, ${ends(seen[0])} to ${ends(seen[seen.length - 1])}` : 'Not enough graded answers yet', from: seen.length ? ends(seen[0]) : 'Not enough graded answers yet', to: seen.length > 1 ? ends(seen[seen.length - 1]) : '',
     items: events.length ? events : [{ d: '', t: 'Nothing yet. Changes appear here as answers are graded.' }] };
   const graded = Object.values(d.families).reduce((s, f) => s + f.reduce((q, m) => q + m.graded, 0), 0);
 
   /* budgets */
-  const ratio = (x) => x.budget ? x.spend_month / x.budget : -1, budgeted = apps.filter((x) => x.budget).sort((x, y) => ratio(y) - ratio(x));
-  const alerts = d.alerts.slice(0, 6).map((x) => { const app = x.kind === 'app', n = app ? nameOf(x.id) : provider(x.id), c = whole(x.cap); return { lg: app ? LG(x.id) : HIDE, when: Number(x.date.slice(8)) + ' ' + shortMonth, t: x.level < 1 ? `${n} passed ${pc(x.level)} of its ${c} ${app ? 'budget' : 'limit'}.` : app ? `${n} went over its ${c} budget.` : `${n} reached its ${c} limit, so its calls stopped.` }; });
+  /* over budget first, then close to it, then the biggest spenders */
+  const rank = (x) => over(x) ? 2 : x.spend_month >= .8 * x.budget ? 1 : 0, budgeted = apps.filter((x) => x.budget).sort((x, y) => rank(y) - rank(x) || y.spend_month - x.spend_month);
+  const alerts = d.alerts.slice(0, 6).map((x) => { const app = x.kind === 'app', n = app ? nameOf(x.id) : provider(x.id), c = whole(x.cap); return { lg: app ? LG(x.id) : HIDE, when: Number(x.date.slice(8)) + ' ' + shortMonth, t: x.level < 1 ? `${n} passed ${pc(x.level)} of its ${app ? 'budget' : 'limit'}.` : app ? `${n} went over its ${c} budget.` : `${n} reached its ${c} limit, so its calls stopped.` }; });
   const by = d.spend_by_month, most = Math.max(...by.map((m) => m.spend), 1e-9);
 
   /* what needs a look */
   const LOOK = {
     over_budget: (n) => ({ lg: LG(n.app), t: nameOf(n.app) + ' is over budget', d: `${whole(n.spend)} of ${whole(n.cap)}, ${daysLeft}.`, a: 'Open ' + nameOf(n.app), go: open(n.app) }),
-    errors: (n) => ({ lg: LG(n.app), t: nameOf(n.app) + ' has more errors', d: `${pct(n.share)} today. Mostly ${ended(n.mostly)}.`, a: 'Open ' + nameOf(n.app), go: open(n.app) }),
-    skipped_key: (n) => ({ lg: n.app ? LG(n.app) : NOLOGO, t: 'A key entry was skipped', d: `${n.app || 'Entry ' + n.entry}: ${n.why}.`, a: 'Open keys', go: go.keys }),
+    errors: (n) => ({ lg: LG(n.app), t: nameOf(n.app) + ' has more errors', d: `${pct(n.share)} today. Mostly ${mostly(n.mostly)}.`, a: 'Open ' + nameOf(n.app), go: open(n.app) }),
+    skipped_key: (n) => ({ lg: n.app ? LG(n.app) : NOLOGO, t: 'One key entry was skipped', d: `${n.app || 'Entry ' + n.entry}: ${/^key shorter/.test(n.why) ? 'key too short' : n.why}.`, a: 'Open keys', go: go.keys }),
     provider_quota: (n) => ({ lg: HIDE, t: provider(n.provider) + ' is out of credit', d: 'Its models are being skipped until it is topped up.', a: 'Open budgets', go: go.budgets }),
     provider_auth: (n) => ({ lg: HIDE, t: provider(n.provider) + ' refused our key', d: 'Its models are being skipped until the key is fixed.', a: 'Open models', go: go.models }),
     provider_limit: (n) => ({ lg: HIDE, t: provider(n.provider) + ' reached its limit', d: `Calls to it stopped at ${whole(n.cap)} this month.`, a: 'Open budgets', go: go.budgets }),
@@ -165,31 +178,31 @@ function viewModel(d, ui) {
     storage_memory: () => ({ lg: HIDE, t: 'History isn’t being kept', d: 'It is lost when the gateway restarts. Set AJ_LLM_STATE_REDIS_URL.', a: 'Open budgets', go: go.budgets }) };
   const needs = d.attention.map((n) => LOOK[n.kind](n)), N = needs.length, calm = !N;
   const silent = apps.filter((x) => x.calls >= 3 && x.failed === x.calls), K = d.keys;
-  const skips = K.skipped.map((e) => ({ lg: e.app ? LG(e.app) : NOLOGO, t: `Entry ${e.entry}` + (e.app ? ', ' + e.app : ''), d: `Skipped: ${e.why}. This app can’t sign in; the others keep working.` + (e.failed_sign_ins ? ` It has tried ${count(e.failed_sign_ins, 'time')} in 7 days.` : '') }));
+  const skips = K.skipped.map((e) => ({ lg: e.app ? LG(e.app) : NOLOGO, t: `Entry ${e.entry}` + (e.app ? ', ' + e.app : ''), d: (/^key shorter/.test(e.why) ? `The ${e.why.replace('shorter', 'is shorter')}, so this app can’t sign in.` : `Skipped: ${e.why}. This app can’t sign in.`) + (K.active > 1 ? ` The other ${inWords(K.active)} keep working.` : '') + (e.failed_sign_ins ? ` It has tried ${count(e.failed_sign_ins, 'time')} in 7 days.` : '') }));
   const keyRows = apps.filter((x) => x.key === 'active').map((x) => ({ name: nameOf(x.id), lg: LG(x.id), id: x.id, sq: 'sq', state: 'Active', last: when(x.last_call), calls: num(x.calls), failed: num(x.failed_sign_ins) }));
 
   const full = d.plan.month_now, SUB = {
-    models: ['Models', 'Which ones you use most, and which ones cost the most.', [[num(calls), 'calls this month'], [whole(T.spend_month), 'spent this month'], [String(used.length), 'models in use']]],
+    models: ['Models', 'Which ones you use most, and which ones cost the most.', [[num(T.calls), 'calls today'], [whole(T.spend_month), 'spent this month'], [String(inUse), 'models in use']]],
     choose: ['The brain', 'How it decides which model answers each call.', [[set.bar, 'right answers needed to pass'], [num(graded), 'graded answers so far']]],
     compare: ['Compare platforms', 'Side by side, busiest first. Choose one to open it.', [[num(T.calls), 'calls today'], [money(T.spend_today), 'spent today'], [whole(T.spend_month), 'this month']]],
-    brain: ['The brain', 'Which model gives right answers for each kind of task, and what a right answer costs.', [[num(graded), 'graded answers'], [pc(d.settings.explore_rate), 'of calls try an unproven model']]],
+    brain: ['The brain', 'Which model gives right answers for each kind of task, and what a right answer costs.', [[num(graded), 'graded answers'], [pc(d.settings.explore_rate), 'of calls try an untested model']]],
     efficiency: ['Savings', 'Where a cheaper model gives the same quality. This page only suggests: nothing here changes routing.', [[whole(d.findings.reduce((s, f) => s + f.saving, 0)), 'could have been saved this month'], [String(findings.length), findings.length === 1 ? 'finding with enough evidence' : 'findings with enough evidence']]],
     keys: ['Keys', 'Who can call the gateway, and who tried and couldn’t.', [[num(K.active), K.active === 1 ? 'active key' : 'active keys'], [num(K.skipped.length), K.skipped.length === 1 ? 'skipped entry' : 'skipped entries'], [num(K.failed_sign_ins), 'failed sign-ins, 7 days']]],
     budgets: ['Budgets', 'Spend against every budget and limit you’ve set. The upright line is today.', [[whole(T.spend_month), 'spent this month'], [whole(full), `expected by ${d.month.days} ${month}`]]] };
   const sb = SUB[view] || SUB.brain, isBrain = view === 'brain' || view === 'choose', is = {};
   ['platforms', 'platform', 'compare', 'models', 'choose', 'brain', 'efficiency', 'keys', 'budgets'].forEach((v) => { is[v] = v === view; });
 
-  return { set, go, tags, cards, p, all, side, plan, models, tops, how, steps, dec, why: whyRows, learn, isBrain, board, findings, nots, hasNots: nots.length > 0, orbApps, is, isSub: !!SUB[view], calm, alerts: alerts.length ? alerts : [{ lg: HIDE, when: '', t: 'No alerts this month.' }],
+  return { set, go, tags, cards, p, all, side, plan, moreSavings: d.plan.steps.length > 4 || findings.length > 2 || nots.length > 2, savingsText: all4 ? 'Show fewer' : 'Show all', flipSavings: flipAll('efficiency'), models, tops, how, steps, dec, why: whyRows, learn, isBrain, board, findings: all4 ? findings : findings.slice(0, 2), nots: all4 ? nots : nots.slice(0, 2), hasNots: nots.length > 0, orbApps, is, isSub: !!SUB[view], calm, alerts: alerts.length ? alerts : [{ lg: HIDE, when: '', t: 'No alerts this month.' }],
     nowHour: (now % 86400) / 3600, orbLabel: `${count(apps.length, 'glass lobe')}, one for each platform, turning slowly inside a 24-hour ring. A bigger lobe has made more calls today. Amber means errors or overspend.`,
     core: { v: view === 'platform' ? p.today : money(T.spend_today), l: 'today' }, sw: { c: view === 'choose' ? 'on' : '', b: view === 'brain' ? 'on' : '' }, flip: ui.flip, signOut: ui.signOut, flipLabel: light ? 'Switch to dark' : 'Switch to light',
     updated: (ui.stale ? 'Can’t refresh, from ' : 'Updated ') + clock(now), status: { text: silent.length ? nameOf(silent[0].id) + ' isn’t getting answers' : !T.calls ? 'No calls yet today' : calm ? 'All quiet' : 'All platforms answering', more: calm ? 'nothing needs you' : count(N, 'thing needs a look', 'things need a look'), moreCls: calm ? 'dim' : 'amber' },
     nav: [['platforms', 'Platforms'], ['models', 'Models'], ['choose', 'Brain'], ['efficiency', 'Savings'], ['keys', 'Keys'], ['budgets', 'Budgets']].map(([v, name]) => { const on = v === view || (v === 'platforms' && (is.platform || is.compare)) || (v === 'choose' && is.brain); return { name, on, cls: on ? 'on' : '', go: go[v] }; }),
     totals: [{ v: num(T.calls), l: 'calls today' }, { v: money(T.spend_today), l: 'spent today' }, { v: whole(T.spend_month), l: 'this month' }, { v: T.calls ? pct(T.failed / T.calls) : '–', l: 'errors' }],
     topBudgets: budgeted.slice(0, 3).map((x) => bud(nameOf(x.id), x.spend_month, x.budget, x.id)), budgetNote: budgeted.length ? `The line marks today, ${d.month.day} of ${d.month.days} days.` : 'No platform budgets are set yet.', budgetPanel: 'panel' + (apps.some(over) || alerts.length ? ' warm' : ''),
-    appBudgets: apps.filter((x) => x.spend_month || x.budget).map((x) => bud(nameOf(x.id), x.spend_month, x.budget, x.id)), provBudgets: d.providers.filter((x) => x.key_configured).map((x) => bud(provider(x.id), x.spend_month, x.limit, '')), noProv: !d.providers.some((x) => x.key_configured),
-    needPanel: 'panel' + (calm ? ' ok' : ' warm'), need: { title: calm ? 'All quiet' : 'Needs a look', count: N ? String(N) : '', items: needs }, calmText: 'Every platform is inside budget and answering. No badly formed keys.',
+    appBudgets: apps.filter((x) => x.spend_month || x.budget).map((x) => bud(nameOf(x.id), x.spend_month, x.budget, x.id)), provBudgets: d.providers.filter((x) => x.key_configured).sort((x, y) => y.spend_month - x.spend_month).map((x) => bud(provider(x.id), x.spend_month, x.limit, '')), noProv: !d.providers.some((x) => x.key_configured),
+    needPanel: 'panel' + (calm ? ' ok' : ' warm'), need: { title: calm ? 'All quiet' : 'Needs a look', count: N ? String(N) : '', items: needs }, calmText: 'Every platform is answering and inside budget. No badly formed keys.',
     keys: { active: num(K.active), never: num(K.never_called), skipped: num(K.skipped.length), skipSq: K.skipped.length ? 'sq w' : 'sq o', skipCls: K.skipped.length ? 'amber' : '', failed: num(K.failed_sign_ins), unmatched: num(K.unmatched.count),
-      unmatchedText: K.unmatched.count ? `Failed sign-ins in 7 days where the caller gave a wrong key and no app name we know. Last one ${when(K.unmatched.last).replace(/^Today/, 'today at')}.` : 'None in 7 days. A wrong key with no app name would be counted here.' }, skips, noSkips: !skips.length, skipPanel: 'panel' + (skips.length ? ' warm' : ' ok'), keyRows,
+      unmatchedText: K.unmatched.count ? `Failed sign-ins in 7 days where the caller gave a wrong key and no app name. Last one ${when(K.unmatched.last).replace(/^Today/, 'today at')}.` : 'None in 7 days. A wrong key with no app name would be counted here.' }, skips, noSkips: !skips.length, skipPanel: 'panel' + (skips.length ? ' warm' : ' ok'), keyRows,
     firsts: fams.slice(0, 5).map((f) => { const b = d.families[f][0]; return { family: familyName(f), model: b && b.state === 'proven' ? b.model : 'Not proven yet' }; }),
     fams: fams.map((f) => ({ name: familyName(f), on: f === fam, cls: f === fam ? 'on' : '', pick: () => ui.setFamily(f) })), famName: fam ? familyName(fam) : 'No calls yet', famNote: rows.some((m) => m.restricted) ? ' High-stakes work is never promoted on evidence alone.' : '',
     sub: { title: sb[0], text: sb[1], facts: sb[2].map(([v, l]) => ({ v, l })) },

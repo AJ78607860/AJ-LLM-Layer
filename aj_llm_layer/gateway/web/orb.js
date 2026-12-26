@@ -13,7 +13,7 @@ class Orb {
     /* seats go by name, so a platform keeps its place when the figures change */
     const top = apps.length > MOST_LOBES ? [...apps].sort((a, b) => b.hot - a.hot || b.calls - a.calls).slice(0, MOST_LOBES) : [...apps];
     if (open && !top.some((a) => a.id === open)) { const one = apps.find((a) => a.id === open); if (one) top[top.length - 1] = one; }
-    this.apps = top.sort((a, b) => a.id < b.id ? -1 : 1); Object.assign(this, { now, view, open, light });
+    this.apps = top.sort((a, b) => a.name.localeCompare(b.name) || (a.id < b.id ? -1 : 1)); Object.assign(this, { now, view, open, light });
   }
   attach(cv, lc) { this.stop(); this.cv = cv; this.lc = lc; if (cv) this.start(); }
   stop() { if (this.raf) cancelAnimationFrame(this.raf); this.raf = 0; if (this.io) this.io.disconnect(); if (this.ro) this.ro.disconnect(); if (this.off) this.off(); this.io = this.ro = this.off = null; }

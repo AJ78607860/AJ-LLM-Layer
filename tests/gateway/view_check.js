@@ -28,7 +28,7 @@ function walk(block, scope, where) {
 }
 const a = html.indexOf('<template id="dashboard">') + '<template id="dashboard">'.length;
 const tree = parse(html.slice(a, html.lastIndexOf('</template>')));
-const views = ['platforms', 'compare', 'models', 'choose', 'brain', 'efficiency', 'keys', 'budgets', ...data.platforms.map((p) => 'platform/' + p.id)];
+const views = ['platforms', 'compare', 'models', 'choose', 'brain', 'efficiency', 'keys', 'budgets', 'choose/all', 'efficiency/all', ...data.platforms.map((p) => 'platform/' + p.id)];
 for (const light of [false, true]) for (const v of views) {
   const [view, app] = v.split('/');
   const nothing = () => {}, page = walk(tree, viewModel(data, { view, app: app || '', family: '', light, stale: false, go: nothing, setFamily: nothing, flip: nothing, signOut: nothing }), v);

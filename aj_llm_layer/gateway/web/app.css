@@ -109,7 +109,7 @@ body{margin:0}
 .stats{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
 .stats div{align-items:flex-start;border:1px solid var(--edge);background:var(--glass);border-radius:12px;padding:12px 14px}
 .big{font-size:27px}.C .stats{order:2}
-.steps,.three{grid-template-columns:minmax(0,1fr)}.six .big{font-size:25px}.plan{flex-wrap:wrap}.plan>div{flex:1 1 200px}.plan>span{flex:1 0 100%;padding-left:42px}
+.steps,.three{grid-template-columns:minmax(0,1fr)}.six .big{font-size:25px}.plan{flex-wrap:wrap}.plan>div{flex:1 1 200px}.plan>span{flex:1 0 100%;padding-left:42px}.aj .ph .all{position:absolute;right:18px;top:41px;margin:0}.aj .ph .dim+.all{right:22px;top:58px}.ph:has(.all)+p{padding-right:66px}
 .facts{grid-template-columns:repeat(2,minmax(0,1fr))}.two{grid-template-columns:minmax(0,1fr)}
 .t.stack thead{display:none}
 .t.stack,.t.stack tbody,.t.stack tr{display:block}

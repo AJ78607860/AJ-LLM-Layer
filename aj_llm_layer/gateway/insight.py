@@ -145,7 +145,7 @@ def overview(gateway, *, apps: list[str], skipped: tuple[SkippedEntry, ...] = ()
         "month": calendar_now, "totals": _totals(this, month),
         "settings": {"min_quality": s.min_quality, "min_samples": s.min_samples, "explore_rate": s.explore_rate,
                      "strategy": s.strategy, "selection": gateway.config.selection},
-        "platforms": platforms, "models": _models(gateway, days, in_month, boards), "providers": providers,
+        "platforms": platforms, "models": _models(gateway, days, in_month, boards, this), "providers": providers,
         "families": boards, "families_by_use": _families_by_use(month, boards),
         "how": _how(detail, month), "decision": _decision(gateway, facts["decisions"], boards),
         "learned": {"months": [{"month": m, "cost_per_correct": _month_cost_per_right(months[m], s.min_samples)}
@@ -214,22 +214,24 @@ def _platform(gateway, app, key, this, month, days, in_month, recent, detail, fa
         "models": sorted(models, key=lambda m: (-m["calls"], -m["spend"])), "trouble": trouble}
 
 
-def _models(gateway, days, in_month, boards) -> list[dict]:
+def _models(gateway, days, in_month, boards, this) -> list[dict]:
     total = _add_days(days[d] for d in in_month)
     names = {m.id: m.provider for m in gateway.catalog.models}
     names.update({m: p for (_, p, m) in total if m != NONE and m not in names})
     out = []
     for model, provider in names.items():
         row = _of(total, model=model)
-        by = [(v.get("calls", 0), a) for (a, _, m), v in total.items() if m == model and v.get("calls")]
+        today = int(_of(this, model=model).get("calls", 0))
+        by = [(v.get("calls", 0), a) for (a, _, m), v in (this if today else total).items()
+              if m == model and v.get("calls")]
         evidence = [r for rows in boards.values() for r in rows if r["model"] == model]
         graded, right = sum(r["graded"] for r in evidence), sum(r["correct"] for r in evidence)
         calls, done = int(row.get("calls", 0)), answered(row)
-        out.append({"model": model, "provider": provider, "calls": calls, "spend": row.get("cost", 0.0),
+        out.append({"model": model, "provider": provider, "calls": calls, "calls_today": today, "spend": row.get("cost", 0.0),
                     "per_call": row.get("cost", 0.0) / done if done and not row.get("unpriced") else None,
                     "p95_ms": _latency(row, .95), "used_most_by": max(by)[1] if by else None, "graded": graded,
                     "quality": right / graded if graded >= gateway.selector.settings.min_samples else None})
-    return sorted(out, key=lambda m: (-m["calls"], -m["spend"], m["model"]))
+    return sorted(out, key=lambda m: (-m["calls_today"], -m["calls"], -m["spend"], m["model"]))
 
 
 def _providers(gateway, days, in_month) -> list[dict]:
@@ -314,7 +316,8 @@ def _decision(gateway, decisions, boards) -> dict | None:
     for m in gateway.catalog.models:
         if TIER_RANK[m.tier] < TIER_RANK.get(d["tier"], 0) and m.id not in {x["model"] for x in listed}:
             line(m.id, "weaker_tier:" + m.tier)
-    return {"app": app, "family": d["family"], "tier": d["tier"], "at": d["at"], "models": listed}
+    return {"app": app, "family": d["family"], "tier": d["tier"], "asked": bool(d.get("asked")), "at": d["at"],
+            "models": listed}
 
 
 # -- savings --------------------------------------------------------------------------
@@ -388,7 +391,8 @@ def _plan(o: dict) -> dict:
     for f in o["findings"]:   # one change can cover several models used today
         s = moves.setdefault((f["app"], f["family"], f["suggested"], f["asked_tier"], f["pinned"]), {
             "kind": "move", **{k: f[k] for k in ("app", "family", "suggested", "suggested_tier", "asked_tier", "pinned")},
-            "saving": 0.0, "cost_now": 0.0, "cost_after": 0.0})
+            "saving": 0.0, "cost_now": 0.0, "cost_after": 0.0, "model": f["model"],
+            "p95_now": f["rows"][0]["latency_p95_ms"], "p95_after": f["rows"][1]["latency_p95_ms"]})
         s["saving"] += f["saving"] * scale
         s["cost_now"] += f["rows"][0]["cost"]
         s["cost_after"] += f["rows"][1]["cost"]
@@ -398,7 +402,8 @@ def _plan(o: dict) -> dict:
     for f in o["how"]["forced_by"]:
         if f["share"] >= FORCED_SHARE and f["calls"] >= MIN_FINDING_CALLS and f["app"] not in moved | seen:
             seen.add(f["app"])
-            steps.append({"kind": "stop_forcing", "app": f["app"], "model": f["model"], "share": f["share"], "saving": None})
+            steps.append({"kind": "stop_forcing", "app": f["app"], "model": f["model"], "share": f["share"],
+                          "calls": f["calls"], "saving": None})
     steps += [{"kind": "set_budget", "app": p["id"], "saving": None}
               for p in o["platforms"] if p["spend_month"] > 0 and not p["budget"]]
     save = sum(s["saving"] or 0 for s in steps)

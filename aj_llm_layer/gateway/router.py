@@ -55,6 +55,7 @@ class Run:
     request: CompletionRequest
     candidates: list[Candidate]
     skipped: tuple[Attempt, ...]        # ruled out before anything was tried
+    tier_asked: bool = False            # the app named the tier, rather than leaving it to the gateway
     billed: list[Billed] = field(default_factory=list)
     failed_checks: set[str] = field(default_factory=set)   # call ids already graded wrong
     counted: bool = False
@@ -151,7 +152,7 @@ class Gateway:
         started = self._clock()
         request, understanding = self.resolve(request)
         candidates, attempts, _ = self._candidates(request)
-        run = Run(app, request, candidates, tuple(attempts))
+        run = Run(app, request, candidates, tuple(attempts), understanding["tier_source"] == "app")
         with self._always_counted(run, attempts, started):
             return self._complete(run, attempts, understanding, started)
 
@@ -270,7 +271,7 @@ class Gateway:
         started = self._clock()
         request, understanding = self.resolve(request)
         candidates, attempts, _ = self._candidates(request)
-        run = Run(app, request, candidates, tuple(attempts))
+        run = Run(app, request, candidates, tuple(attempts), understanding["tier_source"] == "app")
         with self._always_counted(run, attempts, started):
             yield from self._stream(run, attempts, understanding, started)
 
@@ -438,7 +439,8 @@ class Gateway:
             if not selection and run.candidates:
                 selection = run.candidates[0].selection
             request = run.request
-            decision = {"family": request.task_family, "tier": request.tier, "picked": "" if error else model,
+            decision = {"family": request.task_family, "tier": request.tier, "asked": run.tier_asked,
+                        "picked": "" if error else model,
                         "selection": selection, "candidates": [[c.model, c.selection] for c in run.candidates],
                         "skipped": [[a.model, a.outcome.removeprefix("skipped:")] for a in run.skipped]}
             self.usage.record(Call(
