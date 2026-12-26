@@ -5,6 +5,7 @@
 const KNOWN = {
   ajassistant: ['AJ Assistant', 'aj_assistant.svg'], calibre: ['Caliber', 'caliber.svg'], caliber: ['Caliber', 'caliber.svg'],
   caliberqa: ['Caliber QA', 'caliber.svg'], calibreqa: ['Caliber QA', 'caliber.svg'], quadrahelm: ['Quadrahelm', 'quadrahelm.svg'],
+  paymentschaser: ['Payments Chaser', 'arena.svg'],   /* the first letter of the Arena wordmark: the whole word can't be read at this size */
   ledgerslab: ['Ledgers Lab', ['ledgerslab-symbol-light.svg', 'ledgerslab-symbol-ink.svg']] };
 const known = (id) => KNOWN[String(id).toLowerCase().replace(/[^a-z0-9]/g, '')];
 const plain = (id) => { const s = String(id).replace(/[_-]+/g, ' ').trim(); return s.charAt(0).toUpperCase() + s.slice(1); };
@@ -203,7 +204,7 @@ function viewModel(d, ui) {
     needPanel: 'panel' + (calm ? ' ok' : ' warm'), need: { title: calm ? 'All quiet' : 'Needs a look', count: N ? String(N) : '', items: needs }, calmText: 'Every platform is answering and inside budget. No badly formed keys.',
     keys: { active: num(K.active), never: num(K.never_called), skipped: num(K.skipped.length), skipSq: K.skipped.length ? 'sq w' : 'sq o', skipCls: K.skipped.length ? 'amber' : '', failed: num(K.failed_sign_ins), unmatched: num(K.unmatched.count),
       unmatchedText: K.unmatched.count ? `Failed sign-ins in 7 days where the caller gave a wrong key and no app name. Last one ${when(K.unmatched.last).replace(/^Today/, 'today at')}.` : 'None in 7 days. A wrong key with no app name would be counted here.' }, skips, noSkips: !skips.length, skipPanel: 'panel' + (skips.length ? ' warm' : ' ok'), keyRows,
-    firsts: fams.slice(0, 5).map((f) => { const b = d.families[f][0]; return { family: familyName(f), model: b && b.state === 'proven' ? b.model : 'Not proven yet' }; }),
+    noFirsts: !fams.length, firsts: fams.slice(0, 5).map((f) => { const b = d.families[f][0]; return { family: familyName(f), model: b && b.state === 'proven' ? b.model : 'Not proven yet' }; }),
     fams: fams.map((f) => ({ name: familyName(f), on: f === fam, cls: f === fam ? 'on' : '', pick: () => ui.setFamily(f) })), famName: fam ? familyName(fam) : 'No calls yet', famNote: rows.some((m) => m.restricted) ? ' High-stakes work is never promoted on evidence alone.' : '',
     sub: { title: sb[0], text: sb[1], facts: sb[2].map(([v, l]) => ({ v, l })) },
     months: by.map((m, i) => ({ v: m.spend ? whole(m.spend) : '–', l: monthOf(m.month).charAt(0), title: `${monthOf(m.month)} ${m.month.slice(0, 4)}: ${whole(m.spend)}`, style: `height:${Math.max(m.spend ? 6 : 1, Math.round(m.spend / most * 78))}px;border-radius:4px 4px 0 0;background:var(--grad);opacity:${i === by.length - 1 ? 1 : .55}` })),
