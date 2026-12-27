@@ -11,7 +11,8 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 
 Role = Literal["user", "assistant"]
 Tier = Literal["auto", "fast", "standard", "smart"]
-DataClass = Literal["personal", "non_personal"]
+# "code": private source code. Its own class, so approving a company for code never approves it for personal data.
+DataClass = Literal["personal", "non_personal", "code"]
 # How hard the model thinks before it answers. None: the provider's default. Providers map it to their own
 # control (Anthropic output_config.effort with adaptive thinking; OpenAI reasoning_effort).
 Effort = Literal["low", "medium", "high", "xhigh", "max"]

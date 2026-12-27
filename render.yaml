@@ -19,6 +19,8 @@ services:
         sync: false
       - key: ANTHROPIC_API_KEY
         sync: false
+      - key: XAI_API_KEY
+        sync: false
       # The dashboard (/dashboard) needs the admin key, and a Redis that saves to disk to keep its history.
       - key: AJ_LLM_ADMIN_KEY
         sync: false
@@ -30,3 +32,6 @@ services:
         sync: false
       - key: AJ_LLM_PERSONAL_DATA_PROVIDERS
         value: "openai"
+      # Private source code (AJ, 27 Dec 2026). Separate from personal data above.
+      - key: AJ_LLM_CODE_PROVIDERS
+        value: "openai,anthropic,xai"

@@ -30,12 +30,12 @@ from typing import Callable, Iterator
 import httpx
 
 from .catalog import Catalog, load_catalog
-from .config import GatewayConfig, ProviderConfig, load_config
+from .config import ONLY_WHEN_NAMED, GatewayConfig, ProviderConfig, load_config
 from .errors import FALLBACK_KINDS, RETRY_KINDS, ErrorKind, GatewayError, ProviderError
 from .evidence import EvidenceLedger
 from .health import MemoryStore, ProviderHealth, build_store
 from .insight import snapshot, standing
-from .providers import AnthropicProvider, OpenAIProvider, Provider
+from .providers import AnthropicProvider, OpenAIProvider, Provider, XAIProvider
 from .selector import Candidate, Selector, SelectorSettings
 from .providers.base import Delta
 from .types import Attempt, CompletionRequest, CompletionResult, StreamEvent, ToolCall
@@ -44,7 +44,7 @@ from .usage import Billed, Call, UsageLedger
 
 log = logging.getLogger("aj.llm_layer.gateway")
 
-_FACTORIES = {"openai": OpenAIProvider, "anthropic": AnthropicProvider}
+_FACTORIES = {"openai": OpenAIProvider, "anthropic": AnthropicProvider, "xai": XAIProvider}
 _FALLBACK_SKIPS = ("skipped:cooling_down", "skipped:spend_limit_reached", "skipped:provider_failed")
 
 
@@ -121,8 +121,9 @@ class Gateway:
         cfg = self._configs.get(name)
         if cfg is None:
             return "provider_not_configured"
-        if request.data_class == "personal" and not cfg.personal_data_approved:
-            return "personal_data_not_approved"
+        refused = cfg.refuses(request)
+        if refused:
+            return refused
         if name not in self._providers:
             return "no_api_key"
         return self.health.blocked(name)
@@ -137,6 +138,8 @@ class Gateway:
             model = (self._configs[name].models.get(request.tier)
                      or self.catalog.default_for(name, request.tier) or "")
             reason = self._provider_gate(name, request) or (None if model else "no_model_for_tier")
+            if reason == ONLY_WHEN_NAMED:
+                continue
             if reason:
                 skipped.append(Attempt(provider=name, model=model, outcome=f"skipped:{reason}"))
             else:
@@ -444,7 +447,7 @@ class Gateway:
                         "selection": selection, "candidates": [[c.model, c.selection] for c in run.candidates],
                         "skipped": [[a.model, a.outcome.removeprefix("skipped:")] for a in run.skipped]}
             self.usage.record(Call(
-                app=run.app, family=request.task_family, tier=request.tier, personal=request.data_class == "personal",
+                app=run.app, family=request.task_family, tier=request.tier, personal=request.data_class != "non_personal",
                 selection=selection, first_pick=run.candidates[0].model if run.candidates else "",
                 provider=provider, model=model, ok=not error, fallback=fallback, error=error, latency_ms=latency_ms,
                 billed=tuple(run.billed), correct=False if call_id in run.failed_checks else None, call_id=call_id),

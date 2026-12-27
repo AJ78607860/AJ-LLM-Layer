@@ -45,6 +45,8 @@ def tool_kinds(tools: list) -> set[str]:
 
 def can_serve(provider: str, tools: list, convo: Conversation) -> str | None:
     """None if the provider can take this request, else a short reason."""
+    if provider not in ("openai", "anthropic"):
+        return "no_responses_support"
     if provider == "anthropic":
         unsupported = tool_kinds(tools) - {"function", "web_search"}
         if unsupported:

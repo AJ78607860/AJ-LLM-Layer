@@ -34,7 +34,7 @@ from ..routing.engine import route
 from ..routing.policies import Policy
 from ..routing.tasks import FAMILIES
 from .catalog import TIER_RANK, Catalog, CatalogModel
-from .config import ProviderConfig
+from .config import ONLY_WHEN_NAMED, ProviderConfig
 from .evidence import EvidenceLedger
 from .health import ProviderHealth
 from .types import Attempt, CompletionRequest
@@ -105,8 +105,9 @@ class Selector:
         cfg = self.providers.get(m.provider)
         if cfg is None:
             return "provider_not_configured"
-        if request.data_class == "personal" and not cfg.personal_data_approved:
-            return "personal_data_not_approved"
+        refused = cfg.refuses(request)
+        if refused:
+            return refused
         if m.provider not in self.available:
             return "no_api_key"
         blocked = self.health.blocked(m.provider)
@@ -132,6 +133,8 @@ class Selector:
             if TIER_RANK[m.tier] < TIER_RANK[request.tier]:
                 continue
             reason = self._gate(m, request, input_tokens)
+            if reason == ONLY_WHEN_NAMED:
+                continue                  # not on offer for this request, so not worth reporting as skipped
             if reason:
                 skipped.append(Attempt(provider=m.provider, model=m.id, outcome=f"skipped:{reason}"))
             else:

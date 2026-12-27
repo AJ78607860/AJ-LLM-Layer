@@ -30,8 +30,13 @@ def classify(status: int, payload: dict) -> ProviderError:
     return generic_status(NAME, status)
 
 
+_EFFORT = {"low": "low", "medium": "medium", "high": "high", "xhigh": "high", "max": "high"}
+
+
 class OpenAIProvider:
     name = NAME
+    classify = staticmethod(classify)
+    efforts = _EFFORT
 
     def __init__(self, api_key: str, *, base_url: str = DEFAULT_BASE_URL,
                  client: httpx.Client | None = None):
@@ -46,8 +51,8 @@ class OpenAIProvider:
 
     def post(self, path: str, body: dict, timeout: float) -> dict:
         """Raw authenticated POST to this provider (used by the Responses translator)."""
-        return post_json(self._client, NAME, self._base + path, headers=self._headers,
-                         body=body, timeout=timeout, classify=classify)
+        return post_json(self._client, self.name, self._base + path, headers=self._headers,
+                         body=body, timeout=timeout, classify=self.classify)
 
     def body(self, request: CompletionRequest, model: str) -> dict:
         messages = []
@@ -67,12 +72,17 @@ class OpenAIProvider:
             if request.tool_choice == "none":
                 body["tool_choice"] = "none"
         if request.effort:
-            body["reasoning_effort"] = _EFFORT[request.effort]
+            body["reasoning_effort"] = self.efforts[request.effort]
         return body
 
+    @staticmethod
+    def usage(raw: dict) -> Usage:
+        return Usage(input_tokens=int(raw.get("prompt_tokens") or 0),
+                     output_tokens=int(raw.get("completion_tokens") or 0))
+
     def complete(self, request: CompletionRequest, model: str) -> RawCompletion:
-        payload = post_json(self._client, NAME, self._url, headers=self._headers,
-                            body=self.body(request, model), timeout=request.timeout_seconds, classify=classify)
+        payload = post_json(self._client, self.name, self._url, headers=self._headers,
+                            body=self.body(request, model), timeout=request.timeout_seconds, classify=self.classify)
         try:
             choice = payload["choices"][0]
             message = choice["message"]
@@ -80,7 +90,7 @@ class OpenAIProvider:
             finish = choice.get("finish_reason") or "stop"
             raw_calls = message.get("tool_calls") or []
         except (KeyError, IndexError, TypeError, AttributeError):
-            raise ProviderError(ErrorKind.UNAVAILABLE, NAME, "malformed response") from None
+            raise ProviderError(ErrorKind.UNAVAILABLE, self.name, "malformed response") from None
         calls = []
         for c in raw_calls if isinstance(raw_calls, list) else []:
             fn = (c or {}).get("function") or {}
@@ -88,26 +98,22 @@ class OpenAIProvider:
             if c.get("id") and fn.get("name") and args is not None:
                 calls.append(ToolCall(id=str(c["id"]), name=str(fn["name"]), arguments=args))
         if finish == "content_filter" and not text:
-            raise ProviderError(ErrorKind.REFUSED, NAME, "content filter")
+            raise ProviderError(ErrorKind.REFUSED, self.name, "content filter")
         usage = payload.get("usage") or {}
         return RawCompletion(text=text, finish_reason=_finish(finish), tool_calls=tuple(calls),
-                             usage=Usage(input_tokens=int(usage.get("prompt_tokens") or 0),
-                                         output_tokens=int(usage.get("completion_tokens") or 0)))
+                             usage=self.usage(usage))
 
     def stream(self, request: CompletionRequest, model: str) -> Iterator[StreamItem]:
         body = {**self.body(request, model), "stream": True, "stream_options": {"include_usage": True}}
-        text, finish, tokens_in, tokens_out = [], "stop", 0, 0
+        text, finish, used = [], "stop", {}
         pending: dict[int, dict] = {}
-        for _event, data in stream_sse(self._client, NAME, self._url, headers=self._headers, body=body,
-                                       timeout=request.timeout_seconds, classify=classify):
+        for _event, data in stream_sse(self._client, self.name, self._url, headers=self._headers, body=body,
+                                       timeout=request.timeout_seconds, classify=self.classify):
             if data.get("type") == "[DONE]":
                 break
             if isinstance(data.get("error"), dict):
-                raise classify(500, data)
-            usage = data.get("usage") or {}
-            if usage:
-                tokens_in = int(usage.get("prompt_tokens") or tokens_in)
-                tokens_out = int(usage.get("completion_tokens") or tokens_out)
+                raise self.classify(500, data)
+            used.update({k: v for k, v in (data.get("usage") or {}).items() if v})
             for choice in data.get("choices") or []:
                 delta = choice.get("delta") or {}
                 if delta.get("content"):
@@ -129,12 +135,9 @@ class OpenAIProvider:
                 calls.append(call)
                 yield call
         if finish == "content_filter" and not text:
-            raise ProviderError(ErrorKind.REFUSED, NAME, "content filter")
+            raise ProviderError(ErrorKind.REFUSED, self.name, "content filter")
         yield RawCompletion(text="".join(text), finish_reason=_finish(finish), tool_calls=tuple(calls),
-                            usage=Usage(input_tokens=tokens_in, output_tokens=tokens_out))
-
-
-_EFFORT = {"low": "low", "medium": "medium", "high": "high", "xhigh": "high", "max": "high"}
+                            usage=self.usage(used))
 
 
 def _messages(m) -> list[dict]:

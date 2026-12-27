@@ -214,24 +214,35 @@ GET /v1/admin/usage/calls?limit=100&app=calibre one row per call, last 7 days
 
 **How a saving is worked out.** For each app, task family and model with at least 30 answered calls this month, the Layer prices the same calls and tokens on every other model. It suggests one only if it is at least 5% cheaper, passes the same bar routing uses, its likely accuracy range reaches the current model's, and it is allowed to see that app's data. Grades for a cheaper model may come from easier calls, so try a few calls before moving them all.
 
+## xAI (Grok) and private source code
+
+AJ approved OpenAI, Anthropic and xAI for private source code on 27 December 2026. Personal data keeps its own rule.
+
+- **Private code is its own data class.** An app sends `data_class: "code"`, and only providers in `AJ_LLM_CODE_PROVIDERS` may see it. Approval for code never counts as approval for personal data.
+- **xAI is used only when a request names it** in `providers`. The Layer never picks it, falls back to it or suggests moving an app to it. Adding the key changes nothing for existing apps.
+- **Reasoning tokens count as output.** xAI bills them, and `max_tokens` limits only the visible answer, so a call can cost more than its `max_tokens` suggests. Set `effort` to keep that down.
+- **Retention:** by default xAI keeps API requests and responses for 30 days and doesn't train on them ([xAI's security FAQ](https://docs.x.ai/developers/faq/security)). A team administrator can turn on Zero Data Retention in xAI's console.
+- `/v1/responses` doesn't use xAI.
+
 ## Configuration (environment variables)
 
 | Variable | Purpose | Default |
 |---|---|---|
 | `AJ_LLM_GATEWAY_ENABLED` | Turns on `/v1/*` (404 otherwise) | off |
 | `AJ_LLM_GATEWAY_KEYS` | Per-app keys `aj_assistant:<key>,calibre:<key>` (32+ chars each). A malformed entry is skipped, with the reason in the log and on the dashboard (never any part of a key); the other apps keep working | no valid entry → 503 |
-| `OPENAI_API_KEY`, `ANTHROPIC_API_KEY` | Provider keys | none → provider skipped |
+| `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `XAI_API_KEY` | Provider keys | none → provider skipped |
 | `AJ_LLM_SELECTION` | `routed` (evidence and price) or `ordered` (fixed provider order) | `routed` |
 | `AJ_LLM_STRATEGY` | `cost_efficient`, `quality_first`, `balanced`, `latency_sensitive` | `cost_efficient` |
 | `AJ_LLM_MIN_QUALITY` / `AJ_LLM_MIN_SAMPLES` | Accuracy bar (lower bound) and graded answers needed | 0.8 / 30 |
 | `AJ_LLM_EXPLORE_RATE` | Share of calls that try an untested model first | 0.05 |
 | `AJ_LLM_CATALOG_PATH` / `AJ_LLM_DISABLED_MODELS` | Own catalogue file / switch models off | built-in / none |
 | `AJ_LLM_PERSONAL_DATA_PROVIDERS` | Providers approved for personal data (ADR-025) | `openai` |
+| `AJ_LLM_CODE_PROVIDERS` | Providers approved for private source code (`data_class: "code"`). Separate from personal data | same as `AJ_LLM_PERSONAL_DATA_PROVIDERS` |
 | `AJ_LLM_SPEND_LIMITS` | `{"openai":20,"anthropic":50}` USD per month | no limit |
 | `AJ_LLM_APP_BUDGETS` | `{"aj_assistant":320,"calibre":420}` USD per month for each app. Raises an alert on the dashboard; never blocks a call | no budgets |
 | `AJ_LLM_STATE_REDIS_URL` | Share credit, health, evidence and usage history across replicas and restarts | in-memory |
 | `AJ_LLM_ADMIN_KEY` | Owner key for the dashboard, its endpoints and the reset endpoint (32+ chars) | all of them off (503) |
-| `AJ_LLM_PROVIDER_ORDER`, `AJ_LLM_<PROVIDER>_MODEL_<TIER>` | `ordered` mode only | `openai,anthropic` |
+| `AJ_LLM_PROVIDER_ORDER`, `AJ_LLM_<PROVIDER>_MODEL_<TIER>` | `ordered` mode only | `openai,anthropic,xai` |
 
 Generate a key: `python -c "import secrets; print(secrets.token_urlsafe(48))"`.
 

@@ -301,6 +301,15 @@ def test_personal_data_never_gets_an_unapproved_suggestion():
     assert o["findings"] == [] and o["not_suggested"][0]["reason"] == "personal_data"
 
 
+def test_a_company_the_app_must_name_itself_is_never_suggested():
+    gw = fresh()
+    add(gw, 1000)
+    prove(gw, "extraction", S, 200, 190)
+    prove(gw, "extraction", "grok-4.7", 200, 190)   # cheaper and just as good, but never the Layer's own idea
+    o = overview(gw, apps=["calibre"])
+    assert "grok-4.7" not in {f["suggested"] for f in o["findings"]} | {r.get("other") for r in o["not_suggested"]}
+
+
 def test_too_few_calls_or_unproven_work_gives_no_finding():
     gw = fresh()
     add(gw, 20)
