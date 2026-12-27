@@ -11,6 +11,7 @@ from math import sqrt
 
 from .appkeys import SkippedEntry
 from .catalog import TIER_RANK
+from .config import BY_NAME_ONLY
 from .types import Usage
 from .usage import NONE, UNMATCHED, answered, clean, percentile
 
@@ -239,7 +240,7 @@ def _providers(gateway, days, in_month) -> list[dict]:
     for p in gateway.config.providers:
         h = gateway.health.status(p.name)
         out.append({"id": p.name, "key_configured": bool(p.api_key) or p.name in gateway.selector.available,
-                    "personal_data_approved": p.personal_data_approved,
+                    "personal_data_approved": p.personal_data_approved, "code_approved": p.code_approved,
                     "spend_month": h["spend_this_month_usd"], "limit": gateway.config.spend_limits.get(p.name),
                     "benched": h["benched"],
                     "spend_days": [sum(v.get("cost", 0) for (_, q, _), v in days[d].items() if q == p.name)
@@ -344,6 +345,8 @@ def _findings(gateway, month, boards) -> tuple[list[dict], list[dict]]:
         for r in rows.values():
             per_call = gateway._cost(r["model"], Usage(input_tokens=int(u.get("in", 0) / done),
                                                        output_tokens=int(u.get("out", 0) / done)))
+            if r["provider"] in BY_NAME_ONLY and r["provider"] != provider:
+                continue      # the Layer never moves an app to a company it has to name itself
             if r["model"] != model and per_call is not None and per_call * done < u["cost"] * (1 - MIN_FINDING_SHARE):
                 cheaper.append((per_call * done, r))
         if not cheaper:

@@ -1,5 +1,5 @@
 {
-  "version": "catalog-2026-11-25",
+  "version": "catalog-2026-12-27",
   "models": [
     {
       "id": "claude-haiku-5-5", "provider": "anthropic", "tier": "fast",
@@ -40,6 +40,14 @@
       "context_limit": 400000, "output_limit": 64000,
       "price_source": "https://developers.openai.com/docs/pricing", "price_checked": "2026-11-25", "price_verified": false,
       "note": "Model ID needs owner confirmation (roadmap D4)."
+    },
+    {
+      "id": "grok-4.7", "provider": "xai", "tier": "standard",
+      "input": 2.00, "cached": 0.50, "output": 6.00,
+      "long_context": {"above_input_tokens": 199999, "input": 4.00, "cached": 1.00, "output": 12.00},
+      "context_limit": 500000, "output_limit": 64000,
+      "price_source": "https://docs.x.ai/developers/models/grok-4.7", "price_checked": "2026-12-27", "price_verified": true,
+      "note": "Used only when a request names xai. xAI states no output limit for this model; 64000 is the Layer's own maximum."
     }
   ]
 }

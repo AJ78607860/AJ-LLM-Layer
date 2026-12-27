@@ -33,7 +33,7 @@ const monthOf = (ym) => MONTHS[Number(ym.slice(5, 7)) - 1];
 const count = (n, one, many) => num(n) + ' ' + (n === 1 ? one : many || one + 's');
 const inWords = (n) => ['no', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine'][n] || num(n);
 const familyName = (f) => plain(f);
-const provider = (p) => ({ openai: 'OpenAI', anthropic: 'Anthropic' }[p] || plain(p));
+const provider = (p) => ({ openai: 'OpenAI', anthropic: 'Anthropic', xai: 'xAI' }[p] || plain(p));
 const unbroken = (id) => id.replace(/-/g, '\u2060-\u2060');
 const ENDED = { timeout: 'timed out', rate_limit: 'rate limited', unavailable: 'provider outage', quota: 'out of credit', auth: 'provider refused our key', refused: 'refused', bad_request: 'request not accepted', not_configured: 'no model available', internal: 'gateway fault' };
 const ended = (k) => ENDED[k] || plain(k).toLowerCase();
