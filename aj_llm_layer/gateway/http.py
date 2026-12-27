@@ -6,6 +6,8 @@ least 32 characters). The app name from the key is what appears in logs.
 """
 from __future__ import annotations
 
+import base64
+import binascii
 import logging
 import os
 import secrets
@@ -115,6 +117,37 @@ def require_admin(authorization: str | None = Header(default=None)) -> None:
         raise HTTPException(status_code=401, detail="unauthorized")
 
 
+# A request may carry its JSON body base64-encoded, marked with the header
+# ``X-AJ-Body-Encoding: base64``. Render's edge (Cloudflare) blocks some request
+# bodies that hold source code, such as SQL in a code review, before they reach
+# the Layer (Caliber QA, 27 Dec 2026: "403 from cloudflare: Blocked"). Encoded,
+# the body is plain letters and digits. Nothing else changes: the decoded body
+# is validated exactly as a plain one, and the same size limit applies to both.
+BODY_ENCODING_HEADER = "x-aj-body-encoding"
+
+
+async def _read_body(request: Request) -> bytes:
+    body = bytearray()
+    async for chunk in request.stream():
+        body.extend(chunk)
+        if len(body) > MAX_BODY_BYTES * 4 // 3 + 4:
+            raise HTTPException(status_code=413, detail="request too large")
+    encoding = (request.headers.get(BODY_ENCODING_HEADER) or "").strip().lower()
+    if not encoding:
+        if len(body) > MAX_BODY_BYTES:
+            raise HTTPException(status_code=413, detail="request too large")
+        return bytes(body)
+    if encoding != "base64":
+        raise HTTPException(status_code=400, detail="unsupported body encoding")
+    try:
+        decoded = base64.b64decode(bytes(body), validate=True)
+    except (binascii.Error, ValueError):
+        raise HTTPException(status_code=400, detail="body is not valid base64") from None
+    if len(decoded) > MAX_BODY_BYTES:
+        raise HTTPException(status_code=413, detail="request too large")
+    return decoded
+
+
 _STATUS = {ErrorKind.BAD_REQUEST: 400, ErrorKind.REFUSED: 422, ErrorKind.NOT_CONFIGURED: 503,
            ErrorKind.QUOTA: 503, ErrorKind.AUTH: 503, ErrorKind.RATE_LIMIT: 429,
            ErrorKind.TIMEOUT: 504, ErrorKind.UNAVAILABLE: 502}
@@ -122,13 +155,9 @@ _STATUS = {ErrorKind.BAD_REQUEST: 400, ErrorKind.REFUSED: 422, ErrorKind.NOT_CON
 
 @router.post("/v1/complete")
 async def complete(request: Request, app: str = Depends(caller)):
-    body = bytearray()
-    async for chunk in request.stream():
-        body.extend(chunk)
-        if len(body) > MAX_BODY_BYTES:
-            raise HTTPException(status_code=413, detail="request too large")
+    body = await _read_body(request)
     try:
-        parsed = CompletionRequest.model_validate_json(bytes(body))
+        parsed = CompletionRequest.model_validate_json(body)
     except ValidationError as exc:
         # Field locations and messages only, never input values.
         errors = [{"loc": list(e["loc"]), "msg": e["msg"]} for e in exc.errors()]
@@ -147,13 +176,9 @@ async def complete_stream(request: Request, app: str = Depends(caller)):
     """`/v1/complete` as server-sent events: `text`, `thinking` and `tool_call` events while the model works, then
     one `done` (data: the CompletionResult) or `error` (data: error, attempts). A request the Layer can't take at
     all (bad key, invalid body) gets the same JSON error as /v1/complete, before any event."""
-    body = bytearray()
-    async for chunk in request.stream():
-        body.extend(chunk)
-        if len(body) > MAX_BODY_BYTES:
-            raise HTTPException(status_code=413, detail="request too large")
+    body = await _read_body(request)
     try:
-        parsed = CompletionRequest.model_validate_json(bytes(body))
+        parsed = CompletionRequest.model_validate_json(body)
     except ValidationError as exc:
         errors = [{"loc": list(e["loc"]), "msg": e["msg"]} for e in exc.errors()]
         return JSONResponse(status_code=422, content={"error": "invalid_request", "details": errors})
