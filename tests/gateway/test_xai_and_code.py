@@ -154,3 +154,37 @@ def test_the_long_prompt_price_starts_at_200k_tokens():
     model = build()[0].catalog.get("grok-4.7")
     assert model.cost(199_999, 0) == pytest.approx(199_999 * 2 / 1e6)
     assert model.cost(200_000, 1_000_000) == pytest.approx(0.8 + 12)
+
+
+# ---- follow-ups from the independent review of pull request 36 ---------------
+
+@pytest.mark.parametrize("error", ["Internal error", {"message": "Internal error"}])
+def test_an_error_in_the_middle_of_a_stream_is_never_a_finished_answer(error):
+    body = "".join(f"data: {json.dumps(c)}\n\n" for c in (
+        {"choices": [{"delta": {"content": "half an ans"}}]}, {"code": "internal", "error": error}))
+    with pytest.raises(ProviderError) as exc:
+        list(xai(lambda r: httpx.Response(200, text=body)).stream(req(), "grok-4.7"))
+    assert exc.value.kind is ErrorKind.UNAVAILABLE
+
+
+@pytest.mark.parametrize("content", [b"", b"{}", b'{"error": "Payment Required"}'])
+def test_payment_required_is_always_out_of_credits(content):
+    with pytest.raises(ProviderError) as exc:
+        xai(lambda r: httpx.Response(402, content=content)).complete(req(), "grok-4.7")
+    assert exc.value.kind is ErrorKind.QUOTA
+
+
+@pytest.mark.parametrize("env", [{}, {"AJ_LLM_SELECTION": "ordered", "AJ_LLM_PROVIDER_ORDER": "xai,openai,anthropic"}])
+def test_a_stream_that_does_not_name_xai_never_reaches_it(env):
+    gw, fakes = build({**CODE, **env}, fail=("openai", "anthropic"))
+    events = list(gw.stream(req(data_class="code")))
+    assert events[-1].type == "error" and fakes["xai"].calls == []
+
+
+@pytest.mark.parametrize("mode", ["routed", "ordered"])
+def test_the_smoke_test_reaches_every_company(mode, monkeypatch, capsys):
+    from aj_llm_layer.gateway import smoke
+    gw, fakes = build({"AJ_LLM_SELECTION": mode})
+    monkeypatch.setattr(smoke, "Gateway", lambda: gw)
+    assert smoke.main([]) == 0, capsys.readouterr().out
+    assert all(len(f.calls) == 1 for f in fakes.values())

@@ -111,7 +111,7 @@ class OpenAIProvider:
                                        timeout=request.timeout_seconds, classify=self.classify):
             if data.get("type") == "[DONE]":
                 break
-            if isinstance(data.get("error"), dict):
+            if data.get("error"):    # OpenAI nests it; xAI may send plain text
                 raise self.classify(500, data)
             used.update({k: v for k, v in (data.get("usage") or {}).items() if v})
             for choice in data.get("choices") or []:

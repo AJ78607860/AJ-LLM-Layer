@@ -18,7 +18,7 @@ def classify(status: int, payload: dict) -> ProviderError:
     else:
         text = f"{payload.get('code') or ''} {error or ''}"
     text = text.lower()
-    if status in (402, 403, 429) and any(word in text for word in ("credit", "spending limit", "quota", "billing")):
+    if status == 402 or status in (403, 429) and any(word in text for word in ("credit", "spending limit", "quota", "billing")):
         return ProviderError(ErrorKind.QUOTA, NAME, "out of credits", status)
     if status == 404:
         return ProviderError(ErrorKind.NOT_CONFIGURED, NAME, "model not found", status)

@@ -17,12 +17,15 @@ def main(argv: list[str]) -> int:
     gateway = Gateway()
     print(json.dumps({"config": gateway.status()}, indent=2))
     base = dict(messages=(Message(role="user", content="Reply with the single word: ready"),),
-                data_class="non_personal", tier="fast", max_tokens=16, purpose="smoke_test")
+                data_class="non_personal", max_tokens=16, purpose="smoke_test")
     runs = [None] if "--fallback" in argv else [(p.name,) for p in gateway.config.providers]
     failed = False
     for providers in runs:
+        # A company without a fast model (xAI) is tried with its standard one.
+        fast = providers is None or gateway.catalog.default_for(providers[0], "fast")
         try:
-            r = gateway.complete(CompletionRequest(**base, providers=providers), app="smoke")
+            r = gateway.complete(CompletionRequest(**base, tier="fast" if fast else "standard", providers=providers),
+                                 app="smoke")
             print(json.dumps({"ok": True, "provider": r.provider, "model": r.model,
                               "latency_ms": r.latency_ms, "fallback_used": r.fallback_used,
                               "reply": r.text.strip()[:40]}))
