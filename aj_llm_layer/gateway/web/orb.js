@@ -1,7 +1,7 @@
 /* The centre of the dashboard, from the approved boards: one glass lobe per platform round a beating blue core, inside
    a glowing ring split by who spent what today. Drawn on a canvas; `Orb` only needs the numbers. */
 'use strict';
-const VW = 700, VH = 668, TOP = 4, CX = 350, CY = 350;   /* the window on the drawing */
+const VW = 656, VH = 640, TOP = 30, CX = 328, CY = 350;   /* the window on the drawing */
 const MOST_LOBES = 9;                                    /* past this the lobes stop being readable; the lists show everyone */
 const hexRgb = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
 const seeded = (seed) => () => { seed |= 0; seed = (seed + 0x6d2b79f5) | 0; let t = Math.imul(seed ^ (seed >>> 15), 1 | seed); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
@@ -115,7 +115,7 @@ class Orb {
       /* the opening: one orb with the name, then it splits */
       const say = (txt, a0, a1) => { const al = Math.min(ease((t - a0) / .4), 1 - ease((t - a1 + .4) / .4)); if (al <= 0) return; ctx.save(); ctx.globalAlpha = al; ctx.fillStyle = ink; ctx.textAlign = 'center'; ctx.font = '600 28px "Space Grotesk", Inter, sans-serif'; ctx.fillText(txt, CX, CY + 215); ctx.restore(); };
       if (full) { say('Ledgers Lab LLM', .2, 1.6); say(APPS.length + (APPS.length === 1 ? ' platform' : ' platforms'), 1.6, 3.4); }
-      if (full && open > .9 && !small) for (const s of arcs) { const a = (s.a0 + s.a1) / 2, x = CX + Math.cos(a) * (R + 27), y = CY + Math.sin(a) * (R + 25), app = APPS[s.i], z = 15 * word;
+      if (full && open > .9 && !small) for (const s of arcs) { const a = (s.a0 + s.a1) / 2, x = CX + Math.cos(a) * (R + 26), y = CY + Math.sin(a) * (R + 25), app = APPS[s.i], z = 15 * word;
         ctx.save(); ctx.globalAlpha = sel >= 0 && sel !== s.i ? .35 : 1; ctx.font = '600 ' + 14 * word + 'px "JetBrains Mono", monospace'; ctx.textBaseline = 'middle'; ctx.textAlign = 'center'; ctx.fillStyle = light ? app.tint : 'rgb(' + mix(s.rgb, [255, 255, 255], .35).join(',') + ')'; ctx.fillText(app.pct, x, y); ctx.restore(); }
       /* the tags on the lobes' outer edges: laid out first, so that two never cover each other */
       if (full && split > .6) {

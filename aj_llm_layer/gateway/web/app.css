@@ -39,7 +39,7 @@ body{margin:0}
 .lines{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
 .aj .vh:not(:focus-visible){position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0 0 0 0);border:0}
 .aj .vh:focus-visible{position:absolute;left:50%;top:8px;transform:translateX(-50%);z-index:3;min-height:44px;padding:0 16px;border-radius:8px;border:1px solid var(--accent);background:var(--chip);font-size:15px}
-.mid0{position:absolute;left:50%;top:51.8%;transform:translate(-50%,-50%);display:flex;flex-direction:column;align-items:center;color:#fff;text-shadow:0 1px 8px rgba(10,16,70,.55);pointer-events:none}
+.mid0{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);display:flex;flex-direction:column;align-items:center;color:#fff;text-shadow:0 1px 8px rgba(10,16,70,.55);pointer-events:none}
 .ph{display:flex;align-items:center;gap:10px}
 .ph h2{flex:1;font-size:17px;font-weight:600}
 .aj .link{border:0;background:none;min-height:44px;padding:0 0 0 14px;margin:-12px 0;font-size:14px;font-weight:600;color:var(--accent)}
@@ -49,7 +49,7 @@ body{margin:0}
 .big{font:600 32px/1.1 "JetBrains Mono",ui-monospace,monospace;letter-spacing:-.03em}
 .sq{flex:0 0 auto;width:9px;height:9px;border-radius:5px;background:var(--good);box-shadow:0 0 6px var(--good)}
 .sq.w{background:var(--amb);box-shadow:0 0 6px var(--amb)}.sq.o{background:transparent;box-shadow:none;border:1.4px dashed var(--ink3)}
-.orb{container-type:inline-size;position:relative;width:100%;aspect-ratio:700/668}
+.orb{container-type:inline-size;position:relative;width:100%;aspect-ratio:656/640}
 .orb canvas{position:absolute;inset:0;width:100%;height:100%}
 .stats{display:flex;justify-content:center;gap:12px 34px;flex-wrap:wrap}
 .stats div{display:flex;flex-direction:column;align-items:center;gap:3px}
@@ -59,15 +59,13 @@ body{margin:0}
 .aj .dock button{border:0;background:none;border-radius:999px;min-height:44px;padding:0 20px;font-size:15px;font-weight:500;color:var(--ink2)}
 .aj .dock button.on{background:var(--pick);color:var(--pickInk);font-weight:600}
 .cards{display:none}
-.shortN{display:none;margin-right:16px;color:var(--ink);font-weight:600}
 .blocks{mask-image:radial-gradient(420px 150px at 50% 86%,rgba(0,0,0,.12) 55%,#000)}
-.peek .mid0{visibility:hidden}.coreN{display:none;font-size:13px;opacity:.85}@container (min-width:560px){.coreN{display:block}}
+.peek .mid0{visibility:hidden}.coreN{display:none;font-size:13px;opacity:.85}@container (min-width:480px){.coreN{display:block}}
 .key{text-align:center;font-size:13px;display:flex;flex-direction:column;align-items:center;gap:2px}.key i{display:inline-block;width:9px;height:9px;border-radius:5px;margin-right:7px}
 .kpis{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px 10px;padding-top:4px}.kpis>div{display:flex;flex-direction:column;gap:1px}.kpis .mono{font-size:21px;font-weight:600;letter-spacing:-.03em;text-shadow:var(--numGlow)}.kpis .mid{font-size:13px;line-height:1.3}
 .shares{display:flex;flex-direction:column}.shares>div,.aj .shares button{display:grid;grid-template-columns:minmax(0,1fr) 64px 84px;gap:5px 8px;align-items:center;text-align:right;font-size:14px}.shares>div{font-size:13px}
 .aj .shares button{border:0;background:none;padding:7px 0;border-top:1px dashed var(--line);font-size:15px}.shares .withlg{text-align:left}.shares .meter{grid-column:1/-1;height:4px}
 .feed{display:flex;flex-direction:column}.feed .row{padding:8px 0;font-size:15px;width:100%}.fw{display:flex;flex-direction:column;min-width:0;flex:1;line-height:1.35}.fw b{font-weight:600;white-space:nowrap}.fw .dim{font-size:13px;white-space:nowrap}.fw.end{flex:0 0 auto;text-align:right}
-.who{display:flex;justify-content:center;gap:10px}.aj .who .pcard{flex:1 1 0;max-width:215px;padding:9px 12px;gap:1px}
 .six{flex-wrap:nowrap;gap:12px 17px}.six .big{font-size:23px;white-space:nowrap}.six .mid{text-align:center;font-size:13px!important}
 .steps{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:12px}
 .steps>div{border:1px solid var(--line);border-radius:10px;padding:12px;display:flex;flex-direction:column;gap:5px}
@@ -110,7 +108,7 @@ body{margin:0}
 .dock{order:-1;align-self:stretch;justify-content:space-between;padding:4px;gap:0}
 .top{order:-2}
 .aj .dock button{padding:0 5px;font-size:13px;flex:1 1 auto}
-.who{display:none}.cards{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.cards{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
 .lines{display:none}
 .stats{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
 .stats div{align-items:flex-start;border:1px solid var(--edge);background:var(--glass);border-radius:12px;padding:12px 14px}
@@ -139,20 +137,20 @@ body{margin:0}
 .root{min-height:100vh}
 /* The centre is limited by the window's height as well as its width, so the home screen fits without scrolling.
    The pixels taken off are everything above and below it. */
-@container (min-width:900.02px){.stage .orb{align-self:center;width:min(100%,max(380px,(100vh - 308px)*700/668))}.home .orb{width:min(100%,max(330px,(100vh - 336px)*700/668))}
+@container (min-width:900.02px){.stage .orb{align-self:center;width:min(100%,max(380px,(100vh - 308px)*656/640))}.home .orb{width:min(100% + 48px,max(380px,(100vh - 238px)*656/640))}
+.home{grid-template-columns:clamp(290px,22cqw,410px) minmax(0,1fr) clamp(290px,22cqw,410px)}.home .stats,.home .how{display:none}
 /* The side columns run down beside the menu, and the last card in each takes whatever height is left. Rows that don't fit
    are left out whole. */
 .home{align-items:stretch}.home .L,.home .R{margin-bottom:-66px}.home .L{transform:perspective(2400px) rotateY(5deg)}.home .R{transform:perspective(2400px) rotateY(-5deg)}
-.home .C{justify-content:center}.home .grow{flex:1 1 0;min-height:150px;overflow:hidden}.home .feed{flex:1 1 0;min-height:0;flex-wrap:wrap;overflow:hidden}
-.home .who{display:none}}
+.home .C{justify-content:center}.home .grow{flex:1 1 0;min-height:150px;overflow:hidden}.home .feed{flex:1 1 0;min-height:0;flex-wrap:wrap;overflow:hidden}}
 .door .logo{flex:0 0 26px;width:152px;margin-bottom:8px}
-/* Shorter windows keep what matters most: the platforms' figures move under the ring and the cards that have a page of
-   their own go. */
+/* Shorter windows keep what matters most: the cards that have a page of their own go. */
 @media (max-height:1080px){@container (min-width:900.02px){.home .splitP,.home .brainP,.home .keysP{display:none}}}
 @media (max-height:880px){@container (min-width:900.02px){
-.home .orb{width:min(100%,max(330px,(100vh - 402px)*700/668))}.home .who{display:flex}.home .how{display:none}
 .home .L,.home .R{gap:10px}.home .panel{padding:11px 16px;gap:5px}.home .kpis{gap:7px 10px}.home .feed .row{padding:5px 0}
 .home [role=img]{height:28px!important}
 }}
-/* Shorter still, as on a laptop with the browser's bars showing: the totals are already on the screen in other places. */
-@media (max-height:760px){@container (min-width:900.02px){.home .stats{display:none}.home .shortN{display:inline}.home .orb{width:min(100%,max(330px,(100vh - 326px)*700/668))}}}
+/* Shorter still, as on a laptop with the browser's bars showing: the circle is as wide as the height allows, so the side
+   columns take the spare width and their words need fewer lines. */
+@media (max-height:760px){@container (min-width:1200px){.home{grid-template-columns:clamp(300px,25cqw,430px) minmax(0,1fr) clamp(300px,25cqw,430px)}}}
+@media (max-height:700px){@container (min-width:900.02px){.home .orb{width:min(100% + 48px,max(380px,(100vh - 190px)*656/640))}}}

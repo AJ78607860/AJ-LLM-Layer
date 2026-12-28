@@ -93,12 +93,9 @@
         <template data-each="tags" data-as="t"><button type="button" class="vh" data-click="t.pick">{{t.name}}: {{t.sub}}</button></template>
         <div class="mid0"><span class="mono" data-s="font-size:clamp(14px,4.6cqw,24px); font-weight:600; line-height:1.1">{{core.v}}</span><span data-s="font-size:13px; font-weight:500">{{core.l}}</span><span class="coreN">{{core.calls}}</span></div>
       </div>
-      <p class="dim key"><span class="how">The ring shows who spent today’s money. Small shares are drawn wider so you can see them.</span><span><span class="shortN">{{core.calls}} today</span><i data-s="{{dots.kept}}"></i>Private companies only<i data-s="{{dots.free}};margin-left:16px"></i>May use every company<button type="button" class="link" data-click="go.compare">Compare all</button></span></p>
+      <p class="dim key"><span class="how">The ring shows who spent today’s money. Small shares are drawn wider so you can see them.</span><span><i data-s="{{dots.kept}}"></i>Private companies only<i data-s="{{dots.free}};margin-left:16px"></i>May use every company<button type="button" class="link" data-click="go.compare">Compare all</button></span></p>
       <div class="stats" data-s="padding-top:8px">
         <template data-each="totals" data-as="s"><div><span class="big">{{s.v}}</span><span class="mid" data-s="font-size:14px">{{s.l}}</span></div></template>
-      </div>
-      <div class="who" role="group" aria-label="Who used it today">
-        <template data-each="who" data-as="u"><button type="button" class="pcard" data-click="u.pick"><b data-s="display:flex; align-items:center; gap:7px; font-size:14px; font-weight:600; white-space:nowrap; min-width:0"><i class="lg" data-s="{{u.lg}};width:20px;height:20px"></i><span class="cut">{{u.name}}</span><i class="{{u.sq}}" data-s="margin-left:auto"></i></b><span data-s="font-size:13px"><span class="mono" data-s="font-size:18px; font-weight:600">{{u.today}}</span> today</span><span class="mid" data-s="font-size:13px">{{u.month}}</span><span class="mid" data-s="font-size:13px">{{u.calls}}</span></button></template>
       </div>
       <div class="cards">
         <template data-each="cards" data-as="c">
