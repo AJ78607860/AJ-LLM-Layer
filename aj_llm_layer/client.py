@@ -21,13 +21,16 @@ from .gateway.types import Attempt, CompletionRequest, CompletionResult, Message
 
 class LLMClient:
     def __init__(self, base_url: str, api_key: str, *, timeout: float = 120.0,
-                 client: httpx.Client | None = None, app: str | None = None):
+                 client: httpx.Client | None = None, app: str | None = None, source: str | None = None):
         """`app` is this app's own name, as listed in AJ_LLM_GATEWAY_KEYS. It is only used to say whose sign-in
-        failed when the key is wrong: the key alone decides who the caller is."""
+        failed when the key is wrong: the key alone decides who the caller is.
+        `source` says where the calls come from, such as a repository or a service. The owner sees it in the call log."""
         self._url = base_url.rstrip("/")
         self._headers = {"Authorization": f"Bearer {api_key}"}
         if app:
             self._headers["X-AJ-App"] = app
+        if source:
+            self._headers["X-AJ-Source"] = source
         self._timeout = timeout
         self._client = client or httpx.Client()
 

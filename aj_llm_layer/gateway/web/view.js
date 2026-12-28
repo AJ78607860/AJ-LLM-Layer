@@ -4,7 +4,7 @@
 /* ---------- names and logos ---------- */
 const KNOWN = {
   ajassistant: ['AJ Assistant', 'aj_assistant.svg'], calibre: ['Caliber', 'caliber.svg'], caliber: ['Caliber', 'caliber.svg'],
-  caliberqa: ['Caliber QA', 'caliber.svg'], calibreqa: ['Caliber QA', 'caliber.svg'], quadrahelm: ['Quadrahelm', 'quadrahelm.svg'],
+  caliberqa: ['Caliber QA', 'caliber.svg'], calibreqa: ['Caliber QA', 'caliber.svg'], quadrahelm: ['Quadrahelm', 'quadrahelm.svg'], quadrahelmqa: ['Quadrahelm QA', 'quadrahelm.svg'], qa: ['Quadrahelm QA', 'quadrahelm.svg'],
   paymentschaser: ['Payments Chaser', 'arena.svg'],   /* the first letter of the Arena wordmark: the whole word can't be read at this size */
   ledgerslab: ['Ledgers Lab', ['ledgerslab-symbol-light.svg', 'ledgerslab-symbol-ink.svg']] };
 const known = (id) => KNOWN[String(id).toLowerCase().replace(/[^a-z0-9]/g, '')];
@@ -59,11 +59,26 @@ function viewModel(d, ui) {
   const idle = (a) => a.key === 'removed' ? 'no key now' : a.last_call ? 'no calls today' : 'never called';
   const cap1 = (s) => s.charAt(0).toUpperCase() + s.slice(1);
 
+  /* a platform's colour: blues for those kept to private companies, violets for those that may use every company */
+  const TINTS = light ? { kept: ['#0B7A96', '#2F5FE0', '#0B7F5C', '#4A78B8', '#0A6470'], free: ['#7A3FE0', '#C2268F', '#5040D8', '#B8436F', '#9A2CC9'] } : { kept: ['#38E1FF', '#5B93FF', '#2FE6B4', '#7FA8FF', '#1FB6C9'], free: ['#B07CFF', '#FF70D2', '#8878FF', '#FF9EC4', '#DD66FF'] };
+  const tint = {}; for (const kind of ['kept', 'free']) apps.filter((a) => (kind === 'kept') === !!a.private).map((a) => a.id).sort().forEach((id, i) => { tint[id] = TINTS[kind][i % 5]; });
+  const shareOf = (a) => T.spend_today > 0 ? a.spend_today / T.spend_today : 0, sharePc = (v) => v > 0 && v < .01 ? '<1%' : pc(v);
+
   /* the centre */
   const orbApps = apps.map((a, i) => ({ id: a.id, name: nameOf(a.id), calls: a.calls, hot: hot(a), runs: a.slots.map((s) => s / 4 + .125),
-    sub: hot(a) ? trouble(a) : a.calls ? num(a.calls) + ' calls' : idle(a), home: over(a) ? 'budgets' : hot(a) ? 'need' : !a.calls ? 'keys' : i % 2 ? 'keys' : 'brain' }));
+    sub: a.calls ? count(a.calls, 'call') + ', ' + money(a.spend_today) : idle(a), tint: tint[a.id], share: shareOf(a), pct: sharePc(shareOf(a)), days: a.spend_days.slice(-14), rule: a.private ? 'Private companies only' : 'May use every company', month: whole(a.spend_month) + ' this month', top: a.models.slice(0, 3).map((m) => [m.model, money(m.spend)]), home: over(a) ? 'budgets' : hot(a) ? 'need' : !a.calls ? 'keys' : i % 2 ? 'keys' : 'brain' }));
   const tags = orbApps.map((a) => ({ name: a.name, sub: a.sub, pick: open(a.id) }));
   const cards = apps.map((a) => ({ name: nameOf(a.id), lg: LG(a.id), pick: open(a.id), sq: sq(a), line: a.calls ? num(a.calls) + ' · ' + money(a.spend_today) : 'No calls', sub: hot(a) ? cap1(trouble(a)) : a.calls ? pct(err(a)) + ' errors' : a.last_call || a.key === 'removed' ? cap1(idle(a)) : 'Key never used', subCls: hot(a) ? 'amber' : 'dim' }));
+  /* who used it: the biggest spenders today, then this month. More than four and the last place sums up the rest */
+  const users = apps.filter((a) => a.calls || a.spend_month).sort((x, y) => y.spend_today - x.spend_today || y.spend_month - x.spend_month || y.calls - x.calls), rest = users.length > 4 ? users.slice(3) : [];
+  const plus = (k) => rest.reduce((s, a) => s + a[k], 0), used1 = (name, lg, today, calls, month, pick, hot) => ({ name, lg, today: today ? money(today) : '$0', calls: count(calls, 'call') + ' today', month: whole(month) + ' this month', pick, sq: hot ? 'sq w' : '' });
+  const who = users.slice(0, rest.length ? 3 : 4).map((a) => used1(nameOf(a.id), LG(a.id), a.spend_today, a.calls, a.spend_month, open(a.id), hot(a)));
+  if (rest.length) who.push(used1(`${rest.length} others`, HIDE, plus('spend_today'), plus('calls'), plus('spend_month'), go.compare, rest.some(hot)));
+  /* every platform's spend, in the ring's colours */
+  const topShare = Math.max(...apps.map((a) => a.spend_month), 1e-9);
+  const split = [...apps].sort((x, y) => y.spend_today - x.spend_today || y.spend_month - x.spend_month || y.calls - x.calls).slice(0, 9).map((a) => ({ name: nameOf(a.id), lg: LG(a.id), pick: open(a.id), today: a.spend_today ? money(a.spend_today) : '$0', month: whole(a.spend_month), fill: `width:${(a.spend_month / topShare * 100).toFixed(1)}%;background:${tint[a.id]};box-shadow:0 0 10px ${tint[a.id]}` }));
+  const kpis = [{ v: T.p50_ms == null ? '–' : secs(T.p50_ms), l: 'typical answer time' }, { v: T.p95_ms == null ? '–' : secs(T.p95_ms), l: 'slowest 1 in 20' }, { v: T.per_call == null ? '–' : small(T.per_call), l: 'average cost of a call' },
+    { v: mill(T.tokens), l: 'tokens today' }, { v: num(d.models.filter((m) => m.calls_today).length), l: 'models used today' }, { v: num(d.keys.failed_sign_ins), l: 'failed sign-ins, 7 days' }];
   const dayTotals = apps.length ? apps[0].spend_days.map((_, i) => apps.reduce((s, a) => s + a.spend_days[i], 0)) : [0];
   const all = { month: whole(T.spend_month), label: `Spend by all platforms for each day of ${month} so far`, chart: { points: dayTotals, colour: '#7C93FF' } };
 
@@ -108,7 +123,7 @@ function viewModel(d, ui) {
     const o = over(a), e = bad(a), answered = a.calls - a.failed - a.stopped, tip = findings.find((f) => f.app === a.id), not = nots.find((n) => n.app === a.id);
     return { name: nameOf(a.id), lg: LG(a.id), lgR: isBare(a.id) ? '0' : '9px', sq: sq(a), today: a.spend_today ? money(a.spend_today) : '$0', month: whole(a.spend_month),
       trend: a.trend == null ? '' : `${a.trend < 0 ? 'Down' : 'Up'} ${Math.abs(Math.round(a.trend * 100))}% on last month`, trendCls: o ? 'amber' : 'mid', spendPanel: 'panel' + (o ? ' warm' : ''), outPanel: 'panel' + (e ? ' warm' : ''),
-      tin: mill(a.tokens_in), tout: mill(a.tokens_out), last: when(a.last_call).replace('Today ', ''), busy: a.calls > 0, none: !a.models.length, noModels: a.last_call ? 'None today.' : 'None yet. This key has never made a call.',
+      tin: mill(a.tokens_in), tout: mill(a.tokens_out), note: a.note, hasNote: !!a.note, last: when(a.last_call).replace('Today ', ''), busy: a.calls > 0, none: !a.models.length, noModels: a.last_call ? 'None today.' : 'None yet. This key has never made a call.',
       from: '1 ' + shortMonth, to: d.month.day + ' ' + shortMonth, chartLabel: `Spend for each day of ${month} so far`, chart: { points: a.spend_days, colour: o ? (light ? '#D98A12' : '#FFC46B') : '#7C93FF' },
       budgetLine: a.budget ? (o ? `${whole(a.spend_month - a.budget)} over its ${whole(a.budget)} budget, ${daysLeft}.` : `${whole(a.budget - a.spend_month)} left of ${whole(a.budget)}.`) : 'No budget set.', budgetCls: o ? 'amber' : 'mid',
       line: a.key === 'removed' ? 'This platform’s key is no longer in the list, so it can’t call.' : !a.last_call ? 'The key works, but nothing has called with it yet.' : [o && 'Over budget. Calls are still being answered.', e && `More errors than usual, mostly ${mostly(Object.keys(a.errors)[0])}.`].filter(Boolean).join(' ') || (a.calls ? 'Working normally.' : 'No calls yet today.'), lineCls: hot(a) ? 'amber' : 'mid',
@@ -123,6 +138,17 @@ function viewModel(d, ui) {
       toolPanel: 'panel' + (a.tools && a.tools.unused.length ? ' warm' : ''),
       tip: tip ? tip.title : not ? not.t.replace(/\.$/, ': ') + not.d.charAt(0).toLowerCase() + not.d.slice(1) : 'Nothing to change. No cheaper model is proven for its work.' };
   })();
+
+  /* the call log: one line for each call. ui.calls is null until it arrives */
+  const HOW = { pinned: 'named by the platform', ordered: 'fixed order', proven: 'best on evidence', untested: 'cheapest untested', explore: 'trying it out', compare: 'comparing models', stronger_tier: 'stronger backup', escalated: 'stronger, after a weak answer', proven_poor: 'last resort', resting: 'last resort' };
+  const logged = ui.calls && ui.calls.rows, log = (logged || []).map((c) => ({ day: today(c.at) ? 'Today' : dayMonth(c.at), time: clock(c.at) + ':' + p2(c.at % 60), lg: LG(c.app), app: nameOf(c.app),
+    what: c.purpose ? plain(c.purpose) : familyName(c.family), kind: c.purpose ? familyName(c.family) : c.purpose === undefined ? 'purpose not recorded' : 'no purpose given',
+    model: c.model || 'None', how: [c.provider && provider(c.provider), HOW[c.selection]].filter(Boolean).join(', '), tin: num(c.tokens_in), tout: num(c.tokens_out), cost: c.cost_usd == null ? (c.ok ? 'Unknown' : '–') : small(c.cost_usd), took: secs(c.latency_ms),
+    sq: c.ok ? 'sq' : c.error === 'stopped' ? 'sq o' : 'sq w', result: c.ok ? (c.fallback ? 'Answered by a fallback' : 'Answered') : c.error === 'stopped' ? 'Stopped by the platform' : cap1(ended(c.error)), grade: c.correct == null ? '' : c.correct ? 'graded right' : 'graded wrong',
+    from: c.source || c.client || (c.address ? 'No name given' : 'Not recorded'), where: [c.source && c.client, c.address].filter(Boolean).join(', ') }));
+  const one = view === 'calls' && apps.some((x) => x.id === ui.app), keptDays = ui.calls ? ui.calls.days : 30;
+  const record = { latest: log.slice(0, view === 'platforms' ? 14 : 6), rows: log, none: !!logged && !log.length, waiting: !logged, title: one ? nameOf(ui.app) : 'All platforms', lg: one ? LG(ui.app) : HIDE, one, shown: logged ? `newest ${num(log.length)}` : '', more: !!logged && log.length === ui.calls.limit && ui.calls.limit < 1000, showMore: ui.moreCalls,
+    table: 't stack tight log' + (one ? ' one' : ''), openLog: a ? () => ui.go('calls', a.id) : go.compare, openAll: () => ui.go('calls', ''), openApp: one ? open(ui.app) : go.platforms };
 
   /* every model */
   const ms = d.models, calls = ms.reduce((s, m) => s + m.calls_today, 0), spend = ms.reduce((s, m) => s + m.spend, 0), part = (n, of) => of ? n / of : 0;
@@ -188,9 +214,10 @@ function viewModel(d, ui) {
   const needs = d.attention.map((n) => LOOK[n.kind](n)), N = needs.length, calm = !N;
   const silent = apps.filter((x) => x.calls >= 3 && x.failed === x.calls), K = d.keys;
   const skips = K.skipped.map((e) => ({ lg: e.app ? LG(e.app) : NOLOGO, t: `Entry ${e.entry}` + (e.app ? ', ' + e.app : ''), d: (/^key shorter/.test(e.why) ? `The ${e.why.replace('shorter', 'is shorter')}, so this app can’t sign in.` : `Skipped: ${e.why}. This app can’t sign in.`) + (K.active > 1 ? ` The other ${inWords(K.active)} keep working.` : '') + (e.failed_sign_ins ? ` It has tried ${count(e.failed_sign_ins, 'time')} in 7 days.` : '') }));
-  const keyRows = apps.filter((x) => x.key === 'active').map((x) => ({ name: nameOf(x.id), lg: LG(x.id), id: x.id, sq: 'sq', state: 'Active', last: when(x.last_call), calls: num(x.calls), failed: num(x.failed_sign_ins) }));
+  const keyRows = apps.filter((x) => x.key === 'active').map((x) => ({ name: nameOf(x.id), lg: LG(x.id), id: x.note || x.id, sq: 'sq', state: 'Active', last: when(x.last_call), calls: num(x.calls), failed: num(x.failed_sign_ins) }));
 
   const full = d.plan.month_now, SUB = {
+    calls: ['Every call', `One line for each call: when, what for, which model, what it cost and where it came from. Kept for ${keptDays} days. Never what was asked or answered.`, one ? [[num(a.calls), 'calls today'], [money(a.spend_today), 'spent today'], [whole(a.spend_month), 'this month']] : [[num(T.calls), 'calls today'], [money(T.spend_today), 'spent today'], [whole(T.spend_month), 'this month']]],
     models: ['Models', 'Which ones you use most, and which ones cost the most.', [[num(T.calls), 'calls today'], [whole(T.spend_month), 'spent this month'], [String(inUse), 'models in use']]],
     choose: ['The brain', 'How it decides which model answers each call.', [[set.bar, 'right answers needed to pass'], [num(graded), 'graded answers so far']]],
     compare: ['Compare platforms', 'Side by side, busiest first. Choose one to open it.', [[num(T.calls), 'calls today'], [money(T.spend_today), 'spent today'], [whole(T.spend_month), 'this month']]],
@@ -199,13 +226,13 @@ function viewModel(d, ui) {
     keys: ['Keys', 'Who can call the gateway, and who tried and couldn’t.', [[num(K.active), K.active === 1 ? 'active key' : 'active keys'], [num(K.skipped.length), K.skipped.length === 1 ? 'skipped entry' : 'skipped entries'], [num(K.failed_sign_ins), 'failed sign-ins, 7 days']]],
     budgets: ['Budgets', 'Spend against every budget and limit you’ve set. The upright line is today.', [[whole(T.spend_month), 'spent this month'], [whole(full), `expected by ${d.month.days} ${month}`]]] };
   const sb = SUB[view] || SUB.brain, isBrain = view === 'brain' || view === 'choose', is = {};
-  ['platforms', 'platform', 'compare', 'models', 'choose', 'brain', 'efficiency', 'keys', 'budgets'].forEach((v) => { is[v] = v === view; });
+  ['platforms', 'platform', 'compare', 'calls', 'models', 'choose', 'brain', 'efficiency', 'keys', 'budgets'].forEach((v) => { is[v] = v === view; });
 
-  return { set, go, tags, cards, p, all, side, plan, moreSavings: d.plan.steps.length > 4 || findings.length > 2 || nots.length > 2, savingsText: all4 ? 'Show fewer' : 'Show all', flipSavings: flipAll('efficiency'), models, tops, how, steps, dec, why: whyRows, learn, mind, isBrain, board, findings: all4 ? findings : findings.slice(0, 2), nots: all4 ? nots : nots.slice(0, 2), hasNots: nots.length > 0, orbApps, is, isSub: !!SUB[view], calm, alerts: alerts.length ? alerts : [{ lg: HIDE, when: '', t: 'No alerts this month.' }],
-    nowHour: (now % 86400) / 3600, orbLabel: `${count(apps.length, 'glass lobe')}, one for each platform, turning slowly inside a 24-hour ring. A bigger lobe has made more calls today. Amber means errors or overspend.`,
-    core: { v: view === 'platform' ? p.today : money(T.spend_today), l: 'today' }, sw: { c: view === 'choose' ? 'on' : '', b: view === 'brain' ? 'on' : '' }, flip: ui.flip, signOut: ui.signOut, flipLabel: light ? 'Switch to dark' : 'Switch to light',
+  return { set, go, split, kpis, dots: { kept: 'background:' + TINTS.kept[0], free: 'background:' + TINTS.free[0] }, tags, cards, who, record, p, all, side, plan, moreSavings: d.plan.steps.length > 4 || findings.length > 2 || nots.length > 2, savingsText: all4 ? 'Show fewer' : 'Show all', flipSavings: flipAll('efficiency'), models, tops, how, steps, dec, why: whyRows, learn, mind, isBrain, board, findings: all4 ? findings : findings.slice(0, 2), nots: all4 ? nots : nots.slice(0, 2), hasNots: nots.length > 0, orbApps, is, isSub: !!SUB[view], calm, alerts: alerts.length ? alerts : [{ lg: HIDE, when: '', t: 'No alerts this month.' }],
+    nowHour: (now % 86400) / 3600, orbLabel: `${count(apps.length, 'glass lobe')}, one for each platform, turning slowly inside a ring split by share of today’s spend. A bigger lobe has made more calls today. Blue may only use private companies, violet may use every company. Amber means errors or overspend.`,
+    core: { v: view === 'platform' ? p.today : money(T.spend_today), l: 'today', calls: count(T.calls, 'call') }, sw: { c: view === 'choose' ? 'on' : '', b: view === 'brain' ? 'on' : '' }, flip: ui.flip, signOut: ui.signOut, flipLabel: light ? 'Switch to dark' : 'Switch to light',
     updated: (ui.stale ? 'Can’t refresh, from ' : 'Updated ') + clock(now), status: { text: silent.length ? nameOf(silent[0].id) + ' isn’t getting answers' : !T.calls ? 'No calls yet today' : calm ? 'All quiet' : 'All platforms answering', more: calm ? 'nothing needs you' : count(N, 'thing needs a look', 'things need a look'), moreCls: calm ? 'dim' : 'amber' },
-    nav: [['platforms', 'Platforms'], ['models', 'Models'], ['choose', 'Brain'], ['efficiency', 'Savings'], ['keys', 'Keys'], ['budgets', 'Budgets']].map(([v, name]) => { const on = v === view || (v === 'platforms' && (is.platform || is.compare)) || (v === 'choose' && is.brain); return { name, on, cls: on ? 'on' : '', go: go[v] }; }),
+    nav: [['platforms', 'Platforms'], ['models', 'Models'], ['choose', 'Brain'], ['efficiency', 'Savings'], ['keys', 'Keys'], ['budgets', 'Budgets']].map(([v, name]) => { const on = v === view || (v === 'platforms' && (is.platform || is.compare || is.calls)) || (v === 'choose' && is.brain); return { name, on, cls: on ? 'on' : '', go: go[v] }; }),
     totals: [{ v: num(T.calls), l: 'calls today' }, { v: money(T.spend_today), l: 'spent today' }, { v: whole(T.spend_month), l: 'this month' }, { v: T.calls ? pct(T.failed / T.calls) : '–', l: 'errors' }],
     topBudgets: budgeted.slice(0, 3).map((x) => bud(nameOf(x.id), x.spend_month, x.budget, x.id)), budgetNote: budgeted.length ? `The line marks today, ${d.month.day} of ${d.month.days} days.` : 'No platform budgets are set yet.', budgetPanel: 'panel' + (apps.some(over) || alerts.length ? ' warm' : ''),
     appBudgets: apps.filter((x) => x.spend_month || x.budget).map((x) => bud(nameOf(x.id), x.spend_month, x.budget, x.id)), provBudgets: d.providers.filter((x) => x.key_configured).sort((x, y) => y.spend_month - x.spend_month).map((x) => bud(provider(x.id), x.spend_month, x.limit, '')), noProv: !d.providers.some((x) => x.key_configured),

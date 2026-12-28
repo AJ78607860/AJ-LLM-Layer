@@ -4,8 +4,8 @@
 @font-face{font-family:"JetBrains Mono";src:url(/dashboard/jetbrains-mono.woff2) format('woff2');font-weight:100 900;font-display:swap}
 :root{color-scheme:dark}:root[data-theme="light"]{color-scheme:light}
 html{background:#090B14}html[data-theme="light"]{background:#F4F6FC}
-.aj{--onD:block;--onL:none;--bg:radial-gradient(760px 620px at 50% 44%,rgba(60,70,170,.45),transparent 70%),radial-gradient(1200px 700px at 100% -10%,rgba(30,46,108,.55),rgba(9,11,20,0) 60%),radial-gradient(900px 600px at 0% 110%,rgba(70,24,80,.6),rgba(9,11,20,0) 60%),#090B14;--ink:#E9ECF6;--ink2:#AEB8D6;--ink3:#8E97B5;--line:rgba(255,255,255,.09);--glass:rgba(10,13,28,.72);--chip:rgba(8,10,22,.85);--track:rgba(255,255,255,.07);--accent:#7C93FF;--accentLine:rgba(124,147,255,.35);--grad:linear-gradient(135deg,#4C6EF5,#7048E8);--good:#3ECF8E;--warn:#FFC46B;--warnBg:rgba(255,196,107,.07);--warnLine:rgba(255,196,107,.30);--ringc:rgba(124,147,255,.45);--star:rgba(200,210,255,.22);--loop:rgba(127,231,247,.16);--youBg:rgba(255,255,255,.06);--calName:#7FE7F7;--card:#0E1226;--sq:#F1F2FA;--sqLine:rgba(255,255,255,.10);--gridc:rgba(170,180,255,.05);--blkW:#EEF2FF;--blkLine:rgba(160,180,255,.25);--edge:rgba(160,176,240,.24);--core:#7B93FF;--amb:#FFC46B;--pick:linear-gradient(135deg,#4563EC,#7048E8);--pickInk:#fff;--numGlow:0 0 18px rgba(124,147,255,.55);}
-[data-theme="light"] .aj{--onD:none;--onL:block;--bg:radial-gradient(1100px 700px at 50% 42%,rgba(76,110,245,.16),transparent 65%),radial-gradient(900px 600px at -4% 108%,rgba(112,72,232,.10),transparent 60%),#F4F6FC;--ink:#11142A;--ink2:#3A4060;--ink3:#5A6180;--line:rgba(17,20,42,.10);--glass:rgba(255,255,255,.80);--chip:rgba(255,255,255,.92);--track:rgba(17,20,42,.08);--accent:#3A5AE0;--accentLine:rgba(76,110,245,.40);--grad:linear-gradient(135deg,#4C6EF5,#7048E8);--good:#137A4C;--warn:#9A5B00;--warnBg:rgba(154,91,0,.07);--warnLine:rgba(154,91,0,.30);--ringc:rgba(76,110,245,.35);--chipName:#11142A;--star:rgba(76,110,245,.18);--loop:rgba(76,110,245,.22);--youBg:rgba(17,20,42,.05);--calName:#0B7285;--card:#FFFFFF;--sq:#1A1D3A;--sqLine:rgba(40,44,110,.12);--gridc:rgba(60,70,160,.06);--blkW:#FFFFFF;--blkLine:rgba(76,110,245,.40);--edge:rgba(60,72,140,.24);--core:#4C6EF5;--amb:#D98A12;--pick:linear-gradient(135deg,#4563EC,#7048E8);--pickInk:#fff;--numGlow:none;}
+.aj{--onD:block;--onL:none;--bg:radial-gradient(820px 680px at 50% 42%,rgba(56,72,190,.42),transparent 72%),radial-gradient(62vw 62vh at 0% 0%,rgba(38,92,255,.50),transparent 70%),radial-gradient(58vw 60vh at 100% 0%,rgba(32,120,255,.40),transparent 70%),radial-gradient(60vw 62vh at 100% 100%,rgba(48,84,255,.48),transparent 70%),radial-gradient(58vw 60vh at 0% 100%,rgba(84,62,240,.46),transparent 70%),#070A18;--ink:#E9ECF6;--ink2:#AEB8D6;--ink3:#8E97B5;--line:rgba(255,255,255,.09);--glass:rgba(10,14,34,.86);--chip:rgba(8,10,22,.85);--track:rgba(255,255,255,.07);--accent:#7C93FF;--accentLine:rgba(124,147,255,.35);--grad:linear-gradient(135deg,#4C6EF5,#7048E8);--good:#3ECF8E;--warn:#FFC46B;--warnBg:rgba(255,196,107,.07);--warnLine:rgba(255,196,107,.30);--ringc:rgba(124,147,255,.45);--star:rgba(200,210,255,.22);--loop:rgba(127,231,247,.16);--youBg:rgba(255,255,255,.06);--calName:#7FE7F7;--card:#0E1226;--sq:#F1F2FA;--sqLine:rgba(255,255,255,.10);--gridc:rgba(170,180,255,.05);--blkW:#EEF2FF;--blkLine:rgba(160,180,255,.25);--edge:rgba(160,176,240,.24);--core:#7B93FF;--amb:#FFC46B;--pick:linear-gradient(135deg,#4563EC,#7048E8);--pickInk:#fff;--numGlow:0 0 18px rgba(124,147,255,.55);}
+[data-theme="light"] .aj{--onD:none;--onL:block;--bg:radial-gradient(820px 680px at 50% 42%,rgba(76,110,245,.14),transparent 72%),radial-gradient(60vw 60vh at 0% 0%,rgba(76,130,255,.30),transparent 70%),radial-gradient(56vw 58vh at 100% 0%,rgba(60,150,255,.24),transparent 70%),radial-gradient(60vw 60vh at 100% 100%,rgba(76,110,245,.28),transparent 70%),radial-gradient(56vw 58vh at 0% 100%,rgba(112,92,240,.24),transparent 70%),#F4F6FC;--ink:#11142A;--ink2:#3A4060;--ink3:#5A6180;--line:rgba(17,20,42,.10);--glass:rgba(255,255,255,.84);--chip:rgba(255,255,255,.92);--track:rgba(17,20,42,.08);--accent:#3A5AE0;--accentLine:rgba(76,110,245,.40);--grad:linear-gradient(135deg,#4C6EF5,#7048E8);--good:#137A4C;--warn:#9A5B00;--warnBg:rgba(154,91,0,.07);--warnLine:rgba(154,91,0,.30);--ringc:rgba(76,110,245,.35);--chipName:#11142A;--star:rgba(76,110,245,.18);--loop:rgba(76,110,245,.22);--youBg:rgba(17,20,42,.05);--calName:#0B7285;--card:#FFFFFF;--sq:#1A1D3A;--sqLine:rgba(40,44,110,.12);--gridc:rgba(60,70,160,.06);--blkW:#FFFFFF;--blkLine:rgba(76,110,245,.40);--edge:rgba(60,72,140,.24);--core:#4C6EF5;--amb:#D98A12;--pick:linear-gradient(135deg,#4563EC,#7048E8);--pickInk:#fff;--numGlow:none;}
 body{margin:0}
 .aj{container-type:inline-size;width:100%}
 .aj *{box-sizing:border-box}
@@ -29,18 +29,14 @@ body{margin:0}
 .col{display:flex;flex-direction:column;gap:14px;min-width:0}
 .L{transform:perspective(1600px) rotateY(7deg);transform-origin:100% 50%}
 .R{transform:perspective(1600px) rotateY(-7deg);transform-origin:0 50%}
-.panel{--c:#7C93FF;position:relative;border-radius:14px;border:1px solid color-mix(in srgb,var(--c) 47%,transparent);background:var(--glass);backdrop-filter:blur(18px);padding:16px 18px;display:flex;flex-direction:column;gap:10px;box-shadow:0 0 28px color-mix(in srgb,var(--c) 15%,transparent),inset 0 0 40px color-mix(in srgb,var(--c) 5%,transparent)}
+.panel{--c:#7C93FF;position:relative;border-radius:14px;border:1px solid color-mix(in srgb,var(--c) 47%,transparent);background:linear-gradient(155deg,color-mix(in srgb,var(--c) 17%,var(--glass)),var(--glass) 46%,color-mix(in srgb,var(--c) 6%,var(--glass)));padding:16px 18px;display:flex;flex-direction:column;gap:10px;box-shadow:0 0 28px color-mix(in srgb,var(--c) 15%,transparent),inset 0 0 40px color-mix(in srgb,var(--c) 5%,transparent)}
 .panel::before{content:"";position:absolute;left:16px;right:16px;top:0;height:1px;background:linear-gradient(90deg,transparent,var(--c),transparent);opacity:.8}
 .panel.warm{--c:#FFC46B!important}.panel.ok{--c:#3ECF8E}.ok .i-w,.warm .i-k{display:none}
 .ic{flex:0 0 auto;width:28px;height:28px;border-radius:8px;background:var(--c);display:inline-flex;align-items:center;justify-content:center;box-shadow:0 0 14px color-mix(in srgb,var(--c) 50%,transparent)}
-@keyframes comet{from{transform:translateX(-260px)}to{transform:translateX(1860px)}}
-@keyframes cometV{from{transform:translateY(-260px)}to{transform:translateY(1220px)}}
-.comet{position:absolute;height:1.5px;width:220px;animation:comet linear infinite}.cometV{position:absolute;width:1.5px;height:200px;animation:cometV linear infinite}
 @keyframes blink{50%{opacity:.3}}
 .live{width:9px;height:9px;border-radius:5px;background:var(--good);box-shadow:0 0 8px var(--good);animation:blink 1.6s ease-in-out infinite}
-@media (prefers-reduced-motion:reduce){.comet,.cometV{animation:none;opacity:0}.live{animation:none}}
+@media (prefers-reduced-motion:reduce){.live{animation:none}}
 .lines{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
-@container (max-width:900px){.comet,.cometV{display:none}}
 .aj .vh:not(:focus-visible){position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0 0 0 0);border:0}
 .aj .vh:focus-visible{position:absolute;left:50%;top:8px;transform:translateX(-50%);z-index:3;min-height:44px;padding:0 16px;border-radius:8px;border:1px solid var(--accent);background:var(--chip);font-size:15px}
 .mid0{position:absolute;left:50%;top:51.8%;transform:translate(-50%,-50%);display:flex;flex-direction:column;align-items:center;color:#fff;text-shadow:0 1px 8px rgba(10,16,70,.55);pointer-events:none}
@@ -63,6 +59,15 @@ body{margin:0}
 .aj .dock button{border:0;background:none;border-radius:999px;min-height:44px;padding:0 20px;font-size:15px;font-weight:500;color:var(--ink2)}
 .aj .dock button.on{background:var(--pick);color:var(--pickInk);font-weight:600}
 .cards{display:none}
+.shortN{display:none;margin-right:16px;color:var(--ink);font-weight:600}
+.blocks{mask-image:radial-gradient(420px 150px at 50% 86%,rgba(0,0,0,.12) 55%,#000)}
+.peek .mid0{visibility:hidden}.coreN{display:none;font-size:13px;opacity:.85}@container (min-width:560px){.coreN{display:block}}
+.key{text-align:center;font-size:13px;display:flex;flex-direction:column;align-items:center;gap:2px}.key i{display:inline-block;width:9px;height:9px;border-radius:5px;margin-right:7px}
+.kpis{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px 10px;padding-top:4px}.kpis>div{display:flex;flex-direction:column;gap:1px}.kpis .mono{font-size:21px;font-weight:600;letter-spacing:-.03em;text-shadow:var(--numGlow)}.kpis .mid{font-size:13px;line-height:1.3}
+.shares{display:flex;flex-direction:column}.shares>div,.aj .shares button{display:grid;grid-template-columns:minmax(0,1fr) 64px 84px;gap:5px 8px;align-items:center;text-align:right;font-size:14px}.shares>div{font-size:13px}
+.aj .shares button{border:0;background:none;padding:7px 0;border-top:1px dashed var(--line);font-size:15px}.shares .withlg{text-align:left}.shares .meter{grid-column:1/-1;height:4px}
+.feed{display:flex;flex-direction:column}.feed .row{padding:8px 0;font-size:15px;width:100%}.fw{display:flex;flex-direction:column;min-width:0;flex:1;line-height:1.35}.fw b{font-weight:600;white-space:nowrap}.fw .dim{font-size:13px;white-space:nowrap}.fw.end{flex:0 0 auto;text-align:right}
+.who{display:flex;justify-content:center;gap:10px}.aj .who .pcard{flex:1 1 0;max-width:215px;padding:9px 12px;gap:1px}
 .six{flex-wrap:nowrap;gap:12px 17px}.six .big{font-size:23px;white-space:nowrap}.six .mid{text-align:center;font-size:13px!important}
 .steps{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:12px}
 .steps>div{border:1px solid var(--line);border-radius:10px;padding:12px;display:flex;flex-direction:column;gap:5px}
@@ -83,6 +88,7 @@ body{margin:0}
 .t td,.t tbody th{padding:13px 10px;border-top:1px solid var(--line);text-align:right;white-space:nowrap;font-size:15px;color:var(--ink)}
 .t th:first-child{text-align:left;padding-left:0}.t tbody th{font-weight:600}
 .t td:last-child,.t th:last-child{padding-right:0}
+.log.one th:nth-child(2),.log.one td:nth-child(2){display:none}.log th,.log td{text-align:left!important;vertical-align:top}.log td:nth-child(3),.log td:nth-child(7),.log td:last-child{white-space:normal!important;min-width:104px}.log td:nth-child(4) .dim{white-space:normal}.log td:last-child{overflow-wrap:anywhere;min-width:128px}.log td,.log tbody th{padding-top:9px;padding-bottom:9px}
 .facts{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
 .facts>div{display:flex;flex-direction:column;gap:2px}
 .two{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
@@ -104,7 +110,7 @@ body{margin:0}
 .dock{order:-1;align-self:stretch;justify-content:space-between;padding:4px;gap:0}
 .top{order:-2}
 .aj .dock button{padding:0 5px;font-size:13px;flex:1 1 auto}
-.cards{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.who{display:none}.cards{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
 .lines{display:none}
 .stats{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
 .stats div{align-items:flex-start;border:1px solid var(--edge);background:var(--glass);border-radius:12px;padding:12px 14px}
@@ -132,11 +138,21 @@ body{margin:0}
 .chart{display:block;width:100%;height:100%}
 .root{min-height:100vh}
 /* The centre is limited by the window's height as well as its width, so the home screen fits without scrolling.
-   308px is everything above and below it; at the boards' 1440 by 900 this comes to the size they show. */
-@container (min-width:900.02px){.stage .orb{align-self:center;width:min(100%,max(380px,(100vh - 308px)*700/668))}}
+   The pixels taken off are everything above and below it. */
+@container (min-width:900.02px){.stage .orb{align-self:center;width:min(100%,max(380px,(100vh - 308px)*700/668))}.home .orb{width:min(100%,max(330px,(100vh - 336px)*700/668))}
+/* The side columns run down beside the menu, and the last card in each takes whatever height is left. Rows that don't fit
+   are left out whole. */
+.home{align-items:stretch}.home .L,.home .R{margin-bottom:-66px}.home .L{transform:perspective(2400px) rotateY(5deg)}.home .R{transform:perspective(2400px) rotateY(-5deg)}
+.home .C{justify-content:center}.home .grow{flex:1 1 0;min-height:150px;overflow:hidden}.home .feed{flex:1 1 0;min-height:0;flex-wrap:wrap;overflow:hidden}
+.home .who{display:none}}
 .door .logo{flex:0 0 26px;width:152px;margin-bottom:8px}
-/* A laptop window with the browser's bars showing is shorter than the boards: the home screen's cards close up. */
+/* Shorter windows keep what matters most: the platforms' figures move under the ring and the cards that have a page of
+   their own go. */
+@media (max-height:1080px){@container (min-width:900.02px){.home .splitP,.home .brainP,.home .keysP{display:none}}}
 @media (max-height:880px){@container (min-width:900.02px){
-.home .L,.home .R{gap:10px}.home .panel{padding:11px 16px;gap:5px}.home .row{padding:6px 0 0}
-.home .low{margin-bottom:-100px}.home .low [role=img]{height:28px!important}.home .R .link{min-height:38px}
+.home .orb{width:min(100%,max(330px,(100vh - 402px)*700/668))}.home .who{display:flex}.home .how{display:none}
+.home .L,.home .R{gap:10px}.home .panel{padding:11px 16px;gap:5px}.home .kpis{gap:7px 10px}.home .feed .row{padding:5px 0}
+.home [role=img]{height:28px!important}
 }}
+/* Shorter still, as on a laptop with the browser's bars showing: the totals are already on the screen in other places. */
+@media (max-height:760px){@container (min-width:900.02px){.home .stats{display:none}.home .shortN{display:inline}.home .orb{width:min(100%,max(330px,(100vh - 326px)*700/668))}}}

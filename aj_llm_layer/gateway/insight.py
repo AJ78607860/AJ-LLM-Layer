@@ -6,6 +6,8 @@ None ("unknown"), never zero and never a guess.
 from __future__ import annotations
 
 import calendar
+import json
+import os
 from datetime import datetime, timedelta, timezone
 from math import sqrt
 
@@ -180,7 +182,18 @@ def _add_days(rows) -> dict[tuple, dict[str, float]]:
 def _totals(this, month) -> dict:
     day = _of(this)
     return {"calls": int(day.get("calls", 0)), "failed": int(day.get("failed", 0)), "spend_today": day.get("cost", 0.0),
+            "p50_ms": _latency(day, .5), "p95_ms": _latency(day, .95), "tokens": int(day.get("in", 0) + day.get("out", 0)),
+            "per_call": day.get("cost", 0.0) / answered(day) if answered(day) > 0 and not day.get("unpriced") else None,
             "spend_month": sum(v.get("cost", 0) for v in month.values()), "unpriced": int(day.get("unpriced", 0))}
+
+
+def _key_notes() -> dict[str, str]:
+    """What the owner wrote down about each key: AJ_LLM_KEY_NOTES={"qa": "Quadrahelm's code review on GitHub"}."""
+    try:
+        notes = json.loads(os.getenv("AJ_LLM_KEY_NOTES") or "{}")
+        return {clean(str(k)): str(v)[:200] for k, v in notes.items()}
+    except (ValueError, AttributeError):
+        return {}
 
 
 def _platform(gateway, app, key, this, month, days, in_month, recent, detail, facts, failed, before, since, now) -> dict:
@@ -203,7 +216,7 @@ def _platform(gateway, app, key, this, month, days, in_month, recent, detail, fa
     if bad >= ERROR_CALLS and bad / calls > ERROR_SHARE:
         trouble.append("errors")
     return {
-        "id": app, "key": key, "calls": calls, "failed": bad, "fallback": int(day.get("fallback", 0)),
+        "id": app, "key": key, "private": gateway.config.pool(app, None) == "private", "note": _key_notes().get(app, ""), "calls": calls, "failed": bad, "fallback": int(day.get("fallback", 0)),
         "stopped": int(day.get("stopped", 0)),
         "errors": {k[4:]: int(v) for k, v in sorted(day.items(), key=lambda kv: -kv[1]) if k.startswith("err:")},
         "tokens_in": int(day.get("in", 0)), "tokens_out": int(day.get("out", 0)), "unpriced": int(day.get("unpriced", 0)),

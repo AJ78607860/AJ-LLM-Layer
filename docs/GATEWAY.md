@@ -269,18 +269,20 @@ The figures come from three endpoints. Each needs the admin key; an app's key ge
 ```
 GET /v1/admin/usage/overview                    everything the dashboard shows
 GET /v1/admin/usage/daily?days=397&app=calibre  daily totals per app and model
-GET /v1/admin/usage/calls?limit=100&app=calibre one row per call, last 7 days
+GET /v1/admin/usage/calls?limit=100&app=calibre one row per call, last 30 days
 ```
 
-**What is recorded** (`usage.py`): app, provider, model, task family, tier, tokens in and out, cost, latency, how the call ended, why that model was chosen, and the grade once there is one. Never a prompt, an answer, a key or an app's free-text `purpose`.
+**What is recorded** (`usage.py`): app, provider, model, task family, tier, tokens in and out, cost, latency, how the call ended, why that model was chosen, and the grade once there is one. Each call's row also keeps the app's short `purpose` label and where the call came from: the `X-AJ-Source` header, the client program and the address. Never a prompt, an answer or a key.
+
+**Say where calls come from.** Send `X-AJ-Source`, such as a repository or a workflow (`LLMClient(..., source="billing worker")` does this). It is a label for the owner to read and is never trusted. Don't put personal data in it or in `purpose`. `AJ_LLM_KEY_NOTES` adds the owner's own note about each key.
 
 | Kept | For |
 |---|---|
-| One row per call | 7 days |
+| One row per call, with its purpose and origin | 30 days (`AJ_LLM_CALL_LOG_DAYS`, 1 to 90) |
 | Daily detail (task family, reason chosen, quarter hour) and failed sign-ins | 62 days |
 | Daily totals per app and model, monthly totals per app, model and task family | 430 days (over 13 months) |
 
-- **History needs Redis.** Without `AJ_LLM_STATE_REDIS_URL` it is lost on restart, and the dashboard says so. Use an instance that saves to disk and has the `noeviction` policy, or old totals can vanish early. Allow roughly 0.5 KB per call for the 7 days of rows, plus about 10 MB for 13 months of totals.
+- **History needs Redis.** Without `AJ_LLM_STATE_REDIS_URL` it is lost on restart, and the dashboard says so. Use an instance that saves to disk and has the `noeviction` policy, or old totals can vanish early. Allow roughly 0.7 KB per call for the 30 days of rows, plus about 10 MB for 13 months of totals.
 - **History starts on the day this is deployed.** Earlier calls can't be recovered.
 - **Counting never blocks an answer.** If Redis is down, calls carry on and the dashboard says figures may be missing.
 - Days and months are UTC. Costs are token usage at catalogue prices, not the provider's invoice.
@@ -322,6 +324,8 @@ AJ approved OpenAI, Anthropic and xAI for private source code on 27 December 202
 | `AJ_LLM_CODE_PROVIDERS` | Providers approved for private source code (`data_class: "code"`). Separate from personal data | same as `AJ_LLM_PERSONAL_DATA_PROVIDERS` |
 | `AJ_LLM_SPEND_LIMITS` | `{"openai":20,"anthropic":50}` USD per month | no limit |
 | `AJ_LLM_APP_BUDGETS` | `{"aj_assistant":320,"calibre":420}` USD per month for each app. Raises an alert on the dashboard; never blocks a call | no budgets |
+| `AJ_LLM_CALL_LOG_DAYS` | Days each call's row is kept, 1 to 90 | 30 |
+| `AJ_LLM_KEY_NOTES` | JSON notes shown beside each key, such as `{"qa": "Code review on GitHub"}` | none |
 | `AJ_LLM_BRAIN_USD_PER_DAY` | Most the brain may spend a day on checks and self-tests. 0 switches them off | 0.50 |
 | `AJ_LLM_ALERT_URL` | https webhook for alerts, Slack-compatible | no alerts |
 | `AJ_LLM_STATE_REDIS_URL` | Share credit, health, evidence and usage history across replicas and restarts | in-memory |

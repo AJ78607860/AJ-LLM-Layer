@@ -95,8 +95,9 @@ def test_the_dashboard_can_only_read(client):
     for path in READS:
         for method in ("post", "put", "patch", "delete"):
             assert getattr(client, method)(path, headers=bearer(ADMIN)).status_code == 405
-    script = "".join(WEB.joinpath(f).read_text() for f in ("app.js", "view.js", "orb.js"))
-    assert re.findall(r"fetch\((.+?),", script) == ["'/v1/admin/usage/overview'"] and "method:" not in script
+    script = "".join(WEB.joinpath(f).read_text() for f in ("app.js", "view.js", "orb.js", "blocks.js"))
+    assert re.findall(r"fetch\('([^'?]+)", script) == ["/v1/admin/usage/calls", "/v1/admin/usage/overview"]
+    assert script.count("fetch(") == 2 and "method:" not in script
     assert "XMLHttpRequest" not in script and "sendBeacon" not in script
 
 
@@ -110,7 +111,7 @@ def test_the_page_is_locked_down_and_holds_no_data(client, monkeypatch):
         assert client.get(name).status_code == 200, name
     for name in re.findall(r"'([\w-]+\.svg)'", WEB.joinpath("view.js").read_text()):
         assert client.get(f"/dashboard/{name}").headers["content-type"] == "image/svg+xml"
-    assert "innerHTML" not in "".join(WEB.joinpath(f).read_text() for f in ("app.js", "view.js", "orb.js"))
+    assert "innerHTML" not in "".join(WEB.joinpath(f).read_text() for f in ("app.js", "view.js", "orb.js", "blocks.js"))
     for name in ("..%2Fhttp.py", "../http.py", "catalog.json", "nothing.js"):
         assert client.get(f"/dashboard/{name}").status_code == 404
     monkeypatch.setenv("AJ_LLM_GATEWAY_ENABLED", "false")
@@ -389,6 +390,38 @@ def test_the_calls_endpoint_lists_calls_without_their_words(monkeypatch):
         assert SECRET not in r.text and r.json()["calls"][0]["tokens_in"] == 1000
     finally:
         gateway_http.set_gateway(None)
+
+
+def test_a_call_says_what_it_was_for_and_where_it_came_from(monkeypatch):
+    for k, v in demo_env().items():
+        monkeypatch.setenv(k, v)
+    monkeypatch.setenv("AJ_LLM_GATEWAY_ENABLED", "true")
+    gateway_http.set_gateway(fresh())
+    try:
+        web = TestClient(app)
+        body = {"purpose": "invoice_coding", "task_family": "writing", "data_class": "non_personal",
+                "messages": [{"role": "user", "content": "hello"}]}
+        headers = bearer(APP_KEY, **{"X-AJ-Source": "billing worker\tv2" + "x" * 200, "User-Agent": "robot/1",
+                                     "X-Forwarded-For": "203.0.113.9, 10.0.0.1"})
+        assert web.post("/v1/complete", json=body, headers=headers).status_code == 200
+        assert web.post("/v1/complete", json={**body, "purpose": "general"},
+                        headers=bearer(APP_KEY, **{"X-Forwarded-For": "<b>not an address"})).status_code == 200
+        answer = web.get("/v1/admin/usage/calls", headers=bearer(ADMIN)).json()
+        rows = {c["purpose"]: c for c in answer["calls"]}
+        assert answer["days"] == 30
+        assert rows["invoice_coding"]["source"].startswith("billing workerv2x") and len(rows["invoice_coding"]["source"]) == 120
+        assert (rows["invoice_coding"]["client"], rows["invoice_coding"]["address"]) == ("robot/1", "203.0.113.9")
+        assert rows[""]["source"] == rows[""]["address"] == ""
+    finally:
+        gateway_http.set_gateway(None)
+
+
+@pytest.mark.parametrize("notes, shown", [('{"calibre": "The accounts app"}', "The accounts app"), ("not json", ""), ("[1]", ""), ("", "")])
+def test_the_owners_note_about_a_key_is_shown(monkeypatch, notes, shown):
+    monkeypatch.setenv("AJ_LLM_KEY_NOTES", notes)
+    gw = fresh()
+    add(gw, 1)
+    assert overview(gw, apps=["calibre"], skipped=[])["platforms"][0]["note"] == shown
 
 
 # -- the page fills in -----------------------------------------------------------------------------

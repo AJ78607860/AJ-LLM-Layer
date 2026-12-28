@@ -1,11 +1,11 @@
 """Usage ledger: which app used which model, for what, and what it cost.
 
-Written once per call, whatever the outcome. It holds counts, timings and costs only: no prompt, answer, key or
-free-text label from a caller is ever passed in here.
+Written once per call, whatever the outcome. It holds counts, timings and costs, plus the caller's short label
+for the task and where the call came from (`ORIGIN`). No prompt, answer or key is ever passed in here.
 
 What is kept (all days are UTC, all keys carry their own expiry):
 
-* `use:calls:<day>`   one row per call, 7 days
+* `use:calls:<day>`   one row per call, 30 days (AJ_LLM_CALL_LOG_DAYS)
 * `use:detail:<day>`  per app: calls by task family, by selection reason and by quarter hour, 62 days
 * `use:auth:<day>`    failed sign-ins per app, 62 days
 * `use:day:<day>`     daily totals per app, provider and model, 430 days (more than 13 months)
@@ -22,6 +22,7 @@ import math
 import secrets
 import threading
 import time
+from contextvars import ContextVar
 from dataclasses import asdict, dataclass
 from typing import Callable, Iterable
 
@@ -30,7 +31,7 @@ from .health import Add, Put, Store
 log = logging.getLogger("aj.llm_layer.gateway.usage")
 
 DAY = 86400
-KEEP_CALLS = 7 * DAY
+KEEP_CALLS = 30 * DAY      # one row per call; AJ_LLM_CALL_LOG_DAYS changes it
 KEEP_DETAIL = 62 * DAY
 KEEP_TOTALS = 430 * DAY   # 13 months is at most 397 days
 SEP = "|"
@@ -58,6 +59,21 @@ def percentile(buckets: dict[int, float], q: float) -> int | None:
         if seen >= target - 1e-9:
             return round(_BASE_MS * _GROWTH ** (i - .5)) if i else round(_BASE_MS)
     return None
+
+
+# Where the call being answered came from: {"source", "client", "address"}. Set by http.py for each request.
+ORIGIN: ContextVar[dict[str, str]] = ContextVar("aj_llm_origin", default={})
+
+
+def call_log_seconds(env: dict[str, str]) -> int:
+    try:
+        days = int(env.get("AJ_LLM_CALL_LOG_DAYS") or KEEP_CALLS // DAY)
+    except ValueError:
+        days = 0
+    if not 1 <= days <= 90:
+        log.warning("AJ_LLM_CALL_LOG_DAYS must be 1 to 90: using %d", KEEP_CALLS // DAY)
+        return KEEP_CALLS
+    return days * DAY
 
 
 def day_of(ts: float) -> str:
@@ -98,6 +114,7 @@ class Call:
     own_ms: float | None = None   # time spent in the Layer itself, not waiting for a provider
     tools_sent: int = 0
     tools_used: int = 0
+    purpose: str = ""             # the app's own label for the call: lower-case letters, digits and _ only
 
 
 def own_delay(row: dict[str, float], q: float) -> float | None:
@@ -165,8 +182,9 @@ def grade_increments(app: str, provider: str, model: str, family: str, correct: 
 
 
 class UsageLedger:
-    def __init__(self, store: Store, *, clock: Callable[[], float] = time.time):
+    def __init__(self, store: Store, *, clock: Callable[[], float] = time.time, keep_calls: int = KEEP_CALLS):
         self.store = store
+        self.keep_calls = keep_calls
         self._clock = clock
         self._lock = threading.Lock()
         self._failed: dict[tuple[str, str], int] = {}   # (day, app) waiting to be written
@@ -179,13 +197,13 @@ class UsageLedger:
     def record(self, call: Call, decision: dict | None = None) -> None:
         try:
             now = self._clock()
-            row = {**asdict(call), "at": int(now), "tokens_in": sum(b.tokens_in for b in call.billed),
+            row = {**asdict(call), **ORIGIN.get(), "at": int(now), "tokens_in": sum(b.tokens_in for b in call.billed),
                    "tokens_out": sum(b.tokens_out for b in call.billed),
                    "cost_usd": None if any(b.cost_usd is None for b in call.billed)
                    else round(sum(b.cost_usd for b in call.billed), 8)}
             row.pop("billed")
             row_id = row.pop("call_id") or "failed_" + secrets.token_hex(12)
-            sets = [Put(f"use:calls:{day_of(now)}", row_id, json.dumps(row), KEEP_CALLS),
+            sets = [Put(f"use:calls:{day_of(now)}", row_id, json.dumps(row), self.keep_calls),
                     Put("use:last", clean(call.app), str(int(now)), KEEP_TOTALS),
                     Put("use:since", "at", str(int(now)), KEEP_TOTALS, keep_first=True)]
             if decision and call.selection != "pinned":
@@ -202,7 +220,7 @@ class UsageLedger:
             key = f"use:calls:{day_of(at)}"
             raw = self.store.read_many([key])[0].get(call_id) if call.get("at") else None
             if raw:
-                sets.append(Put(key, call_id, json.dumps({**json.loads(raw), "correct": correct}), KEEP_CALLS))
+                sets.append(Put(key, call_id, json.dumps({**json.loads(raw), "correct": correct}), self.keep_calls))
             self.store.apply(grade_increments(call["app"], call["provider"], call["model"], call["family"],
                                               correct, at), sets)
         except Exception as exc:  # noqa: BLE001
@@ -354,12 +372,12 @@ class UsageLedger:
                 "learned": sorted((json.loads(v) for v in learned.values()), key=lambda e: -e["at"])}
 
     def calls(self, *, app: str | None = None, limit: int = 100) -> list[dict]:
-        """Newest first, over the last 7 days."""
+        """Newest first, over the days kept."""
         now, out = self._clock(), []
-        for back in range(KEEP_CALLS // DAY + 1):
+        for back in range(self.keep_calls // DAY + 1):
             rows = [{"id": i, **json.loads(v)}
                     for i, v in self.store.read_many([f"use:calls:{day_of(now - back * DAY)}"])[0].items()]
-            out += sorted((r for r in rows if (app is None or r["app"] == app) and r["at"] > now - KEEP_CALLS),
+            out += sorted((r for r in rows if (app is None or r["app"] == app) and r["at"] > now - self.keep_calls),
                           key=lambda r: -r["at"])
             if len(out) >= limit:
                 break

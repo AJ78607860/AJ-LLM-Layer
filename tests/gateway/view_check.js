@@ -28,10 +28,10 @@ function walk(block, scope, where) {
 }
 const a = html.indexOf('<template id="dashboard">') + '<template id="dashboard">'.length;
 const tree = parse(html.slice(a, html.lastIndexOf('</template>')));
-const views = ['platforms', 'compare', 'models', 'choose', 'brain', 'efficiency', 'keys', 'budgets', 'choose/all', 'efficiency/all', ...data.platforms.map((p) => 'platform/' + p.id)];
+const views = ['platforms', 'compare', 'calls', ...data.platforms.map((p) => 'calls/' + p.id), 'models', 'choose', 'brain', 'efficiency', 'keys', 'budgets', 'choose/all', 'efficiency/all', ...data.platforms.map((p) => 'platform/' + p.id)];
 for (const light of [false, true]) for (const v of views) {
   const [view, app] = v.split('/');
-  const nothing = () => {}, page = walk(tree, viewModel(data, { view, app: app || '', family: '', light, stale: false, go: nothing, setFamily: nothing, flip: nothing, signOut: nothing }), v);
+  const nothing = () => {}, page = walk(tree, viewModel(data, { view, app: app || '', family: '', light, stale: false, moreCalls: () => {}, calls: { limit: 200, days: 30, rows: (data.calls || []).filter((c) => !app || c.app === app) }, go: nothing, setFamily: nothing, flip: nothing, signOut: nothing }), v);
   const words = page.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
   for (const w of ['undefined', 'NaN', 'Infinity', '[object', 'null']) if (page.includes(w)) bad.push(`${v}: shows ${w}`);
   shown[v] = words;

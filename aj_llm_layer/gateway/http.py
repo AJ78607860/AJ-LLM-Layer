@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import base64
 import binascii
+import ipaddress
 import logging
 import os
 import secrets
@@ -24,6 +25,7 @@ from .errors import ErrorKind, GatewayError
 from .insight import tool_review
 from .router import Gateway
 from .types import CompletionRequest
+from .usage import ORIGIN
 
 router = APIRouter()
 log = logging.getLogger("aj.llm_layer.gateway.http")
@@ -155,8 +157,23 @@ _STATUS = {ErrorKind.BAD_REQUEST: 400, ErrorKind.REFUSED: 422, ErrorKind.NOT_CON
            ErrorKind.TIMEOUT: 504, ErrorKind.UNAVAILABLE: 502}
 
 
+def _note_origin(request: Request) -> None:
+    """Put where this call came from in the call log: what the app says it is (`X-AJ-Source`, such as a repository or
+    a workflow), its client program, and the address our host saw. A label for the owner to read, never trusted."""
+    def text(name: str, most: int) -> str:
+        return "".join(c for c in request.headers.get(name) or "" if " " <= c <= "~").strip()[:most]
+    seen = (text("cf-connecting-ip", 60) or text("x-forwarded-for", 200).split(",")[0].strip()
+            or (request.client.host if request.client else ""))
+    try:
+        address = str(ipaddress.ip_address(seen))
+    except ValueError:
+        address = ""
+    ORIGIN.set({"source": text("x-aj-source", 120), "client": text("user-agent", 80), "address": address})
+
+
 @router.post("/v1/complete")
 async def complete(request: Request, app: str = Depends(caller)):
+    _note_origin(request)
     body = await _read_body(request)
     try:
         parsed = CompletionRequest.model_validate_json(body)
@@ -178,6 +195,7 @@ async def complete_stream(request: Request, app: str = Depends(caller)):
     """`/v1/complete` as server-sent events: `text`, `thinking` and `tool_call` events while the model works, then
     one `done` (data: the CompletionResult) or `error` (data: error, attempts). A request the Layer can't take at
     all (bad key, invalid body) gets the same JSON error as /v1/complete, before any event."""
+    _note_origin(request)
     body = await _read_body(request)
     try:
         parsed = CompletionRequest.model_validate_json(body)
@@ -225,6 +243,7 @@ async def responses(request: Request, app: str = Depends(caller),
     The caller states its data class in `X-AJ-Data-Class` (missing = personal), and the user's
     choice of models in `X-AJ-Model-Pool: private | all` (missing = the app's own rule)."""
     from .responses import ResponsesError
+    _note_origin(request)
     body = bytearray()
     async for chunk in request.stream():
         body.extend(chunk)

@@ -1,8 +1,9 @@
 /* Signs the owner in, reads the figures, and draws the page. Read only: every request here is a GET. */
 'use strict';
 const REFRESH_MS = 60000;
-const VIEWS = ['platforms', 'platform', 'compare', 'models', 'choose', 'brain', 'efficiency', 'keys', 'budgets'];
+const VIEWS = ['platforms', 'platform', 'compare', 'calls', 'models', 'choose', 'brain', 'efficiency', 'keys', 'budgets'];
 const root = document.getElementById('app');
+let calls = null, wanted = 0;   /* the call log on screen: { app, limit, rows, days } */
 let adminKey = '', data = null, stale = false, timer = 0, family = '', asked = 0;
 
 /* ---------- a small template filler. It only ever sets text and attributes, never HTML, so nothing in the figures
@@ -45,7 +46,9 @@ function place() {
   const [view, app] = location.hash.slice(1).split('/');
   if (!VIEWS.includes(view)) return { view: 'platforms', app: '' };
   let id = ''; try { id = decodeURIComponent(app || ''); } catch { /* a mangled link opens the front page */ }
-  return view === 'platform' && !(data && data.platforms.some((p) => p.id === id)) ? { view: 'platforms', app: '' } : { view, app: id };
+  const known = data && data.platforms.some((p) => p.id === id);
+  if (view === 'calls') return { view, app: known ? id : '' };
+  return view === 'platform' && !known ? { view: 'platforms', app: '' } : { view, app: id };
 }
 const go = (view, app) => { location.hash = view + (app ? '/' + encodeURIComponent(app) : ''); };
 const theme = () => document.documentElement.dataset.theme || 'dark';
@@ -53,12 +56,13 @@ function setTheme(t) { document.documentElement.dataset.theme = t; try { localSt
 { let saved = ''; try { saved = localStorage.getItem('theme'); } catch { /* private window */ }
   document.documentElement.dataset.theme = saved === 'light' || saved === 'dark' ? saved : matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark'; }
 
+const blocks = new Blocks();
 const orb = new Orb({ logo: logoPicture, pick: (id) => go('platform', id) });
 
 function draw() {
   if (!data) return door('');
-  const { view, app } = place();
-  const scope = viewModel(data, { view, app, family, light: theme() === 'light', stale, go,
+  const { view, app } = place(), log = calls && calls.app === app ? calls : null;
+  const scope = viewModel(data, { view, app, family, calls: log, moreCalls: () => loadCalls(Math.min(1000, (calls ? calls.limit : 60) * 4)), light: theme() === 'light', stale, go,
     setFamily: (f) => { family = f; draw(); }, flip: () => { setTheme(theme() === 'light' ? 'dark' : 'light'); draw(); }, signOut: () => { forget(); door(''); } });
   /* redrawing replaces the page, so put the reader back where they were */
   const held = document.activeElement, mark = (e) => e.localName + '|' + (e.getAttribute('aria-label') || e.textContent.trim()), was = root.contains(held) ? mark(held) : '', y = scrollY;
@@ -69,11 +73,23 @@ function draw() {
   if (was) { const back = [...root.querySelectorAll('button')].find((e) => mark(e) === was); if (back) back.focus({ preventScroll: true }); }
   orb.set({ apps: scope.orbApps, now: scope.nowHour, view, open: app, light: theme() === 'light' });
   const shown = [...root.querySelectorAll('[data-ref=orb]')].find((c) => c.clientWidth) || null;
+  blocks.attach(root.querySelector('[data-ref=blocks]'), theme() === 'light');
   orb.attach(shown, root.querySelector('[data-ref=lines]'));
 }
 
 /* ---------- signing in and refreshing ---------- */
-function forget() { adminKey = ''; data = null; asked++; clearTimeout(timer); orb.stop(); orb.t0 = null; }
+/* the call log is only read when a page shows it */
+async function loadCalls(limit) {
+  const { view, app } = place(), mine = ++wanted; if (!['platforms', 'platform', 'calls'].includes(view)) return;
+  const most = limit || (calls && calls.app === app ? calls.limit : 60);
+  try {
+    const r = await fetch('/v1/admin/usage/calls?limit=' + most + (app ? '&app=' + encodeURIComponent(app) : ''), { headers: { Authorization: 'Bearer ' + adminKey }, cache: 'no-store', credentials: 'omit' });
+    if (!r.ok) return; const body = await r.json();
+    if (mine !== wanted || !data) return;   /* moved on, or signed out, while waiting */
+    calls = { app, limit: most, rows: body.calls, days: body.days }; draw();
+  } catch { /* the page keeps what it has, and tries again at the next refresh */ }
+}
+function forget() { adminKey = ''; data = null; calls = null; wanted++; blocks.stop(); asked++; clearTimeout(timer); orb.stop(); orb.t0 = null; }
 function door(message) {
   const next = document.createDocumentFragment();
   fill(document.getElementById('sign-in').content, next, { message });
@@ -99,10 +115,10 @@ async function load() {
   if (!fresh && !data) { adminKey = ''; return door('Couldn’t reach the gateway. Try again.'); }
   if (fresh) data = fresh;
   stale = !fresh;
-  draw();
+  draw(); loadCalls();
   timer = setTimeout(load, REFRESH_MS);
 }
-addEventListener('hashchange', () => { if (data) { draw(); scrollTo(0, 0); } });
+addEventListener('hashchange', () => { if (data) { draw(); scrollTo(0, 0); loadCalls(); } });
 document.addEventListener('visibilitychange', () => { if (data && !document.hidden && Date.now() / 1000 - data.generated_at > REFRESH_MS / 1000) load(); });
 addEventListener('resize', () => { if (data && orb.cv && !orb.cv.clientWidth) draw(); });
 if (document.fonts) document.fonts.load('600 17px Inter');

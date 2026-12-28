@@ -5,7 +5,7 @@ owner's admin key, keeps it in memory only, and reads:
 
     GET /v1/admin/usage/overview   everything the dashboard shows
     GET /v1/admin/usage/daily      daily totals per app and model, up to 13 months back
-    GET /v1/admin/usage/calls      one row per call, last 7 days
+    GET /v1/admin/usage/calls      one row per call, last 30 days
 
 All of it needs AJ_LLM_ADMIN_KEY. Nothing here writes: keys, budgets and routing are changed elsewhere, by hand.
 """
@@ -21,7 +21,7 @@ from fastapi.responses import JSONResponse, RedirectResponse, Response
 from .appkeys import parse_app_keys
 from .http import _enabled, get_gateway, require_admin
 from .insight import overview
-from .usage import clean
+from .usage import DAY, clean
 
 router = APIRouter()
 
@@ -97,5 +97,6 @@ def usage_daily(days: int = Query(default=31, ge=1, le=397), app: str | None = Q
 
 @router.get("/v1/admin/usage/calls", dependencies=[Depends(require_admin)])
 def usage_calls(limit: int = Query(default=100, ge=1, le=1000), app: str | None = Query(default=None, max_length=64)):
-    """The newest calls, last 7 days: who, which model, what kind of task, how it went. Never what was said."""
-    return JSONResponse({"calls": get_gateway().usage.calls(app=app and clean(app), limit=limit)}, headers=_NO_STORE)
+    """The newest calls: who, from where, what for, which model, what it cost and how it went. Never what was said."""
+    return JSONResponse({"calls": get_gateway().usage.calls(app=app and clean(app), limit=limit),
+                         "days": get_gateway().usage.keep_calls // DAY}, headers=_NO_STORE)

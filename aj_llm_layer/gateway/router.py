@@ -41,7 +41,7 @@ from .selector import Candidate, Selector, SelectorSettings
 from .providers.base import Delta
 from .types import Attempt, CompletionRequest, CompletionResult, StreamEvent, ToolCall
 from .understand import resolve
-from .usage import Billed, Call, UsageLedger
+from .usage import Billed, Call, UsageLedger, call_log_seconds
 
 log = logging.getLogger("aj.llm_layer.gateway")
 
@@ -90,7 +90,8 @@ class Gateway:
         self.catalog = (catalog or load_catalog(None if from_env else {})).on_sale({*CORE_PROVIDERS, *self._configs})
         self.ledger = ledger or EvidenceLedger(self.health.store, catalog_version=self.catalog.version,
                                                clock=wall)
-        self.usage = usage or UsageLedger(self.health.store, clock=wall)
+        self.usage = usage or UsageLedger(self.health.store, clock=wall,
+                                            keep_calls=call_log_seconds(dict(os.environ) if from_env else {}))
         self.ledger.on_grade = self._graded
         self.wall = wall
         self._clock = clock
@@ -505,7 +506,8 @@ class Gateway:
                 selection=selection, first_pick=run.candidates[0].model if run.candidates else "",
                 provider=provider, model=model, ok=not error, fallback=fallback, error=error, latency_ms=latency_ms,
                 billed=tuple(run.billed), correct=False if call_id in run.failed_checks else None, call_id=call_id,
-                own_ms=None if own is None else round(own, 2), tools_sent=len(run.tools), tools_used=len(tools_used)),
+                own_ms=None if own is None else round(own, 2), tools_sent=len(run.tools), tools_used=len(tools_used),
+                purpose="" if request.purpose == "general" else request.purpose),
                 decision if run.candidates and self.config.selection == "routed" else None)
             if run.tools and not error:
                 self.usage.tools(run.app, run.tools, tools_used)
