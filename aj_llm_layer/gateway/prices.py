@@ -80,6 +80,9 @@ def corrected(catalog: Catalog, market) -> tuple[Catalog, list[dict]]:
     """The catalogue at today's prices, and every difference found."""
     models, changes = [], []
     for m in catalog.models:
+        if m.joined:                 # newcomers.py renews these, price and all
+            models.append(m)
+            continue
         own = SPECS.get(m.provider, {}).get("live_prices")
         listed = market.live(m.provider) if own else market.prices.get(m.provider, {})
         now = listed.get(m.id)
