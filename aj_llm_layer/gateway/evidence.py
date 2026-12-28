@@ -108,6 +108,15 @@ class EvidenceLedger:
             timeout_rate=min(1.0, h.get("timeouts", 0) / calls),
             measured_cost=Decimal(str(round(h.get("cost", 0.0), 8))), currency="USD")
 
+    def turns(self, family: str, model: str) -> int:
+        """Times this model has been tried or given a turn. Turns count by themselves, so a model that rejects
+        every request can't stay first in line."""
+        h = self.store.hgetall(self._key(family, model))
+        return int(max(h.get("calls", 0), h.get("turns", 0)))
+
+    def take_turn(self, family: str, model: str) -> None:
+        self.store.hincr(self._key(family, model), "turns", 1)
+
     def summary(self, family: str, model: str) -> dict:
         h = self.store.hgetall(self._key(family, model))
         graded, correct, calls = int(h.get("graded", 0)), int(h.get("correct", 0)), int(h.get("calls", 0))

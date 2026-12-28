@@ -11,8 +11,7 @@ from math import sqrt
 
 from .appkeys import SkippedEntry
 from .catalog import TIER_RANK
-from .config import BY_NAME_ONLY
-from .types import Usage
+from .types import CompletionRequest, Message, Usage
 from .usage import NONE, UNMATCHED, answered, clean, percentile
 
 ERROR_SHARE = .03        # a platform "needs a look" above this share of failed calls today...
@@ -21,7 +20,7 @@ MIN_FINDING_CALLS = 30   # calls this month before a saving is worth suggesting
 MIN_FINDING_SHARE = .05  # and it must be at least 5% cheaper
 FORCED_SHARE = .1
 BUDGET_WARNING = .8
-TRYING = {"untested", "explore"}
+TRYING = {"untested", "explore", "compare"}
 FORCED = {"pinned", "ordered"}
 RESTRICTED_FAMILIES = {"financial_analysis"}   # routing never promotes these on evidence (decision D3)
 
@@ -343,10 +342,10 @@ def _findings(gateway, month, boards) -> tuple[list[dict], list[dict]]:
                 "asked_tier": asked, "pinned": pinned}
         cheaper = []
         for r in rows.values():
+            if not _may_use(gateway, app, r, provider):
+                continue      # the Layer never moves an app to a company it has to name itself
             per_call = gateway._cost(r["model"], Usage(input_tokens=int(u.get("in", 0) / done),
                                                        output_tokens=int(u.get("out", 0) / done)))
-            if r["provider"] in BY_NAME_ONLY and r["provider"] != provider:
-                continue      # the Layer never moves an app to a company it has to name itself
             if r["model"] != model and per_call is not None and per_call * done < u["cost"] * (1 - MIN_FINDING_SHARE):
                 cheaper.append((per_call * done, r))
         if not cheaper:
@@ -380,6 +379,16 @@ def _findings(gateway, month, boards) -> tuple[list[dict], list[dict]]:
     done = {(f["app"], f["family"]) for f in found}
     rejected = [r for r in sorted(rejected, key=lambda r: -r["spend"]) if (r["app"], r["family"]) not in done]
     return found, rejected[:6]
+
+
+def _may_use(gateway, app: str, row: dict, provider: str) -> bool:
+    """Whether the Layer could send this app's calls to that model by itself."""
+    cfg = next((p for p in gateway.config.providers if p.name == row["provider"]), None)
+    if cfg is None or row["provider"] == provider:
+        return True
+    ask = CompletionRequest(messages=(Message(role="user", content="-"),), data_class="non_personal",
+                            model_pool=gateway.config.pool(app, None))
+    return cfg.refuses(ask, row["model"]) is None
 
 
 def _evidence(r: dict, role: str, cost: float) -> dict:

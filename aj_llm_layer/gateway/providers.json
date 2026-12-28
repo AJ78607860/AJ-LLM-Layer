@@ -1,0 +1,794 @@
+{
+ "checked": "2026-12-28",
+ "providers": {
+  "openai": {
+   "label": "OpenAI",
+   "kind": "maker",
+   "base_url": "https://api.openai.com/v1",
+   "keys": [
+    "OPENAI_API_KEY"
+   ],
+   "privacy": "private",
+   "privacy_note": "Doesn't train on API data unless you opt in.",
+   "privacy_source": "https://developers.openai.com/api/docs/guides/your-data",
+   "privacy_checked": "2026-12-28",
+   "retention": "up to 30 days",
+   "where": "US",
+   "market": "openai"
+  },
+  "anthropic": {
+   "label": "Anthropic",
+   "kind": "maker",
+   "base_url": "https://api.anthropic.com/v1",
+   "keys": [
+    "ANTHROPIC_API_KEY"
+   ],
+   "privacy": "private",
+   "privacy_note": "Commercial terms: may not train models on customer content.",
+   "privacy_source": "https://www.anthropic.com/legal/commercial-terms",
+   "privacy_checked": "2026-12-28",
+   "retention": "30 days (OpenRouter's listing)",
+   "where": "US",
+   "market": "anthropic"
+  },
+  "xai": {
+   "label": "xAI (Grok)",
+   "kind": "maker",
+   "base_url": "https://api.x.ai/v1",
+   "keys": [
+    "XAI_API_KEY"
+   ],
+   "privacy": "private",
+   "privacy_note": "Never trains on API data without explicit permission.",
+   "privacy_source": "https://docs.x.ai/developers/faq/security",
+   "privacy_checked": "2026-12-28",
+   "retention": "30 days, encrypted",
+   "where": "US",
+   "market": "xai"
+  },
+  "gemini": {
+   "label": "Google Gemini",
+   "kind": "maker",
+   "base_url": "https://generativelanguage.googleapis.com/v1beta/openai",
+   "keys": [
+    "GEMINI_API_KEY",
+    "GOOGLE_API_KEY"
+   ],
+   "privacy": "setting",
+   "privacy_note": "Paid use isn't used to improve products. Free use is, and people may read it. Private only with billing switched on.",
+   "privacy_source": "https://ai.google.dev/gemini-api/terms",
+   "privacy_checked": "2026-12-28",
+   "retention": "a limited period",
+   "where": "US",
+   "market": "gemini",
+   "efforts": {
+    "xhigh": "high",
+    "max": "high"
+   },
+   "signatures": true
+  },
+  "mistral": {
+   "label": "Mistral",
+   "kind": "maker",
+   "base_url": "https://api.mistral.ai/v1",
+   "keys": [
+    "MISTRAL_API_KEY"
+   ],
+   "privacy": "setting",
+   "privacy_note": "API training has its own switch in the Admin panel's Privacy menu. Private once that is off.",
+   "privacy_source": "https://help.mistral.ai/en/articles/455207-can-i-opt-out-of-my-input-or-output-data-being-used-for-training",
+   "privacy_checked": "2026-12-28",
+   "retention": "",
+   "where": "France",
+   "market": "mistral",
+   "efforts": null,
+   "stream_usage": false
+  },
+  "cohere": {
+   "label": "Cohere",
+   "kind": "maker",
+   "base_url": "https://api.cohere.ai/compatibility/v1",
+   "keys": [
+    "COHERE_API_KEY",
+    "CO_API_KEY"
+   ],
+   "privacy": "setting",
+   "privacy_note": "Training can be switched off under Data Controls. Private once that is off.",
+   "privacy_source": "https://cohere.com/enterprise-data-commitments",
+   "privacy_checked": "2026-12-28",
+   "retention": "30 days",
+   "where": "Canada",
+   "market": "cohere_chat",
+   "efforts": null
+  },
+  "meta": {
+   "label": "Meta",
+   "kind": "maker",
+   "base_url": "https://api.meta.ai/v1",
+   "keys": [
+    "META_API_KEY"
+   ],
+   "privacy": "unclear",
+   "privacy_note": "Models ending in -contributor are cheaper because Meta trains on what you send. Terms for the others not confirmed.",
+   "privacy_source": "https://techcrunch.com/2026/09/03/meta-is-paying-to-peek-at-how-you-use-their-latest-ai-model/",
+   "privacy_checked": "2026-12-28",
+   "retention": "",
+   "where": "US",
+   "market": "meta",
+   "weak_models": [
+    "*-contributor"
+   ],
+   "max_tokens_field": "max_completion_tokens"
+  },
+  "deepseek": {
+   "label": "DeepSeek",
+   "kind": "maker",
+   "base_url": "https://api.deepseek.com",
+   "keys": [
+    "DEEPSEEK_API_KEY"
+   ],
+   "privacy": "weak",
+   "privacy_note": "Privacy policy: uses personal data to train its models, and stores it in China. OpenRouter also marks its API as training on prompts.",
+   "privacy_source": "https://cdn.deepseek.com/policies/en-US/deepseek-privacy-policy.html",
+   "privacy_checked": "2026-12-28",
+   "retention": "as long as the account exists",
+   "where": "China",
+   "market": "deepseek",
+   "efforts": {
+    "medium": "high",
+    "xhigh": "high"
+   },
+   "reasoning_required": true
+  },
+  "qwen": {
+   "label": "Alibaba Qwen",
+   "kind": "maker",
+   "base_url": "https://dashscope-intl.aliyuncs.com/compatible-mode/v1",
+   "keys": [
+    "DASHSCOPE_API_KEY",
+    "QWEN_API_KEY"
+   ],
+   "privacy": "private",
+   "privacy_note": "Says it will never use your data for model training. It does store data from calls.",
+   "privacy_source": "https://help.aliyun.com/en/model-studio/privacy-notice",
+   "privacy_checked": "2026-12-28",
+   "retention": "stored; 30 days in OpenRouter's listing",
+   "where": "Singapore",
+   "market": "dashscope",
+   "efforts": {
+    "xhigh": "high",
+    "max": "high"
+   }
+  },
+  "moonshot": {
+   "label": "Moonshot (Kimi)",
+   "kind": "maker",
+   "base_url": "https://api.moonshot.ai/v1",
+   "keys": [
+    "MOONSHOT_API_KEY",
+    "KIMI_API_KEY"
+   ],
+   "privacy": "weak",
+   "privacy_note": "Terms let it use customer content to improve its services unless you have a separate written agreement.",
+   "privacy_source": "https://platform.kimi.ai/docs/agreement/modeluse",
+   "privacy_checked": "2026-12-28",
+   "retention": "not stated",
+   "where": "Singapore",
+   "market": "moonshot",
+   "efforts": {
+    "medium": "high",
+    "xhigh": "high"
+   },
+   "reasoning_required": true,
+   "temperature": false,
+   "max_tokens_field": "max_completion_tokens"
+  },
+  "zai": {
+   "label": "Z.ai (GLM)",
+   "kind": "maker",
+   "base_url": "https://api.z.ai/api/paas/v4",
+   "keys": [
+    "ZAI_API_KEY"
+   ],
+   "privacy": "private",
+   "privacy_note": "Won't train on API data, except to prevent abuse. Kept only as long as the service needs.",
+   "privacy_source": "https://docs.z.ai/legal-agreement/privacy-policy",
+   "privacy_checked": "2026-12-28",
+   "retention": "only as needed",
+   "where": "Singapore",
+   "market": "zai",
+   "efforts": {
+    "medium": "high",
+    "xhigh": "max"
+   }
+  },
+  "minimax": {
+   "label": "MiniMax",
+   "kind": "maker",
+   "base_url": "https://api.minimax.io/v1",
+   "keys": [
+    "MINIMAX_API_KEY"
+   ],
+   "privacy": "unclear",
+   "privacy_note": "No clear statement found on training with API data.",
+   "privacy_source": "https://www.minimax.io/terms-of-service-v2.html",
+   "privacy_checked": "2026-12-28",
+   "retention": "",
+   "where": "Singapore",
+   "market": "minimax",
+   "efforts": null,
+   "extra": {
+    "reasoning_split": true
+   },
+   "max_tokens_field": "max_completion_tokens"
+  },
+  "stepfun": {
+   "label": "StepFun",
+   "kind": "maker",
+   "base_url": "https://api.stepfun.ai/v1",
+   "keys": [
+    "STEPFUN_API_KEY",
+    "STEP_API_KEY"
+   ],
+   "privacy": "weak",
+   "privacy_note": "Terms are reported to let it use content to improve its services, with no promise not to train.",
+   "privacy_source": "https://platform.stepfun.ai/docs/en/agreement/userservice",
+   "privacy_checked": "2026-12-28",
+   "retention": "30 days in OpenRouter's listing",
+   "where": "China",
+   "efforts": null
+  },
+  "xiaomi": {
+   "label": "Xiaomi MiMo",
+   "kind": "maker",
+   "base_url": "https://api.xiaomimimo.com/v1",
+   "keys": [
+    "XIAOMI_MIMO_API_KEY",
+    "XIAOMI_API_KEY"
+   ],
+   "privacy": "unclear",
+   "privacy_note": "Says it won't train on your text without consent, but that policy covers mainland China only. Use elsewhere has a separate policy.",
+   "privacy_source": "https://privacy.mi.com/XiaomiMiMoPlatform/en_GB/",
+   "privacy_checked": "2026-12-28",
+   "retention": "30 days in OpenRouter's listing",
+   "where": "China",
+   "market": "xiaomi_mimo",
+   "efforts": null
+  },
+  "tencent": {
+   "label": "Tencent Cloud",
+   "kind": "host",
+   "base_url": "https://tokenhub-intl.tencentcloudmaas.com/v1",
+   "keys": [
+    "TENCENT_API_KEY"
+   ],
+   "privacy": "unclear",
+   "privacy_note": "Own terms not confirmed. OpenRouter lists it as not training, but keeping prompts.",
+   "privacy_source": "https://openrouter.ai/providers",
+   "privacy_checked": "2026-12-28",
+   "retention": "kept, period not stated",
+   "where": "Singapore",
+   "market": "tencent",
+   "efforts": null
+  },
+  "byteplus": {
+   "label": "ByteDance BytePlus (Seed)",
+   "kind": "maker",
+   "base_url": "https://ark.ap-southeast.bytepluses.com/api/v3",
+   "keys": [
+    "ARK_API_KEY",
+    "BYTEPLUS_API_KEY"
+   ],
+   "privacy": "unclear",
+   "privacy_note": "Own terms not confirmed. OpenRouter lists Seed as not training, but keeping prompts.",
+   "privacy_source": "https://openrouter.ai/providers",
+   "privacy_checked": "2026-12-28",
+   "retention": "kept, period not stated",
+   "where": "Singapore",
+   "efforts": null
+  },
+  "qianfan": {
+   "label": "Baidu Qianfan (ERNIE)",
+   "kind": "maker",
+   "base_url": "https://qianfan.baidubce.com/v2",
+   "keys": [
+    "QIANFAN_API_KEY"
+   ],
+   "privacy": "unclear",
+   "privacy_note": "Own terms not confirmed. OpenRouter lists it as not training, but keeping prompts.",
+   "privacy_source": "https://openrouter.ai/providers",
+   "privacy_checked": "2026-12-28",
+   "retention": "kept, period not stated",
+   "where": "China",
+   "efforts": null
+  },
+  "perplexity": {
+   "label": "Perplexity",
+   "kind": "maker",
+   "base_url": "https://api.perplexity.ai",
+   "keys": [
+    "PERPLEXITY_API_KEY",
+    "PERPLEXITYAI_API_KEY"
+   ],
+   "privacy": "private",
+   "privacy_note": "Doesn't train on API customer content.",
+   "privacy_source": "https://docs.perplexity.ai/guides/privacy-security",
+   "privacy_checked": "2026-12-28",
+   "retention": "zero retention by written agreement",
+   "where": "US",
+   "market": "perplexity",
+   "efforts": null,
+   "json_object": false,
+   "stream_usage": false
+  },
+  "ai21": {
+   "label": "AI21",
+   "kind": "maker",
+   "base_url": "https://api.ai21.com/studio/v1",
+   "keys": [
+    "AI21_API_KEY"
+   ],
+   "privacy": "unclear",
+   "privacy_note": "Terms not checked yet.",
+   "privacy_source": "",
+   "privacy_checked": "",
+   "retention": "",
+   "where": "Israel",
+   "market": "ai21",
+   "efforts": null
+  },
+  "amazon_nova": {
+   "label": "Amazon Nova",
+   "kind": "maker",
+   "base_url": "https://api.nova.amazon.com/v1",
+   "keys": [
+    "AMAZON_NOVA_API_KEY"
+   ],
+   "privacy": "unclear",
+   "privacy_note": "Terms for this direct API not checked yet. Bedrock is the private route to Nova.",
+   "privacy_source": "",
+   "privacy_checked": "",
+   "retention": "",
+   "where": "US",
+   "market": "amazon_nova",
+   "efforts": null
+  },
+  "inception": {
+   "label": "Inception (Mercury)",
+   "kind": "maker",
+   "base_url": "https://api.inceptionlabs.ai/v1",
+   "keys": [
+    "INCEPTION_API_KEY"
+   ],
+   "privacy": "unclear",
+   "privacy_note": "Terms not checked yet.",
+   "privacy_source": "",
+   "privacy_checked": "",
+   "retention": "",
+   "where": "US",
+   "market": "inception",
+   "efforts": null
+  },
+  "reka": {
+   "label": "Reka",
+   "kind": "maker",
+   "base_url": "https://api.reka.ai/v1",
+   "keys": [
+    "REKA_API_KEY"
+   ],
+   "privacy": "unclear",
+   "privacy_note": "Own terms not checked. OpenRouter lists it as zero retention.",
+   "privacy_source": "https://openrouter.ai/providers",
+   "privacy_checked": "2026-12-28",
+   "retention": "",
+   "where": "US",
+   "efforts": null
+  },
+  "sarvam": {
+   "label": "Sarvam",
+   "kind": "maker",
+   "base_url": "https://api.sarvam.ai/v1",
+   "keys": [
+    "SARVAM_API_KEY"
+   ],
+   "privacy": "unclear",
+   "privacy_note": "Terms not checked yet.",
+   "privacy_source": "",
+   "privacy_checked": "",
+   "retention": "",
+   "where": "India",
+   "market": "sarvam",
+   "efforts": null
+  },
+  "groq": {
+   "label": "Groq",
+   "kind": "host",
+   "base_url": "https://api.groq.com/openai/v1",
+   "keys": [
+    "GROQ_API_KEY"
+   ],
+   "privacy": "private",
+   "privacy_note": "Doesn't keep customer data by default. Abuse and fault logs can last up to 30 days.",
+   "privacy_source": "https://console.groq.com/docs/your-data",
+   "privacy_checked": "2026-12-28",
+   "retention": "none by default",
+   "where": "US",
+   "market": "groq",
+   "max_tokens_field": "max_completion_tokens"
+  },
+  "cerebras": {
+   "label": "Cerebras",
+   "kind": "host",
+   "base_url": "https://api.cerebras.ai/v1",
+   "keys": [
+    "CEREBRAS_API_KEY"
+   ],
+   "privacy": "private",
+   "privacy_note": "Stores no user-generated content.",
+   "privacy_source": "https://cerebras-inference.help.usepylon.com/articles/1811589793-does-cerebras-retain-my-data",
+   "privacy_checked": "2026-12-28",
+   "retention": "none",
+   "where": "US",
+   "market": "cerebras",
+   "max_tokens_field": "max_completion_tokens"
+  },
+  "together": {
+   "label": "Together AI",
+   "kind": "host",
+   "base_url": "https://api.together.ai/v1",
+   "keys": [
+    "TOGETHER_API_KEY",
+    "TOGETHER_AI_API_KEY"
+   ],
+   "privacy": "private",
+   "privacy_note": "Training is off unless you opt in, and new accounts store no prompts. Older accounts should check the setting.",
+   "privacy_source": "https://docs.together.ai/docs/administration/privacy",
+   "privacy_checked": "2026-12-28",
+   "retention": "none by default",
+   "where": "US",
+   "market": "together_ai"
+  },
+  "fireworks": {
+   "label": "Fireworks AI",
+   "kind": "host",
+   "base_url": "https://api.fireworks.ai/inference/v1",
+   "keys": [
+    "FIREWORKS_API_KEY",
+    "FIREWORKS_AI_API_KEY"
+   ],
+   "privacy": "private",
+   "privacy_note": "Doesn't log or store prompts for open models without opt-in.",
+   "privacy_source": "https://docs.fireworks.ai/guides/security_compliance/data_handling",
+   "privacy_checked": "2026-12-28",
+   "retention": "none by default",
+   "where": "US",
+   "market": "fireworks_ai"
+  },
+  "deepinfra": {
+   "label": "DeepInfra",
+   "kind": "host",
+   "base_url": "https://api.deepinfra.com/v1/openai",
+   "keys": [
+    "DEEPINFRA_API_KEY"
+   ],
+   "privacy": "private",
+   "privacy_note": "Doesn't train on or share API data, except when it passes a call on to Google or Anthropic.",
+   "privacy_source": "https://docs.deepinfra.com/account/data-privacy",
+   "privacy_checked": "2026-12-28",
+   "retention": "in memory only",
+   "where": "US",
+   "market": "deepinfra"
+  },
+  "nebius": {
+   "label": "Nebius Token Factory",
+   "kind": "host",
+   "base_url": "https://api.studio.nebius.ai/v1",
+   "keys": [
+    "NEBIUS_API_KEY"
+   ],
+   "privacy": "private",
+   "privacy_note": "Never trains on your content. Keeps it in Finland to speed up answers unless you switch on zero retention.",
+   "privacy_source": "https://docs.tokenfactory.nebius.com/legal/legal-quick-guide",
+   "privacy_checked": "2026-12-28",
+   "retention": "kept unless zero retention is on",
+   "where": "EU",
+   "market": "nebius"
+  },
+  "scaleway": {
+   "label": "Scaleway",
+   "kind": "host",
+   "base_url": "https://api.scaleway.ai/v1",
+   "keys": [
+    "SCW_SECRET_KEY"
+   ],
+   "privacy": "private",
+   "privacy_note": "Data isn't used for training, and zero retention is the default.",
+   "privacy_source": "https://www.scaleway.com/en/docs/generative-apis/reference-content/data-privacy/",
+   "privacy_checked": "2026-12-28",
+   "retention": "none by default",
+   "where": "France",
+   "market": "scaleway"
+  },
+  "cloudflare": {
+   "label": "Cloudflare Workers AI",
+   "kind": "host",
+   "base_url": null,
+   "keys": [
+    "CLOUDFLARE_API_KEY",
+    "CLOUDFLARE_API_TOKEN"
+   ],
+   "privacy": "private",
+   "privacy_note": "Doesn't train on customer content, and keeps none of it.",
+   "privacy_source": "https://developers.cloudflare.com/workers-ai/privacy/",
+   "privacy_checked": "2026-12-28",
+   "retention": "none",
+   "where": "US",
+   "market": "cloudflare",
+   "efforts": null,
+   "base_url_example": "https://api.cloudflare.com/client/v4/accounts/<account id>/ai/v1"
+  },
+  "azure": {
+   "label": "Microsoft Azure",
+   "kind": "host",
+   "base_url": null,
+   "keys": [
+    "AZURE_API_KEY",
+    "AZURE_OPENAI_API_KEY"
+   ],
+   "privacy": "private",
+   "privacy_note": "Prompts and answers train no models and aren't shared with OpenAI or other model makers.",
+   "privacy_source": "https://learn.microsoft.com/en-us/azure/foundry/responsible-ai/openai/data-privacy",
+   "privacy_checked": "2026-12-28",
+   "retention": "flagged abuse may be kept",
+   "where": "your chosen region",
+   "base_url_example": "https://<resource>.openai.azure.com/openai/v1",
+   "max_tokens_field": "max_completion_tokens"
+  },
+  "bedrock": {
+   "label": "Amazon Bedrock",
+   "kind": "host",
+   "base_url": null,
+   "keys": [
+    "AWS_BEARER_TOKEN_BEDROCK"
+   ],
+   "privacy": "private",
+   "privacy_note": "Nothing is shared with model makers unless you choose a model that requires it. Set the account's data retention to none and prompts are discarded straight after each call.",
+   "privacy_source": "https://docs.aws.amazon.com/bedrock/latest/userguide/data-retention.html",
+   "privacy_checked": "2026-12-28",
+   "retention": "none when set to none; otherwise up to 30 days on some models",
+   "where": "your chosen region",
+   "market": "bedrock_mantle",
+   "base_url_example": "https://bedrock-mantle.<region>.api.aws/v1",
+   "max_tokens_field": "max_completion_tokens"
+  },
+  "sambanova": {
+   "label": "SambaNova",
+   "kind": "host",
+   "base_url": "https://api.sambanova.ai/v1",
+   "keys": [
+    "SAMBANOVA_API_KEY"
+   ],
+   "privacy": "unclear",
+   "privacy_note": "Only a community post says prompts aren't stored or trained on. OpenRouter lists zero retention.",
+   "privacy_source": "https://community.sambanova.ai/t/data-handling-and-retention/1314",
+   "privacy_checked": "2026-12-28",
+   "retention": "",
+   "where": "US",
+   "market": "sambanova"
+  },
+  "novita": {
+   "label": "Novita",
+   "kind": "host",
+   "base_url": "https://api.novita.ai/v3/openai",
+   "keys": [
+    "NOVITA_API_KEY"
+   ],
+   "privacy": "unclear",
+   "privacy_note": "Terms not confirmed.",
+   "privacy_source": "",
+   "privacy_checked": "",
+   "retention": "",
+   "where": "US",
+   "market": "novita"
+  },
+  "hyperbolic": {
+   "label": "Hyperbolic",
+   "kind": "host",
+   "base_url": "https://api.hyperbolic.xyz/v1",
+   "keys": [
+    "HYPERBOLIC_API_KEY"
+   ],
+   "privacy": "unclear",
+   "privacy_note": "Own terms not checked. OpenRouter lists it as keeping prompts.",
+   "privacy_source": "https://openrouter.ai/providers",
+   "privacy_checked": "2026-12-28",
+   "retention": "kept, period not stated",
+   "where": "US",
+   "market": "hyperbolic",
+   "efforts": null
+  },
+  "baseten": {
+   "label": "Baseten",
+   "kind": "host",
+   "base_url": "https://inference.baseten.co/v1",
+   "keys": [
+    "BASETEN_API_KEY"
+   ],
+   "privacy": "unclear",
+   "privacy_note": "Own terms not checked. OpenRouter lists it as zero retention.",
+   "privacy_source": "https://openrouter.ai/providers",
+   "privacy_checked": "2026-12-28",
+   "retention": "",
+   "where": "US",
+   "market": "baseten"
+  },
+  "friendli": {
+   "label": "Friendli",
+   "kind": "host",
+   "base_url": "https://api.friendli.ai/serverless/v1",
+   "keys": [
+    "FRIENDLI_TOKEN",
+    "FRIENDLI_API_KEY"
+   ],
+   "privacy": "unclear",
+   "privacy_note": "Own terms not checked. OpenRouter lists it as zero retention.",
+   "privacy_source": "https://openrouter.ai/providers",
+   "privacy_checked": "2026-12-28",
+   "retention": "",
+   "where": "US",
+   "market": "friendliai",
+   "efforts": null
+  },
+  "nscale": {
+   "label": "Nscale",
+   "kind": "host",
+   "base_url": "https://inference.api.nscale.com/v1",
+   "keys": [
+    "NSCALE_API_KEY"
+   ],
+   "privacy": "unclear",
+   "privacy_note": "Terms not checked yet.",
+   "privacy_source": "",
+   "privacy_checked": "",
+   "retention": "",
+   "where": "UK",
+   "market": "nscale",
+   "efforts": null
+  },
+  "ovhcloud": {
+   "label": "OVHcloud",
+   "kind": "host",
+   "base_url": "https://oai.endpoints.kepler.ai.cloud.ovh.net/v1",
+   "keys": [
+    "OVHCLOUD_API_KEY"
+   ],
+   "privacy": "unclear",
+   "privacy_note": "Terms not checked yet.",
+   "privacy_source": "",
+   "privacy_checked": "",
+   "retention": "",
+   "where": "France",
+   "market": "ovhcloud",
+   "efforts": null
+  },
+  "gmi": {
+   "label": "GMI Cloud",
+   "kind": "host",
+   "base_url": "https://api.gmi-serving.com/v1",
+   "keys": [
+    "GMI_API_KEY"
+   ],
+   "privacy": "unclear",
+   "privacy_note": "Terms not checked yet.",
+   "privacy_source": "",
+   "privacy_checked": "",
+   "retention": "",
+   "where": "US",
+   "market": "gmi",
+   "efforts": null
+  },
+  "nvidia": {
+   "label": "NVIDIA NIM",
+   "kind": "host",
+   "base_url": "https://integrate.api.nvidia.com/v1",
+   "keys": [
+    "NVIDIA_API_KEY",
+    "NVIDIA_NIM_API_KEY"
+   ],
+   "privacy": "weak",
+   "privacy_note": "OpenRouter marks it as training on prompts.",
+   "privacy_source": "https://openrouter.ai/providers",
+   "privacy_checked": "2026-12-28",
+   "retention": "kept, period not stated",
+   "where": "US",
+   "market": "nvidia_nim",
+   "efforts": null
+  },
+  "databricks": {
+   "label": "Databricks",
+   "kind": "host",
+   "base_url": null,
+   "keys": [
+    "DATABRICKS_API_KEY",
+    "DATABRICKS_TOKEN"
+   ],
+   "privacy": "unclear",
+   "privacy_note": "Terms not checked yet.",
+   "privacy_source": "",
+   "privacy_checked": "",
+   "retention": "",
+   "where": "your workspace",
+   "market": "databricks",
+   "efforts": null,
+   "base_url_example": "https://<workspace>/serving-endpoints"
+  },
+  "openrouter": {
+   "label": "OpenRouter",
+   "kind": "gateway",
+   "base_url": "https://openrouter.ai/api/v1",
+   "keys": [
+    "OPENROUTER_API_KEY"
+   ],
+   "privacy": "routed",
+   "privacy_note": "Passes each call to a host with its own rules. A call can demand hosts that keep nothing and don't train, and the Layer demands that on every private call. OpenRouter itself stores no prompts by default.",
+   "privacy_source": "https://openrouter.ai/docs/guides/privacy/data-collection",
+   "privacy_checked": "2026-12-28",
+   "retention": "depends on the host",
+   "where": "depends on the host",
+   "market": "openrouter",
+   "efforts": {},
+   "routing_privacy": true,
+   "reports_cost": true,
+   "max_tokens_field": "max_completion_tokens",
+   "live_prices": true,
+   "private_hosts_path": "/endpoints/zdr"
+  },
+  "huggingface": {
+   "label": "Hugging Face",
+   "kind": "gateway",
+   "base_url": "https://router.huggingface.co/v1",
+   "keys": [
+    "HF_TOKEN",
+    "HUGGINGFACE_API_KEY"
+   ],
+   "privacy": "unclear",
+   "privacy_note": "Stores no prompts itself, but passes each call to a host with its own rules.",
+   "privacy_source": "https://huggingface.co/docs/inference-providers/security",
+   "privacy_checked": "2026-12-28",
+   "retention": "depends on the host",
+   "where": "depends on the host",
+   "efforts": null
+  },
+  "vercel": {
+   "label": "Vercel AI Gateway",
+   "kind": "gateway",
+   "base_url": "https://ai-gateway.vercel.sh/v1",
+   "keys": [
+    "AI_GATEWAY_API_KEY",
+    "VERCEL_AI_GATEWAY_API_KEY"
+   ],
+   "privacy": "unclear",
+   "privacy_note": "Passes each call to a host with its own rules.",
+   "privacy_source": "",
+   "privacy_checked": "",
+   "retention": "depends on the host",
+   "where": "depends on the host",
+   "market": "vercel_ai_gateway"
+  },
+  "portkey": {
+   "label": "Portkey",
+   "kind": "gateway",
+   "base_url": "https://api.portkey.ai/v1",
+   "keys": [
+    "PORTKEY_API_KEY"
+   ],
+   "privacy": "unclear",
+   "privacy_note": "Passes each call to a provider you have set up there, under that provider's rules.",
+   "privacy_source": "",
+   "privacy_checked": "",
+   "retention": "depends on the provider",
+   "where": "depends on the provider",
+   "auth_header": "x-portkey-api-key"
+  }
+ }
+}

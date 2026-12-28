@@ -15,6 +15,8 @@ Tier = Literal["auto", "fast", "standard", "smart"]
 DataClass = Literal["personal", "non_personal", "code"]
 # How hard the model thinks before it answers. None: the provider's default. Providers map it to their own
 # control (Anthropic output_config.effort with adaptive thinking; OpenAI reasoning_effort).
+# Which models may answer. "private": only companies rated private. "all": every company the app's own rule allows.
+ModelPool = Literal["private", "all"]
 Effort = Literal["low", "medium", "high", "xhigh", "max"]
 
 MAX_TOOLS = 64
@@ -108,11 +110,13 @@ class CompletionRequest(_Strict):
     json_mode: bool = False
     timeout_seconds: float = Field(default=60.0, gt=0, le=600)
     providers: tuple[str, ...] | None = Field(default=None, max_length=8)
-    model: str | None = Field(default=None, pattern=r"^[a-zA-Z0-9._:/-]{1,100}$")
+    model: str | None = Field(default=None, pattern=r"^[a-zA-Z0-9._:/@~+-]{1,200}$")
     # Native tool calling: the model answers in prose or asks for tools; see docs/GATEWAY.md.
     tools: tuple[ToolDef, ...] = Field(default=(), max_length=MAX_TOOLS)
     tool_choice: Literal["auto", "none"] = "auto"
     effort: Effort | None = None
+    # The user's choice, passed on by the app. None: the app's own rule (AJ_LLM_APP_MODELS), which "all" can't widen.
+    model_pool: ModelPool | None = None
 
     @model_validator(mode="after")
     def _pinned_model(self):

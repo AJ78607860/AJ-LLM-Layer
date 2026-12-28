@@ -12,8 +12,9 @@ import logging
 import os
 import secrets
 import threading
+from typing import Literal
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Request
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from starlette.concurrency import run_in_threadpool
@@ -217,9 +218,11 @@ def get_responses():
 
 @router.post("/v1/responses")
 async def responses(request: Request, app: str = Depends(caller),
-                    x_aj_data_class: str | None = Header(default=None)):
+                    x_aj_data_class: str | None = Header(default=None),
+                    x_aj_model_pool: str | None = Header(default=None)):
     """OpenAI-Responses-compatible: apps using the OpenAI SDK set base_url to the Layer and keep their code.
-    The caller states its data class in `X-AJ-Data-Class` (missing = personal)."""
+    The caller states its data class in `X-AJ-Data-Class` (missing = personal), and the user's
+    choice of models in `X-AJ-Model-Pool: private | all` (missing = the app's own rule)."""
     from .responses import ResponsesError
     body = bytearray()
     async for chunk in request.stream():
@@ -233,9 +236,13 @@ async def responses(request: Request, app: str = Depends(caller),
     except ValueError:
         return JSONResponse(status_code=400, content={"error": {
             "message": "body must be JSON", "type": "invalid_request_error", "code": "invalid_json"}})
+    pool = (x_aj_model_pool or "").strip().lower() or None
+    if pool not in (None, "private", "all"):
+        pool = "private"       # a choice we can't read is taken as the careful one
     try:
         return await run_in_threadpool(get_responses().respond, payload, app=app,
-                                       data_class=(x_aj_data_class or "personal").strip().lower())
+                                       data_class=(x_aj_data_class or "personal").strip().lower(),
+                                       model_pool=pool)
     except ResponsesError as exc:
         return JSONResponse(status_code=exc.status, content=exc.body())
 
@@ -257,6 +264,18 @@ def feedback(body: Feedback, app: str = Depends(caller)):
 def models(task_family: str | None = None, _app: str = Depends(caller)):
     """The leaderboard: every catalogued model with price and its track record per task family."""
     return get_gateway().leaderboard(task_family)
+
+
+@router.get("/v1/supermarket")
+def supermarket(app: str = Depends(caller), search: str = Query(default="", max_length=100),
+                provider: str = Query(default="", max_length=40), pool: Literal["private", "all"] | None = None,
+                ready: bool = False, max_input_price: float | None = Query(default=None, ge=0),
+                sort: Literal["name", "price"] = "name", limit: int = Query(default=100, ge=1, le=1000),
+                offset: int = Query(default=0, ge=0)):
+    """Every model on the market the calling app may choose, with price and the seller's data-privacy rating."""
+    gateway = get_gateway()
+    return gateway.market.search(gateway.config.pool(app, pool), search=search, provider=provider.lower(), ready=ready,
+                                 max_input_price=max_input_price, sort=sort, limit=limit, offset=offset)
 
 
 @router.post("/v1/admin/providers/{provider}/reset")

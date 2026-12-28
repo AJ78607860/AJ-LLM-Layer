@@ -70,7 +70,8 @@ class ResponsesService:
         self._retry_delay = gateway._retry_delay if retry_delay is None else retry_delay
 
     # -- request -> routing view ----------------------------------------------
-    def _routing_request(self, body: dict, convo: Conversation, data_class: str) -> CompletionRequest:
+    def _routing_request(self, body: dict, convo: Conversation, data_class: str,
+                         model_pool: str | None = None) -> CompletionRequest:
         latest = convo.latest_user_text() or "(continue the task)"
         history = convo.text_for_routing()
         messages = [Message(role="user", content=latest[:390_000])]
@@ -82,12 +83,12 @@ class ResponsesService:
         max_out = body.get("max_output_tokens")
         return CompletionRequest(
             messages=tuple(messages), system=(body.get("instructions") or None) and str(body["instructions"])[:390_000],
-            tier=hinted.tier if hinted else "auto", data_class=data_class,
+            tier=hinted.tier if hinted else "auto", data_class=data_class, model_pool=model_pool,
             max_tokens=max(1, min(int(max_out), 64_000)) if isinstance(max_out, int) else 4096,
             json_mode=wants_json(body.get("text")))
 
     # -- main ------------------------------------------------------------------
-    def respond(self, body: dict, *, app: str, data_class: str = "personal") -> dict:
+    def respond(self, body: dict, *, app: str, data_class: str = "personal", model_pool: str | None = None) -> dict:
         if not isinstance(body, dict):
             raise _bad("request body must be a JSON object")
         if body.get("stream"):
@@ -116,8 +117,8 @@ class ResponsesService:
             raise _bad("tools must be a list", "tools")
         instructions = body.get("instructions")
 
-        request, understanding = self.gw.resolve(self._routing_request(body, convo, data_class))
-        candidates, attempts, _ = self.gw._candidates(request)
+        request, understanding = self.gw.resolve(self._routing_request(body, convo, data_class, model_pool), app)
+        candidates, attempts, _ = self.gw._candidates(request, app)
         if previous is not None:   # keep a tool loop on the model that started it, when it's still usable
             sticky = [c for c in candidates if (c.provider, c.model) == (previous.provider, previous.model)]
             candidates = sticky + [c for c in candidates if c not in sticky]

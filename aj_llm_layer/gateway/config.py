@@ -12,6 +12,15 @@ AJ_LLM_SELECTION                        "routed" (default: evidence + price deci
 AJ_LLM_PROVIDER_ORDER                   providers to load (and their order in "ordered" mode)
 AJ_LLM_<PROVIDER>_MODEL_<TIER>          "ordered" mode only: model per tier (default: cheapest
                                         catalogued model of that provider in the tier)
+<PROVIDER KEY>                          any company in providers.json, e.g. OPENROUTER_API_KEY; loaded once
+                                        its key is set
+AJ_LLM_CUSTOM_PROVIDERS                 optional JSON {"name": "https://host/v1"}: any other service with an
+                                        OpenAI-compatible API; its key is AJ_LLM_<NAME>_API_KEY
+AJ_LLM_APP_MODELS                       optional JSON {"calibre": "private", "quadrahelm": "compare"}: which
+                                        models each app may use (see APP_MODELS below)
+AJ_LLM_PRIVATE_PROVIDERS                providers the owner confirms as private, on top of those rated private
+AJ_LLM_AUTO_PROVIDERS                   providers the Layer may pick by itself for an app on private models,
+                                        default "openai,anthropic"; others need naming in the request
 AJ_LLM_PERSONAL_DATA_PROVIDERS          providers approved for personal data, default "openai"
                                         (ADR-025). Add "anthropic" only after owner approval + DPA.
 AJ_LLM_CODE_PROVIDERS                   providers approved for private source code (data_class "code").
@@ -28,18 +37,33 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from dataclasses import dataclass, field
+from fnmatch import fnmatch
+from importlib import resources
 
 TIERS = ("fast", "standard", "smart")
-KNOWN_PROVIDERS = ("openai", "anthropic", "xai")
-# Used only by a request that names them in `providers`, never picked by the Layer itself, so adding one
-# doesn't send any app's existing traffic to a new company.
-BY_NAME_ONLY = frozenset({"xai"})
+CORE_PROVIDERS = ("openai", "anthropic", "xai")
+# Every company the Layer can call: address, key names, API differences and data-privacy rating.
+SPECS: dict[str, dict] = json.loads(
+    resources.files("aj_llm_layer.gateway").joinpath("providers.json").read_text(encoding="utf-8"))["providers"]
+KNOWN_PROVIDERS = tuple(SPECS)
+# Privacy ratings that count as private. "routed": a gateway that passes calls on, where the Layer demands
+# hosts that keep nothing on every private call. "setting", "unclear" and "weak" don't count.
+PRIVATE_RATINGS = frozenset({"private", "routed"})
+# Picked by the Layer itself for an app on private models. Any other company is used only by a request that names
+# it in `providers`, so adding a key doesn't send an app's existing traffic to a new company.
+AUTO_PROVIDERS = ("openai", "anthropic")
 ONLY_WHEN_NAMED = "only_when_named"
+NOT_PRIVATE = "not_private"
+# Which models an app may use: "private" (only companies rated private), "all", or "compare" (all, taking turns
+# until each model has enough calls to judge). An app not listed is on "private". Owner's choices, 28 Dec 2026.
+APP_RULES = ("private", "all", "compare")
+APP_MODELS = {"quadrahelm": "compare", "quadrahelm_qa": "compare", "aj_assistant": "all"}
 
 # Per-tier models now come from the catalogue (catalog.json); env overrides apply
 # to "ordered" mode only.
-DEFAULT_MODELS: dict[str, dict[str, str]] = {"openai": {}, "anthropic": {}, "xai": {}}
+DEFAULT_MODELS: dict[str, dict[str, str]] = {name: {} for name in CORE_PROVIDERS}
 
 
 @dataclass(frozen=True)
@@ -50,16 +74,28 @@ class ProviderConfig:
     personal_data_approved: bool
     base_url: str | None = None
     code_approved: bool = False
+    private: bool = True
+    auto: bool | None = None            # None: whether AUTO_PROVIDERS lists it
+    spec: dict = field(default_factory=dict)
 
-    def refuses(self, request) -> str | None:
-        """Why this provider may not take the request whatever its state, or None."""
-        if self.name in BY_NAME_ONLY and self.name not in {p.lower() for p in request.providers or ()}:
-            return ONLY_WHEN_NAMED
+    def refuses(self, request, model: str | None = None) -> str | None:
+        """Why this provider may not take the request whatever its state, or None. `request.model_pool` is the
+        pool the gateway settled on (GatewayConfig.pool); None counts as private."""
+        if request.model_pool != "all":
+            auto = self.name in AUTO_PROVIDERS if self.auto is None else self.auto
+            if not auto and self.name not in {p.lower() for p in request.providers or ()}:
+                return ONLY_WHEN_NAMED
+            if not self.private or (model and self.trains_on(model)):
+                return NOT_PRIVATE
         if request.data_class == "personal" and not self.personal_data_approved:
             return "personal_data_not_approved"
         if request.data_class == "code" and not self.code_approved:
             return "code_not_approved"
         return None
+
+    def trains_on(self, model: str) -> bool:
+        """A model sold cheaply in return for training on what is sent, whatever the company's rating."""
+        return any(fnmatch(model.lower(), pattern) for pattern in self.spec.get("weak_models", ()))
 
 
 @dataclass(frozen=True)
@@ -69,11 +105,19 @@ class GatewayConfig:
     spend_limits: dict[str, float] = field(default_factory=dict)
     selection: str = "routed"
     app_budgets: dict[str, float] = field(default_factory=dict)
+    app_models: dict[str, str] = field(default_factory=lambda: dict(APP_MODELS))
+    missing: dict[str, str] = field(default_factory=dict)   # known companies not loaded, and why
+
+    def pool(self, app: str, asked: str | None) -> str:
+        """The models this call may use. The app's rule is the ceiling: a call can narrow it, never widen it."""
+        allowed = self.app_models.get(app.lower(), "private") != "private"
+        return "all" if allowed and asked != "private" else "private"
 
     def status(self) -> dict:
         """Content- and secret-free readiness summary."""
         return {p.name: {"key_configured": bool(p.api_key),
                          "ordered_mode_models": dict(p.models),
+                         "private": p.private,
                          "personal_data_approved": p.personal_data_approved,
                          "code_approved": p.code_approved}
                 for p in self.providers}
@@ -86,15 +130,23 @@ def _csv(value: str | None, default: str) -> list[str]:
 
 def load_config(env: dict[str, str] | None = None) -> GatewayConfig:
     env = dict(os.environ if env is None else env)
-    order = [p for p in _csv(env.get("AJ_LLM_PROVIDER_ORDER"), ",".join(KNOWN_PROVIDERS))
-             if p in KNOWN_PROVIDERS]
+    specs = {**SPECS, **_custom(env.get("AJ_LLM_CUSTOM_PROVIDERS"))}
+    order = [p for p in _csv(env.get("AJ_LLM_PROVIDER_ORDER"), ",".join(specs)) if p in specs]
     order = list(dict.fromkeys(order))  # de-duplicate, keep order
     personal = set(_csv(env.get("AJ_LLM_PERSONAL_DATA_PROVIDERS"), "openai"))
     code = set(_csv(env.get("AJ_LLM_CODE_PROVIDERS"), ",".join(personal)))
-    providers = []
+    confirmed = set(_csv(env.get("AJ_LLM_PRIVATE_PROVIDERS"), ""))
+    auto = set(_csv(env.get("AJ_LLM_AUTO_PROVIDERS"), ",".join(AUTO_PROVIDERS)))
+    providers, missing = [], {}
     for name in order:
-        upper = name.upper()
-        key = (env.get(f"AJ_LLM_{upper}_API_KEY") or env.get(f"{upper}_API_KEY") or "").strip()
+        spec, upper = specs[name], name.upper()
+        key = next((v for k in (f"AJ_LLM_{upper}_API_KEY", *spec["keys"]) if (v := (env.get(k) or "").strip())), "")
+        base_url = (env.get(f"AJ_LLM_{upper}_BASE_URL") or "").strip() or None
+        if name not in CORE_PROVIDERS:
+            base_url = base_url or spec["base_url"]
+            if not key or not base_url:
+                missing[name] = "no_api_key" if not key else "no_base_url"
+                continue
         models = dict(DEFAULT_MODELS.get(name, {}))
         for tier in TIERS:
             override = (env.get(f"AJ_LLM_{upper}_MODEL_{tier.upper()}") or "").strip()
@@ -102,13 +154,40 @@ def load_config(env: dict[str, str] | None = None) -> GatewayConfig:
                 models[tier] = override
         providers.append(ProviderConfig(
             name=name, api_key=key, models=models,
-            personal_data_approved=name in personal, code_approved=name in code,
-            base_url=(env.get(f"AJ_LLM_{upper}_BASE_URL") or "").strip() or None))
+            personal_data_approved=name in personal, code_approved=name in code, base_url=base_url,
+            private=spec["privacy"] in PRIVATE_RATINGS or name in confirmed, auto=name in auto, spec=spec))
     return GatewayConfig(providers=tuple(providers), prices=_prices(env.get("AJ_LLM_PRICES")),
                          spend_limits=_limits(env.get("AJ_LLM_SPEND_LIMITS")),
                          app_budgets=_budgets(env.get("AJ_LLM_APP_BUDGETS")),
+                         app_models=_app_models(env.get("AJ_LLM_APP_MODELS")), missing=missing,
                          selection="ordered" if (env.get("AJ_LLM_SELECTION") or "").strip().lower()
                          == "ordered" else "routed")
+
+
+def _app_models(raw: str | None) -> dict[str, str]:
+    """The built-in rules with the owner's on top. A value that isn't a rule means private: the safe reading."""
+    try:
+        data = json.loads(raw or "{}")
+    except ValueError:
+        data = None
+    if not isinstance(data, dict):
+        return {}      # unreadable: every app on private models, rather than guess which were meant
+    return {**APP_MODELS, **{str(app).strip().lower(): rule if rule in APP_RULES else "private"
+                             for app, rule in data.items()}}
+
+
+def _custom(raw: str | None) -> dict[str, dict]:
+    try:
+        data = json.loads(raw or "{}")
+    except ValueError:
+        return {}
+    out = {}
+    for name, url in (data.items() if isinstance(data, dict) else ()):
+        name = str(name).strip().lower()
+        if re.fullmatch(r"[a-z][a-z0-9_]{1,39}", name) and name not in SPECS and str(url).startswith("https://"):
+            out[name] = {"label": name, "kind": "host", "base_url": str(url).strip(), "keys": [], "privacy": "unclear",
+                         "privacy_note": "Added by the owner. Terms not checked."}
+    return out
 
 
 def _limits(raw: str | None) -> dict[str, float]:

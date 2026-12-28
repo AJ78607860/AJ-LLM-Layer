@@ -94,6 +94,14 @@ class LLMClient:
         response.raise_for_status()
         return response.json()
 
+    def supermarket(self, **filters) -> dict:
+        """Models this app may choose, with price and privacy rating. Filters: search, provider, pool ("private" or
+        "all"), ready, max_input_price, sort ("name" or "price"), limit, offset."""
+        response = self._client.get(f"{self._url}/v1/supermarket", headers=self._headers, timeout=self._timeout,
+                                    params={k: v for k, v in filters.items() if v is not None})
+        response.raise_for_status()
+        return response.json()
+
     def chat(self, prompt: str, *, system: str | None = None, history: list[dict] | None = None,
              **options) -> CompletionResult:
         messages = [Message(**m) for m in (history or [])]

@@ -33,7 +33,7 @@ const monthOf = (ym) => MONTHS[Number(ym.slice(5, 7)) - 1];
 const count = (n, one, many) => num(n) + ' ' + (n === 1 ? one : many || one + 's');
 const inWords = (n) => ['no', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine'][n] || num(n);
 const familyName = (f) => plain(f);
-const provider = (p) => ({ openai: 'OpenAI', anthropic: 'Anthropic', xai: 'xAI' }[p] || plain(p));
+const provider = (p) => ({ openai: 'OpenAI', anthropic: 'Anthropic', xai: 'xAI', openrouter: 'OpenRouter', deepseek: 'DeepSeek', qwen: 'Alibaba Qwen', moonshot: 'Moonshot', zai: 'Z.ai', gemini: 'Google Gemini', bedrock: 'Amazon Bedrock', minimax: 'MiniMax' }[p] || plain(p));
 const unbroken = (id) => id.replace(/-/g, '\u2060-\u2060');
 const ENDED = { timeout: 'timed out', rate_limit: 'rate limited', unavailable: 'provider outage', quota: 'out of credit', auth: 'provider refused our key', refused: 'refused', bad_request: 'request not accepted', not_configured: 'no model available', internal: 'gateway fault' };
 const ended = (k) => ENDED[k] || plain(k).toLowerCase();
@@ -141,8 +141,8 @@ function viewModel(d, ui) {
   const runnerUp = (m) => cost(best) == null || cost(m) == null ? 'Passes, but ranked lower' : cost(m) < cost(best) ? 'Passes, but ranked lower on the rule in step 4'
     : `Passes, but costs ${cost(m) < cost(best) * 1.1 ? 'slightly more' : 'more'}` + (m.latency_p95_ms > best.latency_p95_ms ? ' and is slower' : ' per right answer');
   const reason = (m) => { const [k, v, more] = m.why.split(':'); return {
-    picked: ['sq', { proven: cheapest ? 'Picked: passes, and costs least per right answer' : 'Picked: passes, and best on the rule in step 4', explore: 'Picked: an unproven model, tried so the brain keeps learning', untested: 'Picked: nothing is proven yet, so the cheapest goes first', stronger_tier: 'Picked: a stronger model, after the others couldn’t answer', escalated: 'Picked: a stronger model, after a weaker answer failed a check', proven_poor: 'Picked as a last resort: nothing better was available' }[v] || 'Picked'],
-    proven: ['sq o', runnerUp(m)], untested: ['sq o', 'Not proven yet, so it waits behind proven models'], explore: ['sq o', 'Unproven: tried first, but it didn’t answer'], proven_poor: ['sq w', 'Below the bar: last resort'], stronger_tier: ['sq o', 'Backup only: a stronger' + (cost(m) > cost(best) ? ', dearer' : '') + ' tier'],
+    picked: ['sq', { proven: cheapest ? 'Picked: passes, and costs least per right answer' : 'Picked: passes, and best on the rule in step 4', explore: 'Picked: an unproven model, tried so the brain keeps learning', compare: 'Picked: its turn, while this platform compares models', untested: 'Picked: nothing is proven yet, so the cheapest goes first', stronger_tier: 'Picked: a stronger model, after the others couldn’t answer', escalated: 'Picked: a stronger model, after a weaker answer failed a check', proven_poor: 'Picked as a last resort: nothing better was available' }[v] || 'Picked'],
+    proven: ['sq o', runnerUp(m)], untested: ['sq o', 'Not proven yet, so it waits behind proven models'], explore: ['sq o', 'Unproven: tried first, but it didn’t answer'], compare: ['sq o', 'Its turn in the comparison, but it didn’t answer'], proven_poor: ['sq w', 'Below the bar: last resort'], stronger_tier: ['sq o', 'Backup only: a stronger' + (cost(m) > cost(best) ? ', dearer' : '') + ' tier'],
     weaker_tier: ['sq w', `Not considered: ${D.asked ? nameOf(D.app) + ' asked for' : 'this call needed'} ${D.tier}, not ${v}`], skipped: ['sq w', 'Ruled out: ' + (RULED[v] || (v === 'cooling_down' ? 'its provider is resting after ' + ended(more) : plain(v || '').toLowerCase()))] }[k] || ['sq o', plain(k)]; };
   /* one row for each reason; the rest are a tap away */
   const kinds = new Set(), firstOfEach = D ? D.models.filter((m) => { const k = m.why.split(':').slice(0, 2).join(':'); return !kinds.has(k) && kinds.add(k); }) : [];
