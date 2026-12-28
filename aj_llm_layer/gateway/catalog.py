@@ -34,6 +34,8 @@ class CatalogModel:
     long_output: float | None = None
     price_verified: bool = False
     price_checked: str = ""
+    joined: bool = False         # added by the daily read of a gateway's list (newcomers.py), not from catalog.json
+    private_host: bool = True    # False: no host that keeps nothing sells it, so only a non-personal call on all models may use it
 
     def cost(self, input_tokens: int, output_tokens: int, cached_tokens: int = 0) -> float:
         inp, cac, out = self.input, self.cached, self.output
@@ -85,9 +87,13 @@ def _parse(data: dict, disabled: set[str]) -> Catalog:
     return Catalog(version=str(data.get("version", "unversioned")), models=tuple(models))
 
 
+def disabled_models(env: dict[str, str]) -> set[str]:
+    return {m.strip() for m in (env.get("AJ_LLM_DISABLED_MODELS") or "").split(",") if m.strip()}
+
+
 def load_catalog(env: dict[str, str] | None = None) -> Catalog:
     env = dict(os.environ if env is None else env)
-    disabled = {m.strip() for m in (env.get("AJ_LLM_DISABLED_MODELS") or "").split(",") if m.strip()}
+    disabled = disabled_models(env)
     path = (env.get("AJ_LLM_CATALOG_PATH") or "").strip()
     if path:
         with open(path, encoding="utf-8") as fh:
