@@ -26,6 +26,7 @@ const small = (v) => v == null ? 'Unknown' : v >= .1 ? '$' + v.toFixed(2) : v >=
 const mill = (v) => v >= 1e6 ? (v / 1e6).toFixed(1) + 'M' : v >= 1e3 ? Math.round(v / 1e3) + 'k' : num(v);
 const pct = (v) => (v * 100).toFixed(1) + '%', pc = (v) => Math.round(v * 100) + '%';
 const secs = (ms) => ms == null ? 'Unknown' : (ms / 1000).toFixed(1) + ' s';
+const tiny = (ms) => ms == null ? 'Unknown' : ms < 10 ? ms.toFixed(1) + ' ms' : ms < 1000 ? Math.round(ms) + ' ms' : secs(ms);
 const p2 = (n) => String(n).padStart(2, '0');
 const clock = (ts) => { const d = new Date(ts * 1000); return p2(d.getUTCHours()) + ':' + p2(d.getUTCMinutes()); };
 const dayMonth = (ts) => { const d = new Date(ts * 1000); return d.getUTCDate() + ' ' + MONTHS[d.getUTCMonth()].slice(0, 3); };
@@ -33,7 +34,7 @@ const monthOf = (ym) => MONTHS[Number(ym.slice(5, 7)) - 1];
 const count = (n, one, many) => num(n) + ' ' + (n === 1 ? one : many || one + 's');
 const inWords = (n) => ['no', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine'][n] || num(n);
 const familyName = (f) => plain(f);
-const provider = (p) => ({ openai: 'OpenAI', anthropic: 'Anthropic', xai: 'xAI' }[p] || plain(p));
+const provider = (p) => ({ openai: 'OpenAI', anthropic: 'Anthropic', xai: 'xAI', openrouter: 'OpenRouter', deepseek: 'DeepSeek', qwen: 'Alibaba Qwen', moonshot: 'Moonshot', zai: 'Z.ai', gemini: 'Google Gemini', bedrock: 'Amazon Bedrock', minimax: 'MiniMax' }[p] || plain(p));
 const unbroken = (id) => id.replace(/-/g, '\u2060-\u2060');
 const ENDED = { timeout: 'timed out', rate_limit: 'rate limited', unavailable: 'provider outage', quota: 'out of credit', auth: 'provider refused our key', refused: 'refused', bad_request: 'request not accepted', not_configured: 'no model available', internal: 'gateway fault' };
 const ended = (k) => ENDED[k] || plain(k).toLowerCase();
@@ -94,6 +95,7 @@ function viewModel(d, ui) {
       return { t: s.pinned ? `Stop ${n} forcing one model` : s.suggested_tier !== s.asked_tier ? `Move ${n}’s ${fam} to the ${s.suggested_tier} tier` : `Move ${n}’s ${fam} to ${s.suggested}`,
         d: (s.pinned ? `It names ${s.model} for ${fam}. ` : '') + `${s.suggested} clears the same ${half && !quick ? '' : set.bar + ' '}bar ${quick ? 'and answers in less than half the time' : half ? 'at half the price' : `for ${pc(share)} of the cost`}.`, v: '−' + whole(s.saving) }; }
     if (s.kind === 'stop_forcing') return { t: `Stop ${n} forcing one model`, d: `It names ${s.model} on ${perDay(s.calls)} calls a day, so cheaper models are never tried. Saving unknown until ${set.samples} answers are graded.`, v: 'Unknown' };
+    if (s.kind === 'drop_tools') return { t: `Stop sending ${s.unused} of ${n}’s ${s.different} tools`, d: `No model used ${s.unused === 1 ? 'it' : 'them'} once on ${count(s.calls, 'call')} in 30 days. Without ${s.unused === 1 ? 'it' : 'them'}, each call is about ${num(s.tokens)} tokens lighter.`, v: 'Faster' };
     return { t: `Give ${n} a budget`, d: (d.plan.steps.filter((x) => x.kind === 'set_budget').length === 1 ? 'It is the only busy platform without one.' : 'It has none.') + ' This saves nothing by itself, but you’d be alerted.', v: 'Control' };
   };
   const moves = d.plan.steps.filter((s) => s.kind === 'move').length;
@@ -115,6 +117,10 @@ function viewModel(d, ui) {
       stats: a.calls ? [{ v: num(a.calls), l: 'calls today', c: 'inherit' }, { v: pct(err(a)), l: 'errors', c: e ? 'var(--warn)' : 'inherit' }, { v: secs(a.p50_ms), l: 'p50 latency', c: 'inherit' }, { v: secs(a.p95_ms), l: 'p95 latency', c: 'inherit' }, { v: a.quality == null ? 'Unknown' : pc(a.quality), l: 'right answers', c: 'inherit' }, { v: small(a.cost_per_correct), l: 'per right answer', c: 'inherit' }]
         : [{ v: '0', l: 'calls today', c: 'inherit' }, { v: 'Unknown', l: 'errors and latency', c: 'inherit' }],
       out: [{ l: 'Answered first time', v: num(answered - a.fallback), sq: 'sq' }, { l: 'Answered by a fallback', v: num(a.fallback), sq: 'sq' }, ...Object.entries(a.errors).map(([k, n]) => ({ l: 'Failed: ' + ended(k), v: num(n), sq: e ? 'sq w' : 'sq o' })), ...(a.stopped ? [{ l: 'Stopped by the platform', v: num(a.stopped), sq: 'sq o' }] : [])],
+      tools: !a.tools ? [{ l: 'Tools sent with each call', v: 'None' }] : [{ l: 'Tools sent with each call', v: String(Math.round(a.tools.per_call)) }, { l: 'Tokens they add to each call', v: num(a.tools.tokens_per_call) }, { l: 'Never used in 30 days', v: `${a.tools.unused.length} of ${a.tools.different}` }],
+      own: a.own_p50_ms == null ? [] : [{ l: 'Delay added by AJ-LLM', v: tiny(a.own_p50_ms) }, { l: 'Slowest 1 in 20', v: tiny(a.own_p95_ms) }],
+      dropTools: !!(a.tools && a.tools.unused.length), dropText: a.tools && a.tools.unused.length ? `${nameOf(a.id)} can stop sending: ${a.tools.unused.slice(0, 6).join(', ')}${a.tools.unused.length > 6 ? ` and ${count(a.tools.unused.length - 6, 'other')}` : ''}.` + (a.tools.unused_usd >= 1 ? ` They cost up to ${whole(a.tools.unused_usd)} in 30 days.` : '') : '',
+      toolPanel: 'panel' + (a.tools && a.tools.unused.length ? ' warm' : ''),
       tip: tip ? tip.title : not ? not.t.replace(/\.$/, ': ') + not.d.charAt(0).toLowerCase() + not.d.slice(1) : 'Nothing to change. No cheaper model is proven for its work.' };
   })();
 
@@ -141,9 +147,9 @@ function viewModel(d, ui) {
   const runnerUp = (m) => cost(best) == null || cost(m) == null ? 'Passes, but ranked lower' : cost(m) < cost(best) ? 'Passes, but ranked lower on the rule in step 4'
     : `Passes, but costs ${cost(m) < cost(best) * 1.1 ? 'slightly more' : 'more'}` + (m.latency_p95_ms > best.latency_p95_ms ? ' and is slower' : ' per right answer');
   const reason = (m) => { const [k, v, more] = m.why.split(':'); return {
-    picked: ['sq', { proven: cheapest ? 'Picked: passes, and costs least per right answer' : 'Picked: passes, and best on the rule in step 4', explore: 'Picked: an unproven model, tried so the brain keeps learning', untested: 'Picked: nothing is proven yet, so the cheapest goes first', stronger_tier: 'Picked: a stronger model, after the others couldn’t answer', escalated: 'Picked: a stronger model, after a weaker answer failed a check', proven_poor: 'Picked as a last resort: nothing better was available' }[v] || 'Picked'],
-    proven: ['sq o', runnerUp(m)], untested: ['sq o', 'Not proven yet, so it waits behind proven models'], explore: ['sq o', 'Unproven: tried first, but it didn’t answer'], proven_poor: ['sq w', 'Below the bar: last resort'], stronger_tier: ['sq o', 'Backup only: a stronger' + (cost(m) > cost(best) ? ', dearer' : '') + ' tier'],
-    weaker_tier: ['sq w', `Not considered: ${D.asked ? nameOf(D.app) + ' asked for' : 'this call needed'} ${D.tier}, not ${v}`], skipped: ['sq w', 'Ruled out: ' + (RULED[v] || (v === 'cooling_down' ? 'its provider is resting after ' + ended(more) : plain(v || '').toLowerCase()))] }[k] || ['sq o', plain(k)]; };
+    picked: ['sq', { proven: cheapest ? 'Picked: passes, and costs least per right answer' : 'Picked: passes, and best on the rule in step 4', explore: 'Picked: an unproven model, tried so the brain keeps learning', compare: 'Picked: its turn, while this platform compares models', untested: 'Picked: nothing is proven yet, so the cheapest goes first', stronger_tier: 'Picked: a stronger model, after the others couldn’t answer', escalated: 'Picked: a stronger model, after a weaker answer failed a check', proven_poor: 'Picked as a last resort: nothing better was available' }[v] || 'Picked'],
+    proven: ['sq o', runnerUp(m)], untested: ['sq o', 'Not proven yet, so it waits behind proven models'], explore: ['sq o', 'Unproven: tried first, but it didn’t answer'], compare: ['sq o', 'Its turn in the comparison, but it didn’t answer'], proven_poor: ['sq w', 'Below the bar: last resort'], stronger_tier: ['sq o', 'Backup only: a stronger' + (cost(m) > cost(best) ? ', dearer' : '') + ' tier'],
+    weaker_tier: ['sq w', `Not considered: ${D.asked ? nameOf(D.app) + ' asked for' : 'this call needed'} ${D.tier}, not ${v}`], resting: ['sq w', 'Resting after failing three times in a row'], skipped: ['sq w', 'Ruled out: ' + (RULED[v] || (v === 'cooling_down' ? 'its provider is resting after ' + ended(more) : plain(v || '').toLowerCase()))] }[k] || ['sq o', plain(k)]; };
   /* one row for each reason; the rest are a tap away */
   const kinds = new Set(), firstOfEach = D ? D.models.filter((m) => { const k = m.why.split(':').slice(0, 2).join(':'); return !kinds.has(k) && kinds.add(k); }) : [];
   const whyRows = D ? (all4 ? D.models : firstOfEach).map((m) => { const [s, t] = reason(m); return { id: m.model, sq: s, t, lb: m.accuracy_lower_bound == null ? '–' : pc(m.accuracy_lower_bound), cpc: small(m.cost_per_correct_usd), p95: secs(m.latency_p95_ms) }; }) : [];
@@ -156,10 +162,12 @@ function viewModel(d, ui) {
     lb: m.accuracy_lower_bound == null ? '–' : pc(m.accuracy_lower_bound), graded: num(m.graded), cpc: small(m.cost_per_correct_usd), p95: secs(m.latency_p95_ms), fail: m.failure_rate == null ? 'Unknown' : pct(m.failure_rate), pick: m.picked_share == null ? '–' : pc(m.picked_share), track: 'flex:0 1 116px;min-width:70px', fill: meter(m.accuracy_lower_bound, m.state === 'poor').fill + (m.state === 'learning' ? ';opacity:.45' : '') }));
   const seen = d.learned.months.filter((m) => m.cost_per_correct != null), ends = (m) => m ? monthOf(m.month).slice(0, 3) + ' ' + small(m.cost_per_correct) : '';
   const LEARNED = { proven: (e) => `${e.model} passed ${set.samples} graded answers and ${e.best ? 'became best value' : `cleared the ${set.bar} bar`}.`, poor: (e) => `${e.model} fell below the ${set.bar} bar and moved to last resort.`, best: (e) => `${e.model} overtook ${e.over} on cost per right answer.` };
-  const events = d.learned.events.slice(0, 5).map((e) => ({ d: dayMonth(e.at), t: familyName(e.family) + ': ' + LEARNED[e.kind](e) }));
+  const events = d.learned.events.slice(0, 5).map((e) => ({ d: dayMonth(e.at), t: familyName(e.family) + ': ' + LEARNED[e.kind](e) + (e.self_tests ? ` ${num(e.self_tests)} of ${num(e.graded)} were its own tests.` : '') }));
   const learn = { chart: { points: seen.length ? seen.map((m) => m.cost_per_correct) : [0], colour: light ? '#137A4C' : '#3ECF8E' }, label: seen.length ? `Cost per right answer, ${ends(seen[0])} to ${ends(seen[seen.length - 1])}` : 'Not enough graded answers yet', from: seen.length ? ends(seen[0]) : 'Not enough graded answers yet', to: seen.length > 1 ? ends(seen[seen.length - 1]) : '',
     items: events.length ? events : [{ d: '', t: 'Nothing yet. Changes appear here as answers are graded.' }] };
   const graded = Object.values(d.families).reduce((s, f) => s + f.reduce((q, m) => q + m.graded, 0), 0);
+
+  const B = d.brain, mind = [{ l: 'Questions it asked models today', v: num(B.tests_today) }, { l: 'Spent on that today', v: `${small(B.spend_today)} of ${small(B.cap)}` }, { l: 'Companies answering', v: B.checked ? `${B.answering} of ${B.checked}` : 'Not checked yet' }, { l: 'Last checked', v: B.last_check ? when(B.last_check) : 'Never' }, { l: 'Prices last read', v: B.prices_at ? when(B.prices_at) : 'Never' }];
 
   /* budgets */
   /* over budget first, then close to it, then the biggest spenders */
@@ -193,7 +201,7 @@ function viewModel(d, ui) {
   const sb = SUB[view] || SUB.brain, isBrain = view === 'brain' || view === 'choose', is = {};
   ['platforms', 'platform', 'compare', 'models', 'choose', 'brain', 'efficiency', 'keys', 'budgets'].forEach((v) => { is[v] = v === view; });
 
-  return { set, go, tags, cards, p, all, side, plan, moreSavings: d.plan.steps.length > 4 || findings.length > 2 || nots.length > 2, savingsText: all4 ? 'Show fewer' : 'Show all', flipSavings: flipAll('efficiency'), models, tops, how, steps, dec, why: whyRows, learn, isBrain, board, findings: all4 ? findings : findings.slice(0, 2), nots: all4 ? nots : nots.slice(0, 2), hasNots: nots.length > 0, orbApps, is, isSub: !!SUB[view], calm, alerts: alerts.length ? alerts : [{ lg: HIDE, when: '', t: 'No alerts this month.' }],
+  return { set, go, tags, cards, p, all, side, plan, moreSavings: d.plan.steps.length > 4 || findings.length > 2 || nots.length > 2, savingsText: all4 ? 'Show fewer' : 'Show all', flipSavings: flipAll('efficiency'), models, tops, how, steps, dec, why: whyRows, learn, mind, isBrain, board, findings: all4 ? findings : findings.slice(0, 2), nots: all4 ? nots : nots.slice(0, 2), hasNots: nots.length > 0, orbApps, is, isSub: !!SUB[view], calm, alerts: alerts.length ? alerts : [{ lg: HIDE, when: '', t: 'No alerts this month.' }],
     nowHour: (now % 86400) / 3600, orbLabel: `${count(apps.length, 'glass lobe')}, one for each platform, turning slowly inside a 24-hour ring. A bigger lobe has made more calls today. Amber means errors or overspend.`,
     core: { v: view === 'platform' ? p.today : money(T.spend_today), l: 'today' }, sw: { c: view === 'choose' ? 'on' : '', b: view === 'brain' ? 'on' : '' }, flip: ui.flip, signOut: ui.signOut, flipLabel: light ? 'Switch to dark' : 'Switch to light',
     updated: (ui.stale ? 'Can’t refresh, from ' : 'Updated ') + clock(now), status: { text: silent.length ? nameOf(silent[0].id) + ' isn’t getting answers' : !T.calls ? 'No calls yet today' : calm ? 'All quiet' : 'All platforms answering', more: calm ? 'nothing needs you' : count(N, 'thing needs a look', 'things need a look'), moreCls: calm ? 'dim' : 'amber' },

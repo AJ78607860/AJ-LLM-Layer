@@ -1,11 +1,12 @@
-# LLM Layer execution gateway (v0.6)
+# LLM Layer execution gateway (v0.8)
 
 One place every AJ app sends its model calls: AJ Assistant, Calibre and anything built later.
 Apps never hold provider keys or vendor SDKs. They call the Layer, and the Layer:
 
 1. **picks the right model for the job** from every provider it has a key for. It goes by evidence of correct answers and by price. No provider is preferred by name.
 2. **avoids providers with no credit** and falls back when a call fails.
-3. **learns which model is best** for each kind of task from graded answers.
+3. **learns which model is best** for each kind of task, from graded answers and from its own tests.
+4. **stays out of the way.** It adds no tools and no instructions of its own, apart from asking for JSON when the app does, and about a millisecond to a call.
 
 Logs and stored evidence contain metadata only. Prompts, replies and keys are never kept.
 
@@ -77,11 +78,56 @@ For each request, the app gives the kind of task (`task_family`, e.g. `conversat
 3. **Untested models next, cheapest first.** These are models without enough evidence yet. About 5% of traffic (`AJ_LLM_EXPLORE_RATE`) tries an untested model first, so evidence keeps building.
 4. **Proven-poor models last.** These have enough evidence and fall below the bar.
 
-After that come **stronger tiers as backup**, never weaker ones.
+After that come **stronger tiers as backup**, never weaker ones. A model that failed three times in a row (timeouts, outages, unknown model) goes to the very end for 10 min, then 30 min, 2 h and 6 h. One answer clears it.
 
 The gateway tries the list in order. If a model fails in a way another model could fix (out of credit, rate limit, bad key, outage, unknown model), it moves to the next one. Bad requests and content refusals come back straight away.
 
 High-stakes task families (`financial_analysis`) never get promoted on evidence. The engine keeps them for restricted, owner-approved models (roadmap decision D3). Until that exists they use the untested order.
+
+## Every model on the market (v0.7)
+
+The Layer can call 47 companies: the makers (OpenAI, Anthropic, Google, DeepSeek, Alibaba, Moonshot, Z.ai and others), hosts that run open models, and gateways such as OpenRouter that resell hundreds of models on one key. A company loads once its key is set. [`providers.json`](../aj_llm_layer/gateway/providers.json) holds each one's address, key names, API differences and data-privacy rating.
+
+**Two shelves.**
+- **Picked by the Layer:** the models in `catalog.json`. They have a tier and compete on evidence and price.
+- **Asked for by name:** everything else. Send `"providers": ["openrouter"], "model": "z-ai/glm-5.4"`.
+
+**Privacy ratings** belong to the company running the model, not to the model. Each has a reason, a source and the date it was checked.
+
+| Rating | Meaning | Counts as private |
+|---|---|---|
+| `private` | Published terms say it doesn't train on what is sent | yes |
+| `routed` | A gateway. The Layer tells it to use only hosts that keep nothing and don't train | yes |
+| `setting` | Private once training is switched off, or billing is switched on | once the owner confirms it in `AJ_LLM_PRIVATE_PROVIDERS` |
+| `unclear` | Terms are vague, or not checked yet | no |
+| `weak` | May train on what is sent, or use it to improve services | no |
+
+"Private" isn't the same as "keeps nothing": some keep prompts for up to 30 days to check for abuse. See `keeps_data` for each company. A model sold cheaply in return for training on prompts (Meta's `-contributor` models) never counts as private.
+
+**Which models an app may use** (`AJ_LLM_APP_MODELS`):
+
+| Rule | Meaning |
+|---|---|
+| `private` | Only companies rated private. Any app not listed gets this |
+| `all` | Every company |
+| `compare` | Every company, and untested models take turns, so the Layer learns which are good |
+
+Built in: `quadrahelm`, `quadrahelm_qa` and `qa` (its code review) compare, `aj_assistant` uses all. Caliber (`calibre`) is on private like every other app. App names are those in `AJ_LLM_GATEWAY_KEYS`.
+
+- **A user's choice.** A call can send `"model_pool": "private"` or `"all"` (on `/v1/responses`, the header `X-AJ-Model-Pool`). It can narrow the app's rule, never widen it: "all" from Caliber still means private. The reply's `understanding.model_pool` says what was used.
+- **Data approvals still apply on top.** Personal data goes only to `AJ_LLM_PERSONAL_DATA_PROVIDERS` and private code only to `AJ_LLM_CODE_PROVIDERS`, whatever the rule. A call that doesn't state its `data_class` counts as personal, so an app comparing models must send `"data_class": "non_personal"` where that is true.
+- **New companies don't take over existing traffic.** For an app on private models the Layer picks from OpenAI and Anthropic by itself. Others are used when a call names them, or once they are added to `AJ_LLM_AUTO_PROVIDERS`.
+- **Comparing costs turns, not time.** Each untested model in the tier gets `AJ_LLM_MIN_SAMPLES` turns per kind of task, then normal ranking resumes. Speed, failures and cost are measured by themselves. Whether an answer was right needs `POST /v1/feedback`.
+
+**The list:** `GET /v1/supermarket` (or `LLMClient.supermarket(...)`) returns the models the calling app may choose, with price, context, tier and whether the key is set, and each company's rating with its source. Filters: `search`, `provider`, `pool`, `ready`, `max_input_price`, `sort` (`name` or `price`), `limit`, `offset`. For companies with a key it reads their own live list, at most every 6 hours, so a new model appears without a release. For the rest it uses `market.json`, a snapshot of LiteLLM's open price list, rebuilt with `scripts/build_market.py`.
+
+**OpenRouter.** Every call sends `provider: {"zdr": true, "data_collection": "deny"}`, unless the app's rule and the call both allow all models and the data is non-personal. On the private pool the list leaves out models that no zero-retention host sells. Costs are what OpenRouter reports for each call.
+
+**Good to know**
+- The same open model at two hosts keeps two records, named `host/model`.
+- Reasoning a host leaves in the answer as `<think>` text is removed.
+- `/v1/responses` still uses only OpenAI and Anthropic.
+- Another service with an OpenAI-compatible API: `AJ_LLM_CUSTOM_PROVIDERS={"name": "https://host/v1"}` and `AJ_LLM_<NAME>_API_KEY`. It is rated unclear until confirmed.
 
 ## How it learns which model is best
 
@@ -90,7 +136,34 @@ High-stakes task families (`financial_analysis`) never get promoted on evidence.
 - **Objective checks grade automatically.** If an answer was asked for as JSON and isn't valid JSON, it is graded wrong.
 - **`GET /v1/models?task_family=coding`** is the leaderboard. For each model it shows price, calls, graded answers, accuracy and its lower bound, failure rate, p95 latency and cost per correct answer.
 
+- **It tests models itself (v0.8).** See the next section. Self-tests count until a model has 30 real grades for that kind of task. After that only real grades do.
+- **Recent results win.** Past 200 grades only the latest 200 count, so a model that gets worse is noticed.
+
 Grades should come from checks that are independent of the model being graded (roadmap rule 4). The engine won't promote a model until there are enough of them.
+
+## What the brain does by itself (v0.8)
+
+One background thread (`brain.py`) wakes every 5 minutes. No call ever waits for it.
+
+| Job | How often | Cost |
+|---|---|---|
+| **Prices:** reads LiteLLM's open price list and companies' live lists. Corrects any catalogue price nobody has checked by hand, and OpenRouter's own. A hand-checked price, or a change of more than four times, is only reported in the log | daily | free |
+| **Checks:** asks every connected company for one word, so an outage, an empty balance or a refused key is known early, and a topped-up company is back within the hour | hourly | paid |
+| **Self-tests:** asks the models it knows least about a question it can mark itself, then re-ranks | up to 5 every 5 minutes | paid |
+| **Alerts:** posts `{"text": ...}` to `AJ_LLM_ALERT_URL`: a budget or limit at 80% and 100%, no credit, a refused key, more errors than usual, an outage, history storage down. Each is sent once | as they happen | free |
+
+- **One cap covers everything paid:** `AJ_LLM_BRAIN_USD_PER_DAY`, default $0.50 (about $15 a month at most). `0` switches paid work off. The cost also counts towards each company's spend limit.
+- **What it can test:** mathematics, reasoning, reading code, extraction and structured data. Questions are generated by `practice.py`, which also works out the answer. No platform's data is used and nothing a model writes is run. Kinds of task your platforms really send go first. Each model gets 30 questions per kind, then one every 3 days.
+- **What it can't test:** conversation, writing, translation, research and anything else with no single right answer. Those still need grades from the platforms. High-stakes work is left out.
+- **What it can't change:** privacy rules, data approvals, spend limits and the quality bar. Each change in ranking is recorded with its evidence and shown on the dashboard. To overrule it, use `AJ_LLM_DISABLED_MODELS`.
+- **Self-tests are narrow.** A model good at made-up sums isn't proven on your work, which is why real grades replace them.
+
+## Speed, and the tools platforms send (v0.8)
+
+- **Storage is never waited for.** Evidence and health are remembered for 5 seconds and refreshed in the background; writes are queued. Other replicas' news can be a few seconds late. If a replica is killed, writes still in its queue are lost.
+- **The Layer's own delay is measured on every call:** total time inside the gateway, less the wait for the provider. The dashboard shows a typical call and the slowest 1 in 20 for each platform. It doesn't include the network between the platform and the Layer.
+- **Tools are counted, never touched.** The Layer passes on exactly the tools a platform sends. For each platform the dashboard shows how many go with each call, about how many tokens they take, and which no model asked for in 30 days (at least 30 calls), and suggests dropping those. Only names, sizes and counts are kept.
+- **A platform can trim its own list:** `GET /v1/tools/review` (or `LLMClient.tool_review()`) returns its `unused` tools. Keep any that are rare but needed.
 
 ## Avoiding providers with no credit
 
@@ -102,7 +175,7 @@ OpenAI and Anthropic don't offer an API to read a prepaid balance, so the Layer 
    - After each bench expires, one real call checks whether credit is back. A success clears the bench.
    - A bad key benches the same way. Rate limits bench for 20 s only.
    - Outages and timeouts don't bench. The gateway retries, then falls back.
-2. **Proactive spend limit (optional).** Set `AJ_LLM_SPEND_LIMITS` a little under your prepaid balance for each provider. Spend is counted from token usage at catalogue prices. Once a provider reaches its limit for the month, it is skipped before it runs dry.
+2. **Proactive spend limit (optional).** Set `AJ_LLM_SPEND_LIMITS` a little under your prepaid balance for each provider. Spend is counted from token usage at catalogue prices. Once a provider reaches its limit for the month, it is skipped before it runs dry. A limit set on the company's own account works too: when the company says it is reached, the call goes to the next allowed company and the full one is rested.
 3. **Shared state.** With `AJ_LLM_STATE_REDIS_URL` set, every worker and replica sees the same benches, spend and evidence. Without it, each process tracks its own. If Redis goes down, the gateway falls back to memory and never blocks a reply.
 4. **Topped up?** `POST /v1/admin/providers/<name>/reset` with the admin key (`AJ_LLM_ADMIN_KEY`) puts the provider back in use immediately.
 
@@ -122,12 +195,14 @@ llm.feedback(reply.call_id, correct=True)   # when the app knows the answer was 
 ```
 POST /v1/complete      {"messages":[...], "system":"...", "task_family":"writing", "tier":"fast",
                         "data_class":"personal", "max_tokens":1024, "json_mode":false,
-                        "strategy": optional, "providers": optional narrowing, "model": optional pin}
+                        "strategy": optional, "providers": optional narrowing, "model": optional pin,
+                        "model_pool": optional "private" or "all"}
   → 200 {"text","provider","model","selection","call_id","usage","cost_usd","latency_ms",
          "fallback_used","attempts"}
   → 503 {"error":"quota","attempts":[...]}   (also 400/422/429/502/504 by failure kind)
 POST /v1/feedback      {"call_id","correct"}
 GET  /v1/models        leaderboard
+GET  /v1/supermarket   every model this app may choose, with price and privacy rating
 GET  /v1/status        per provider: key present, approval, available, bench, spend
 ```
 
@@ -182,6 +257,7 @@ takes over mid-answer. An invalid request or bad key gets the usual JSON error b
 - **Brain:** how many calls were chosen on evidence, were trying an untested model, or were forced; one real decision explained; the leaderboard per task family; and what changed as grades came in.
 - **Savings:** where the same work would cost less at the same quality, with the evidence, and a plan.
 - **Keys:** active keys, skipped entries and why, last call, failed sign-ins.
+- **Tools and delay**, on each platform's page: tools sent, tools never used, and the delay the Layer adds.
 - **Budgets:** spend against app budgets and provider limits, and the day each passed 80% and 100%.
 
 It is read-only. Nothing on it can change a key, a budget or routing.
@@ -219,7 +295,7 @@ GET /v1/admin/usage/calls?limit=100&app=calibre one row per call, last 7 days
 AJ approved OpenAI, Anthropic and xAI for private source code on 27 December 2026. Personal data keeps its own rule.
 
 - **Private code is its own data class.** An app sends `data_class: "code"`, and only providers in `AJ_LLM_CODE_PROVIDERS` may see it. Approval for code never counts as approval for personal data.
-- **xAI is used only when a request names it** in `providers`. The Layer never picks it, falls back to it or suggests moving an app to it. Adding the key changes nothing for existing apps.
+- **For an app on private models, xAI is used only when a request names it** in `providers`. The Layer never picks it, falls back to it or suggests moving such an app to it. An app on all models can be sent there, within the data approvals above.
 - **Reasoning tokens count as output.** xAI bills them, and `max_tokens` limits only the visible answer, so a call can cost more than its `max_tokens` suggests. Set `effort` to keep that down.
 - **Retention:** by default xAI keeps API requests and responses for 30 days and doesn't train on them ([xAI's security FAQ](https://docs.x.ai/developers/faq/security)). A team administrator can turn on Zero Data Retention in xAI's console.
 - `/v1/responses` doesn't use xAI.
@@ -231,6 +307,12 @@ AJ approved OpenAI, Anthropic and xAI for private source code on 27 December 202
 | `AJ_LLM_GATEWAY_ENABLED` | Turns on `/v1/*` (404 otherwise) | off |
 | `AJ_LLM_GATEWAY_KEYS` | Per-app keys `aj_assistant:<key>,calibre:<key>` (32+ chars each). A malformed entry is skipped, with the reason in the log and on the dashboard (never any part of a key); the other apps keep working | no valid entry → 503 |
 | `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `XAI_API_KEY` | Provider keys | none → provider skipped |
+| `OPENROUTER_API_KEY`, `DEEPSEEK_API_KEY`, `DASHSCOPE_API_KEY`, `MOONSHOT_API_KEY`, `ZAI_API_KEY`, ... | Any other company in `providers.json` (`keys`) | not loaded |
+| `AJ_LLM_<PROVIDER>_BASE_URL` | A company's address. Needed for Azure, Amazon Bedrock, Cloudflare and Databricks, where it is your own (`base_url_example`) | from `providers.json` |
+| `AJ_LLM_APP_MODELS` | `{"calibre":"private","quadrahelm":"compare"}`: which models each app may use. Added to the built-in rules; unreadable → every app on private | built-in rules above |
+| `AJ_LLM_AUTO_PROVIDERS` | Companies the Layer may pick by itself for an app on private models | `openai,anthropic` |
+| `AJ_LLM_PRIVATE_PROVIDERS` | Companies you confirm as private, such as `mistral` once its training switch is off | none |
+| `AJ_LLM_CUSTOM_PROVIDERS` | `{"name":"https://host/v1"}`: other OpenAI-compatible services | none |
 | `AJ_LLM_SELECTION` | `routed` (evidence and price) or `ordered` (fixed provider order) | `routed` |
 | `AJ_LLM_STRATEGY` | `cost_efficient`, `quality_first`, `balanced`, `latency_sensitive` | `cost_efficient` |
 | `AJ_LLM_MIN_QUALITY` / `AJ_LLM_MIN_SAMPLES` | Accuracy bar (lower bound) and graded answers needed | 0.8 / 30 |
@@ -240,15 +322,19 @@ AJ approved OpenAI, Anthropic and xAI for private source code on 27 December 202
 | `AJ_LLM_CODE_PROVIDERS` | Providers approved for private source code (`data_class: "code"`). Separate from personal data | same as `AJ_LLM_PERSONAL_DATA_PROVIDERS` |
 | `AJ_LLM_SPEND_LIMITS` | `{"openai":20,"anthropic":50}` USD per month | no limit |
 | `AJ_LLM_APP_BUDGETS` | `{"aj_assistant":320,"calibre":420}` USD per month for each app. Raises an alert on the dashboard; never blocks a call | no budgets |
+| `AJ_LLM_BRAIN_USD_PER_DAY` | Most the brain may spend a day on checks and self-tests. 0 switches them off | 0.50 |
+| `AJ_LLM_ALERT_URL` | https webhook for alerts, Slack-compatible | no alerts |
 | `AJ_LLM_STATE_REDIS_URL` | Share credit, health, evidence and usage history across replicas and restarts | in-memory |
 | `AJ_LLM_ADMIN_KEY` | Owner key for the dashboard, its endpoints and the reset endpoint (32+ chars) | all of them off (503) |
-| `AJ_LLM_PROVIDER_ORDER`, `AJ_LLM_<PROVIDER>_MODEL_<TIER>` | `ordered` mode only | `openai,anthropic,xai` |
+| `AJ_LLM_PROVIDER_ORDER` | Loads only these companies, in this order for `ordered` mode | every company with a key |
+| `AJ_LLM_<PROVIDER>_MODEL_<TIER>` | `ordered` mode only | cheapest in the tier |
 
 Generate a key: `python -c "import secrets; print(secrets.token_urlsafe(48))"`.
 
 **The catalogue needs care.**
 - Anthropic prices were checked against Anthropic's pricing page on 2026-11-25.
-- OpenAI model IDs (`gpt-6.1-terra`, `gpt-6.2-sol`, `gpt-6.2-astra`) and the standard-tier price for `gpt-6.1-terra` are marked `price_verified: false`. Confirm them (roadmap D4) before relying on OpenAI cost ranking.
+- `gpt-6.1-terra` was corrected to $1/$5 on 2026-12-28. OpenAI model IDs (`gpt-6.1-terra`, `gpt-6.2-sol`, `gpt-6.2-astra`) are marked `price_verified: false`. Confirm them (roadmap D4) before relying on OpenAI cost ranking.
+- OpenRouter prices were read from its live list on 2026-12-28. Other prices added that day come from the LiteLLM list and are marked `price_verified: false`, except DeepSeek's.
 - An unknown model ID doesn't break anything. The gateway falls through to the next model.
 
 ## Going live (each step needs owner approval)
@@ -268,4 +354,4 @@ Generate a key: `python -c "import secrets; print(secrets.token_urlsafe(48))"`.
 - Streaming and tool calling on `/v1/responses` (they are on `/v1/complete` since v0.6).
 - Images and audio.
 - Budgets that block calls (CostOS). `AJ_LLM_APP_BUDGETS` only raises alerts.
-- An offline evaluation runner that grades every catalogue model on fixed test questions, so the leaderboard fills without waiting for live traffic.
+- Reusing answers to repeated prompts. It would mean keeping replies, which the Layer never does.

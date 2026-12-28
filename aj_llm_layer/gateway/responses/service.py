@@ -63,6 +63,14 @@ def _bad(message: str, param: str | None = None, code: str | None = None) -> Res
     return ResponsesError(400, message, "invalid_request_error", code, param)
 
 
+def _tool_name(item: dict, ending: str = "") -> str:
+    """A function's own name; a hosted tool goes by its type, whatever its version."""
+    if item.get("name"):
+        return str(item["name"])
+    kind = str(item.get("type") or "unknown").removesuffix(ending)
+    return "web_search" if kind.startswith("web_search") else kind
+
+
 class ResponsesService:
     def __init__(self, gateway, store: ResponseStore | None = None, *, retry_delay: float | None = None):
         self.gw = gateway
@@ -70,7 +78,8 @@ class ResponsesService:
         self._retry_delay = gateway._retry_delay if retry_delay is None else retry_delay
 
     # -- request -> routing view ----------------------------------------------
-    def _routing_request(self, body: dict, convo: Conversation, data_class: str) -> CompletionRequest:
+    def _routing_request(self, body: dict, convo: Conversation, data_class: str,
+                         model_pool: str | None = None) -> CompletionRequest:
         latest = convo.latest_user_text() or "(continue the task)"
         history = convo.text_for_routing()
         messages = [Message(role="user", content=latest[:390_000])]
@@ -82,12 +91,13 @@ class ResponsesService:
         max_out = body.get("max_output_tokens")
         return CompletionRequest(
             messages=tuple(messages), system=(body.get("instructions") or None) and str(body["instructions"])[:390_000],
-            tier=hinted.tier if hinted else "auto", data_class=data_class,
+            tier=hinted.tier if hinted else "auto", data_class=data_class, model_pool=model_pool,
             max_tokens=max(1, min(int(max_out), 64_000)) if isinstance(max_out, int) else 4096,
             json_mode=wants_json(body.get("text")))
 
     # -- main ------------------------------------------------------------------
-    def respond(self, body: dict, *, app: str, data_class: str = "personal") -> dict:
+    def respond(self, body: dict, *, app: str, data_class: str = "personal", model_pool: str | None = None) -> dict:
+        began = time.monotonic()
         if not isinstance(body, dict):
             raise _bad("request body must be a JSON object")
         if body.get("stream"):
@@ -116,12 +126,13 @@ class ResponsesService:
             raise _bad("tools must be a list", "tools")
         instructions = body.get("instructions")
 
-        request, understanding = self.gw.resolve(self._routing_request(body, convo, data_class))
-        candidates, attempts, _ = self.gw._candidates(request)
+        request, understanding = self.gw.resolve(self._routing_request(body, convo, data_class, model_pool), app)
+        candidates, attempts, _ = self.gw._candidates(request, app)
         if previous is not None:   # keep a tool loop on the model that started it, when it's still usable
             sticky = [c for c in candidates if (c.provider, c.model) == (previous.provider, previous.model)]
             candidates = sticky + [c for c in candidates if c not in sticky]
-        run = Run(app, request, candidates, tuple(attempts), understanding["tier_source"] == "app")
+        run = Run(app, request, candidates, tuple(attempts), understanding["tier_source"] == "app", started=began,
+                  tools=tuple((_tool_name(t), t) for t in tools if isinstance(t, dict)))
 
         started = time.monotonic()
         try:
@@ -160,10 +171,12 @@ class ResponsesService:
                     raw = self.gw._providers[name].post(path, payload, timeout=timeout)
                     output, usage, status = parse(raw)
                 except ProviderError as exc:
+                    run.waited += time.monotonic() - t0
                     ms = int((time.monotonic() - t0) * 1000)
                     attempts.append(Attempt(provider=name, model=model, outcome=exc.kind.value, latency_ms=ms))
                     last = exc
                     self.gw.health.record_failure(name, exc.kind)
+                    self.gw.health.note(name, model, exc.kind)
                     if exc.kind not in (ErrorKind.BAD_REQUEST, ErrorKind.REFUSED):
                         self.gw.ledger.record_attempt(request.task_family, model, ok=False,
                                                       timeout=exc.kind is ErrorKind.TIMEOUT, latency_ms=ms,
@@ -173,11 +186,13 @@ class ResponsesService:
                             time.sleep(self._retry_delay)
                         continue
                     break
+                run.waited += time.monotonic() - t0
                 ms = int((time.monotonic() - t0) * 1000)
                 attempts.append(Attempt(provider=name, model=model, outcome="ok", latency_ms=ms))
                 cost = self.gw._cost(model, Usage(**usage))
                 run.billed.append(Billed(name, model, usage["input_tokens"], usage["output_tokens"], cost))
                 self.gw.health.record_success(name, cost)
+                self.gw.health.note(name, model, None)
                 self.gw.ledger.record_attempt(request.task_family, model, ok=True, timeout=False,
                                               latency_ms=ms, cost_usd=cost)
                 call_id = self.gw.ledger.new_call(family=request.task_family, model=model, provider=name, app=app)
@@ -196,7 +211,9 @@ class ResponsesService:
                          sum(1 for i in output if i.get("type") == "function_call"), previous is not None, fallback,
                          ",".join(f"{a.provider}/{a.model}:{a.outcome}" for a in attempts))
                 self.gw.count(run, attempts, provider=name, model=model, selection=cand.selection, fallback=fallback,
-                              latency_ms=int((time.monotonic() - started) * 1000), call_id=call_id)
+                              latency_ms=int((time.monotonic() - started) * 1000), call_id=call_id,
+                              tools_used=tuple(_tool_name(i, "_call") for i in output
+                                               if i.get("type") in ("function_call", "web_search_call")))
                 return {
                     "id": response_id, "object": "response", "created_at": int(time.time()), "status": status,
                     "model": model, "output": output, "output_text": text,

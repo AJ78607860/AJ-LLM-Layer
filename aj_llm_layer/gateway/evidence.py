@@ -28,6 +28,9 @@ from .health import Store
 
 LATENCY_WINDOW = 500
 CALL_TTL = 7 * 86400
+ENOUGH_REAL = 30     # graded real calls after which self-tests (practice.py) stop counting
+PRACTICE_KEPT = 60   # latest self-test results kept for each model and kind of task, so old behaviour fades
+RECENT = 200         # with more grades than this, only the latest count: a model that gets worse is noticed
 
 
 def _p95(samples: list[float]) -> int:
@@ -73,6 +76,7 @@ class EvidenceLedger:
         self.store.hincr(key, "graded", 1)
         if correct:
             self.store.hincr(key, "correct", 1)
+        self.store.push_capped(f"recent:{family}:{model}", float(correct), RECENT)
         self.store.put(f"lastgrade:{family}:{model}", str(int(self._clock())), 180 * 86400)
 
     def grade_call(self, call_id: str, correct: bool, *, app: str) -> dict:
@@ -91,10 +95,35 @@ class EvidenceLedger:
             self.on_grade(call_id, call, correct)
         return call
 
+    def practised(self, family: str, model: str, correct: bool, *, latency_ms: int, cost_usd: float | None) -> None:
+        """A self-test result. Kept apart from real calls, which replace it as they are graded."""
+        key = self._key(family, model)
+        self.store.hincr(key, "practice", 1)
+        if cost_usd:
+            self.store.hincr(key, "practice_cost", cost_usd)
+        self.store.push_capped(f"practice:{family}:{model}", float(correct), PRACTICE_KEPT)
+        self.store.push_capped(f"practice_lat:{family}:{model}", float(latency_ms), PRACTICE_KEPT)
+        self.store.put(f"lastgrade:{family}:{model}", str(int(self._clock())), 180 * 86400)
+
     # -- read side -------------------------------------------------------------
+    def _results(self, family: str, model: str, h: dict) -> tuple[int, int, int]:
+        """(graded, correct, how many of those were self-tests)"""
+        graded, correct = int(h.get("graded", 0)), int(h.get("correct", 0))
+        if graded > RECENT:
+            recent = self.store.get_list(f"recent:{family}:{model}")
+            if len(recent) >= RECENT:
+                return len(recent), int(sum(recent)), 0
+        if graded >= ENOUGH_REAL or not h.get("practice"):
+            return graded, correct, 0
+        tests = self.store.get_list(f"practice:{family}:{model}")
+        return graded + len(tests), correct + int(sum(tests)), len(tests)
+
+    def _latency(self, family: str, model: str, h: dict) -> list[float]:
+        return self.store.get_list(f"lat:{family}:{model}" if h.get("calls") else f"practice_lat:{family}:{model}")
+
     def evidence(self, family: str, model: str) -> Evidence | None:
         h = self.store.hgetall(self._key(family, model))
-        graded, correct = int(h.get("graded", 0)), int(h.get("correct", 0))
+        graded, correct, _ = self._results(family, model, h)
         calls = max(int(h.get("calls", 0)), 1)
         if graded == 0:
             return None
@@ -103,23 +132,40 @@ class EvidenceLedger:
             families=frozenset({family}), source="independent", samples=graded,
             successes=min(correct, graded),
             observed_at=int(self.store.fetch(f"lastgrade:{family}:{model}") or 0),
-            latency_p95_ms=_p95(self.store.get_list(f"lat:{family}:{model}")),
+            latency_p95_ms=_p95(self._latency(family, model, h)),
             failure_rate=min(1.0, h.get("failures", 0) / calls),
             timeout_rate=min(1.0, h.get("timeouts", 0) / calls),
             measured_cost=Decimal(str(round(h.get("cost", 0.0), 8))), currency="USD")
 
+    def turns(self, family: str, model: str) -> int:
+        """Times this model has been tried or given a turn. Turns count by themselves, so a model that rejects
+        every request can't stay first in line."""
+        h = self.store.hgetall(self._key(family, model))
+        return int(max(h.get("calls", 0), h.get("turns", 0)))
+
+    def take_turn(self, family: str, model: str) -> None:
+        self.store.hincr(self._key(family, model), "turns", 1)
+
     def summary(self, family: str, model: str) -> dict:
         h = self.store.hgetall(self._key(family, model))
-        graded, correct, calls = int(h.get("graded", 0)), int(h.get("correct", 0)), int(h.get("calls", 0))
+        graded, correct, tests = self._results(family, model, h)
+        calls = int(h.get("calls", 0))
         ev = self.evidence(family, model)
-        cost = h.get("cost", 0.0)
-        return {"calls": calls, "graded": graded, "correct": correct,
+        cost, priced = h.get("cost", 0.0), calls
+        if tests:
+            cost, priced = cost + h.get("practice_cost", 0.0), calls + int(h.get("practice", 0))
+        return {"calls": calls, "graded": graded, "self_tests": tests, "correct": correct,
                 "accuracy": round(correct / graded, 4) if graded else None,
                 "accuracy_lower_bound": round(quality_lower(_as_model(ev)), 4) if ev else None,
                 "failure_rate": round((h.get("failures", 0) + h.get("timeouts", 0)) / calls, 4) if calls else None,
-                "latency_p95_ms": _p95(self.store.get_list(f"lat:{family}:{model}")) if calls else None,
-                "cost_usd": round(cost, 6),
-                "cost_per_correct_usd": round(cost * (graded / calls) / correct, 6) if correct and calls else None}
+                "latency_p95_ms": _p95(self._latency(family, model, h)) if priced else None,
+                "cost_usd": round(h.get("cost", 0.0), 6),
+                "cost_per_correct_usd": round(cost * (graded / priced) / correct, 6)
+                if correct and priced else None}
+
+    def models(self, family: str) -> list[str]:
+        prefix = f"ev:{family}:"
+        return sorted(k[len(prefix):] for k in self.store.keys(prefix))
 
     def families(self) -> list[str]:
         return sorted({k.split(":")[1] for k in self.store.keys("ev:")})

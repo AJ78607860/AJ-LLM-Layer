@@ -12,13 +12,18 @@ For each request the selector builds a shortlist from the catalogue and orders i
    `cost_efficient` = lowest expected cost per *correct* answer.
 3. **Untested next.** Models without enough evidence yet, cheapest first for this
    request's token counts. A small share of traffic (`AJ_LLM_EXPLORE_RATE`) tries an
-   untested model first so evidence keeps growing.
+   untested model first so evidence keeps growing. For an app that compares models
+   (`AJ_LLM_APP_MODELS`) the least used model goes first, until each has had
+   `min_samples` turns on real calls.
 4. **Proven-poor last.** Models with enough evidence that they fall below the bar
    are only used when nothing better is available.
 5. **Stronger tiers as backup.** If every model in the requested tier fails, the
    next tier up is tried (never a weaker one).
 
-No provider is preferred by name. Order comes from evidence and price only.
+A model that keeps failing (health.py) goes to the very end until it has rested.
+
+No provider is preferred by name. Order comes from evidence and price only. An app on private
+models is offered only the companies in `AJ_LLM_AUTO_PROVIDERS`, unless its request names another.
 """
 from __future__ import annotations
 
@@ -34,7 +39,7 @@ from ..routing.engine import route
 from ..routing.policies import Policy
 from ..routing.tasks import FAMILIES
 from .catalog import TIER_RANK, Catalog, CatalogModel
-from .config import ONLY_WHEN_NAMED, ProviderConfig
+from .config import NOT_PRIVATE, ONLY_WHEN_NAMED, ProviderConfig
 from .evidence import EvidenceLedger
 from .health import ProviderHealth
 from .types import Attempt, CompletionRequest
@@ -48,7 +53,7 @@ DEMOTE = {"QUALITY_BELOW_THRESHOLD", "RELIABILITY_BELOW_THRESHOLD", "LATENCY_LIM
 class Candidate:
     provider: str
     model: str
-    selection: str  # proven | untested | explore | proven_poor | stronger_tier | pinned | ordered
+    selection: str  # proven | untested | compare | explore | resting | proven_poor | stronger_tier | pinned | ordered
 
 
 @dataclass(frozen=True)
@@ -105,7 +110,7 @@ class Selector:
         cfg = self.providers.get(m.provider)
         if cfg is None:
             return "provider_not_configured"
-        refused = cfg.refuses(request)
+        refused = cfg.refuses(request, m.id)
         if refused:
             return refused
         if m.provider not in self.available:
@@ -120,25 +125,26 @@ class Selector:
         return None
 
     # -- main ----------------------------------------------------------------------
-    def shortlist(self, request: CompletionRequest) -> tuple[list[Candidate], list[Attempt], dict]:
+    def shortlist(self, request: CompletionRequest, *, compare: bool = False) -> tuple[list[Candidate], list[Attempt], dict]:
         from .understand import resolve
         request, _ = resolve(request)
         input_tokens = estimated_input_tokens(request)
         skipped: list[Attempt] = []
         wanted = {p.lower() for p in request.providers} if request.providers else None
         pool: list[CatalogModel] = []
+        tired: list[CatalogModel] = []
         for m in self.catalog.models:
             if wanted is not None and m.provider not in wanted:
                 continue
             if TIER_RANK[m.tier] < TIER_RANK[request.tier]:
                 continue
             reason = self._gate(m, request, input_tokens)
-            if reason == ONLY_WHEN_NAMED:
+            if reason == ONLY_WHEN_NAMED or (reason == NOT_PRIVATE and wanted is None):
                 continue                  # not on offer for this request, so not worth reporting as skipped
             if reason:
                 skipped.append(Attempt(provider=m.provider, model=m.id, outcome=f"skipped:{reason}"))
             else:
-                pool.append(m)
+                (tired if self.health.resting(m.provider, m.id) else pool).append(m)
 
         def price(m: CatalogModel) -> float:
             return m.cost(input_tokens, request.max_tokens)
@@ -153,7 +159,16 @@ class Selector:
                           key=lambda m: (price(m), tie[m.id]))
         by_id = {m.id: m for m in pool}
         ordered: list[Candidate] = [Candidate(by_id[i].provider, i, "proven") for i in proven]
-        if untested and proven and self._rng.random() < self.settings.explore_rate:
+        turns = {}
+        if compare:
+            used = {m.id: self.ledger.turns(request.task_family, m.id) for m in same_tier if m.id not in demoted}
+            turns = {i: n for i, n in used.items() if n < self.settings.min_samples}
+        if turns:
+            pick = min((m for m in same_tier if m.id in turns), key=lambda m: (turns[m.id], price(m), tie[m.id]))
+            self.ledger.take_turn(request.task_family, pick.id)
+            ordered = [Candidate(pick.provider, pick.id, "compare"), *(c for c in ordered if c.model != pick.id)]
+            untested = [m for m in untested if m.id != pick.id]
+        elif untested and proven and self._rng.random() < self.settings.explore_rate:
             pick = min(untested, key=lambda m: (self._graded(request.task_family, m.id), price(m)))
             ordered.insert(0, Candidate(pick.provider, pick.id, "explore"))
             untested = [m for m in untested if m.id != pick.id]
@@ -162,6 +177,8 @@ class Selector:
         higher = sorted((m for m in pool if m.tier != request.tier),
                         key=lambda m: (TIER_RANK[m.tier], price(m), tie[m.id]))
         ordered += [Candidate(m.provider, m.id, "stronger_tier") for m in higher]
+        ordered += [Candidate(m.provider, m.id, "resting")
+                    for m in sorted(tired, key=lambda m: (TIER_RANK[m.tier], m.cost(input_tokens, request.max_tokens)))]
         return ordered, skipped, decision_info
 
     def _graded(self, family: str, model_id: str) -> int:

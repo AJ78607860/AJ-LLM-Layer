@@ -51,6 +51,10 @@ class Catalog:
     def get(self, model_id: str) -> CatalogModel | None:
         return next((m for m in self.models if m.id == model_id), None)
 
+    def on_sale(self, providers) -> "Catalog":
+        """Only these companies' models: one with no key isn't on the shelf."""
+        return Catalog(self.version, tuple(m for m in self.models if m.provider in providers))
+
     def default_for(self, provider: str, tier: str) -> str | None:
         """Cheapest catalogued model for a provider in a tier (used by `ordered` mode)."""
         options = [m for m in self.models if m.provider == provider and m.tier == tier]

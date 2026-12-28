@@ -30,12 +30,13 @@ from typing import Callable, Iterator
 import httpx
 
 from .catalog import Catalog, load_catalog
-from .config import ONLY_WHEN_NAMED, GatewayConfig, ProviderConfig, load_config
+from .config import CORE_PROVIDERS, ONLY_WHEN_NAMED, GatewayConfig, ProviderConfig, load_config
 from .errors import FALLBACK_KINDS, RETRY_KINDS, ErrorKind, GatewayError, ProviderError
 from .evidence import EvidenceLedger
 from .health import MemoryStore, ProviderHealth, build_store
 from .insight import snapshot, standing
-from .providers import AnthropicProvider, OpenAIProvider, Provider, XAIProvider
+from .market import Market
+from .providers import AnthropicProvider, CompatibleProvider, OpenAIProvider, Provider, XAIProvider
 from .selector import Candidate, Selector, SelectorSettings
 from .providers.base import Delta
 from .types import Attempt, CompletionRequest, CompletionResult, StreamEvent, ToolCall
@@ -59,6 +60,10 @@ class Run:
     billed: list[Billed] = field(default_factory=list)
     failed_checks: set[str] = field(default_factory=set)   # call ids already graded wrong
     counted: bool = False
+    clock: Callable[[], float] = time.monotonic
+    started: float | None = None
+    waited: float = 0.0                 # seconds spent waiting for providers; the rest of a call is the Layer's own
+    tools: tuple = ()                   # (name, definition) of each tool the app sent
 
 
 class Gateway:
@@ -80,7 +85,9 @@ class Gateway:
         store = build_store(dict(os.environ)) if from_env and health is None else None
         self.health = health or ProviderHealth(store or MemoryStore(),
                                                spend_limits=self.config.spend_limits, clock=wall)
-        self.catalog = catalog or load_catalog(None if from_env else {})
+        self._configs: dict[str, ProviderConfig] = {p.name: p for p in self.config.providers}
+        # Core companies stay on the shelf without a key, so a missing one shows up as skipped.
+        self.catalog = (catalog or load_catalog(None if from_env else {})).on_sale({*CORE_PROVIDERS, *self._configs})
         self.ledger = ledger or EvidenceLedger(self.health.store, catalog_version=self.catalog.version,
                                                clock=wall)
         self.usage = usage or UsageLedger(self.health.store, clock=wall)
@@ -88,11 +95,11 @@ class Gateway:
         self.wall = wall
         self._clock = clock
         self._retry_delay = retry_delay
-        self._configs: dict[str, ProviderConfig] = {p.name: p for p in self.config.providers}
+        client = http_client or httpx.Client()
+        self.market = Market(self.config, self.catalog, client, clock=wall)
         if providers is not None:
             self._providers = dict(providers)
         else:
-            client = http_client or httpx.Client()
             self._providers = {}
             for p in self.config.providers:
                 if p.api_key and p.name in _FACTORIES:
@@ -100,13 +107,17 @@ class Gateway:
                     if p.base_url:
                         kwargs["base_url"] = p.base_url
                     self._providers[p.name] = _FACTORIES[p.name](p.api_key, **kwargs)
+                elif p.api_key and p.base_url:
+                    self._providers[p.name] = CompatibleProvider(p.name, p.spec, p.api_key, base_url=p.base_url,
+                                                                 client=client)
         self.selector = Selector(self.catalog, self.ledger, self.health, self._configs,
                                  set(self._providers),
                                  settings or SelectorSettings.from_env(None if from_env else {}),
                                  clock=wall, rng=rng)
 
     # -- candidate selection -------------------------------------------------
-    def _candidates(self, request: CompletionRequest) -> tuple[list[Candidate], list[Attempt], dict]:
+    def _candidates(self, request: CompletionRequest,
+                    app: str = "unknown") -> tuple[list[Candidate], list[Attempt], dict]:
         if request.model is not None:
             name = request.providers[0].lower()
             reason = self._provider_gate(name, request)
@@ -114,14 +125,15 @@ class Gateway:
                 return [], [Attempt(provider=name, model=request.model, outcome=f"skipped:{reason}")], {}
             return [Candidate(name, request.model, "pinned")], [], {}
         if self.config.selection == "routed":
-            return self.selector.shortlist(request)
+            return self.selector.shortlist(request, compare=request.model_pool == "all"
+                                           and self.config.app_models.get(app.lower()) == "compare")
         return self._ordered(request)
 
     def _provider_gate(self, name: str, request: CompletionRequest) -> str | None:
         cfg = self._configs.get(name)
         if cfg is None:
-            return "provider_not_configured"
-        refused = cfg.refuses(request)
+            return self.config.missing.get(name, "provider_not_configured")
+        refused = cfg.refuses(request, request.model)
         if refused:
             return refused
         if name not in self._providers:
@@ -147,15 +159,19 @@ class Gateway:
         return usable, skipped, {}
 
     # -- execution -----------------------------------------------------------
-    def resolve(self, request: CompletionRequest) -> tuple[CompletionRequest, dict]:
-        """Fill in task_family / tier the app left as "auto" by reading the question."""
-        return resolve(request)
+    def resolve(self, request: CompletionRequest, app: str = "unknown") -> tuple[CompletionRequest, dict]:
+        """Fill in task_family / tier the app left as "auto" by reading the question, and settle which models may
+        answer: the app's own rule, narrowed to private if the call asks for that."""
+        request, understanding = resolve(request)
+        pool = self.config.pool(app, request.model_pool)
+        return request.model_copy(update={"model_pool": pool}), {**understanding, "model_pool": pool}
 
     def complete(self, request: CompletionRequest, *, app: str = "unknown") -> CompletionResult:
         started = self._clock()
-        request, understanding = self.resolve(request)
-        candidates, attempts, _ = self._candidates(request)
-        run = Run(app, request, candidates, tuple(attempts), understanding["tier_source"] == "app")
+        request, understanding = self.resolve(request, app)
+        candidates, attempts, _ = self._candidates(request, app)
+        run = Run(app, request, candidates, tuple(attempts), understanding["tier_source"] == "app", clock=self._clock,
+                  started=started, tools=tuple((t.name, (t.description, t.parameters)) for t in request.tools))
         with self._always_counted(run, attempts, started):
             return self._complete(run, attempts, understanding, started)
 
@@ -187,13 +203,15 @@ class Gateway:
                 try:
                     raw = provider.complete(request, model)
                 except ProviderError as exc:
+                    run.waited += self._clock() - t0
                     elapsed = int((self._clock() - t0) * 1000)
                     attempts.append(Attempt(provider=name, model=model, outcome=exc.kind.value,
                                             latency_ms=elapsed))
                     last = exc
                     self.health.record_failure(name, exc.kind)
+                    self.health.note(name, model, exc.kind)
                     if exc.kind not in (ErrorKind.BAD_REQUEST, ErrorKind.REFUSED):
-                        self.ledger.record_attempt(family, model, ok=False,
+                        self.ledger.record_attempt(family, self.label(name, model), ok=False,
                                                    timeout=exc.kind is ErrorKind.TIMEOUT,
                                                    latency_ms=elapsed, cost_usd=None)
                     if exc.kind in RETRY_KINDS and attempt_no == 1:
@@ -201,16 +219,19 @@ class Gateway:
                             time.sleep(self._retry_delay)
                         continue
                     break
+                run.waited += self._clock() - t0
                 elapsed = int((self._clock() - t0) * 1000)
                 attempts.append(Attempt(provider=name, model=model, outcome="ok", latency_ms=elapsed))
-                cost = self._cost(model, raw.usage)
-                run.billed.append(Billed(name, model, raw.usage.input_tokens, raw.usage.output_tokens, cost))
+                cost = self._cost(model, raw.usage, name) if raw.cost_usd is None else raw.cost_usd
+                run.billed.append(Billed(name, self.label(name, model), raw.usage.input_tokens,
+                                         raw.usage.output_tokens, cost))
                 if cost is not None:
                     spent = (spent or 0.0) + cost
                 self.health.record_success(name, cost)
-                self.ledger.record_attempt(family, model, ok=True, timeout=False,
+                self.health.note(name, model, None)
+                self.ledger.record_attempt(family, self.label(name, model), ok=True, timeout=False,
                                            latency_ms=elapsed, cost_usd=cost)
-                call_id = self.ledger.new_call(family=family, model=model, provider=name, app=app)
+                call_id = self.ledger.new_call(family=family, model=self.label(name, model), provider=name, app=app)
                 failed_check = (not raw.text.strip() and not raw.tool_calls) \
                     or (request.json_mode and not _is_json(raw.text))
                 if failed_check:
@@ -272,9 +293,10 @@ class Gateway:
         the caller has already shown those words. Before the first word, everything falls back as usual.
         An empty answer is returned, not escalated: there is nothing to replace it with mid-stream."""
         started = self._clock()
-        request, understanding = self.resolve(request)
-        candidates, attempts, _ = self._candidates(request)
-        run = Run(app, request, candidates, tuple(attempts), understanding["tier_source"] == "app")
+        request, understanding = self.resolve(request, app)
+        candidates, attempts, _ = self._candidates(request, app)
+        run = Run(app, request, candidates, tuple(attempts), understanding["tier_source"] == "app", clock=self._clock,
+                  started=started, tools=tuple((t.name, (t.description, t.parameters)) for t in request.tools))
         with self._always_counted(run, attempts, started):
             yield from self._stream(run, attempts, understanding, started)
 
@@ -317,12 +339,15 @@ class Gateway:
                     if raw is None:
                         raise ProviderError(ErrorKind.UNAVAILABLE, name, "stream ended early")
                 except ProviderError as exc:
+                    run.waited += self._clock() - t0
                     elapsed = int((self._clock() - t0) * 1000)
                     attempts.append(Attempt(provider=name, model=model, outcome=exc.kind.value, latency_ms=elapsed))
                     last = exc
                     self.health.record_failure(name, exc.kind)
+                    self.health.note(name, model, exc.kind)
                     if exc.kind not in (ErrorKind.BAD_REQUEST, ErrorKind.REFUSED):
-                        self.ledger.record_attempt(family, model, ok=False, timeout=exc.kind is ErrorKind.TIMEOUT,
+                        self.ledger.record_attempt(family, self.label(name, model), ok=False,
+                                                   timeout=exc.kind is ErrorKind.TIMEOUT,
                                                    latency_ms=elapsed, cost_usd=None)
                     if sent:
                         self._finish(run, tuple(attempts), exc.kind.value, None, started)
@@ -334,15 +359,19 @@ class Gateway:
                             time.sleep(self._retry_delay)
                         continue
                     break
+                run.waited += self._clock() - t0
                 elapsed = int((self._clock() - t0) * 1000)
                 attempts.append(Attempt(provider=name, model=model, outcome="ok", latency_ms=elapsed))
-                cost = self._cost(model, raw.usage)
-                run.billed.append(Billed(name, model, raw.usage.input_tokens, raw.usage.output_tokens, cost))
+                cost = self._cost(model, raw.usage, name) if raw.cost_usd is None else raw.cost_usd
+                run.billed.append(Billed(name, self.label(name, model), raw.usage.input_tokens,
+                                         raw.usage.output_tokens, cost))
                 if cost is not None:
                     spent = (spent or 0.0) + cost
                 self.health.record_success(name, cost)
-                self.ledger.record_attempt(family, model, ok=True, timeout=False, latency_ms=elapsed, cost_usd=cost)
-                call_id = self.ledger.new_call(family=family, model=model, provider=name, app=app)
+                self.health.note(name, model, None)
+                self.ledger.record_attempt(family, self.label(name, model), ok=True, timeout=False,
+                                           latency_ms=elapsed, cost_usd=cost)
+                call_id = self.ledger.new_call(family=family, model=self.label(name, model), provider=name, app=app)
                 if (not raw.text.strip() and not raw.tool_calls) or (request.json_mode and not _is_json(raw.text)):
                     self.ledger.grade_call(call_id, False, app=app)
                     run.failed_checks.add(call_id)
@@ -392,23 +421,45 @@ class Gateway:
                      "price_in_per_m": m.input, "price_out_per_m": m.output,
                      "price_verified": m.price_verified, **self.ledger.summary(fam, m.id)}
                     for m in self.catalog.models]
+            # Models asked for by name have a record too, though no tier: the Layer doesn't pick them by itself.
+            rows += [{"model": name, "provider": name.split("/")[0], "tier": None, "price_in_per_m": None,
+                      "price_out_per_m": None, "price_verified": False, **self.ledger.summary(fam, name)}
+                     for name in self.ledger.models(fam) if self.catalog.get(name) is None]
             rows.sort(key=lambda r: (-(r["accuracy_lower_bound"] or 0),
                                      r["cost_per_correct_usd"] if r["cost_per_correct_usd"] is not None else 1e9,
                                      r["model"]))
             board[fam] = rows
         return {"catalog_version": self.catalog.version, "families": board}
 
-    def _cost(self, model: str, usage) -> float | None:
+    def label(self, provider: str, model: str) -> str:
+        """The name a model's record is kept under. Several companies sell the same open model, and they can differ
+        in quality and price, so outside the catalogue the seller is part of the name."""
+        entry = self.catalog.get(model)
+        if provider in CORE_PROVIDERS or not provider or (entry and entry.provider == provider):
+            return model
+        return f"{provider}/{model}"
+
+    def _cost(self, model: str, usage, provider: str | None = None) -> float | None:
         price = self.config.prices.get(model)  # explicit override wins
         if price:
             return round((usage.input_tokens * price[0] + usage.output_tokens * price[1]) / 1_000_000, 8)
         entry = self.catalog.get(model)
-        return entry.cost(usage.input_tokens, usage.output_tokens) if entry else None
+        if entry and provider in (None, entry.provider):
+            return entry.cost(usage.input_tokens, usage.output_tokens)
+        return self.market.cost(provider, model, usage.input_tokens, usage.output_tokens) if provider else None
+
+    def use_catalog(self, catalog: Catalog) -> None:
+        """Put a refreshed catalogue (new prices, models gone from sale) to use, between calls."""
+        self.catalog = self.selector.catalog = self.market.catalog = catalog
 
     def status(self) -> dict:
         status = self.config.status()
+        checks, _ = self.usage.brain_facts()
         for name, info in status.items():
+            if name in checks:
+                info["last_check"] = checks[name]
             info.update(self.health.status(name))
+            info["models_on_sale"] = self.market.size(name)
             info["catalog_models"] = [m.id for m in self.catalog.models if m.provider == name]
         return status
 
@@ -429,16 +480,19 @@ class Gateway:
             self.count(run, attempts, error=outcome, latency_ms=int((self._clock() - started) * 1000))
         else:
             self.count(run, attempts, provider=result.provider, model=result.model, selection=result.selection,
-                       fallback=result.fallback_used, latency_ms=result.latency_ms, call_id=result.call_id)
+                       fallback=result.fallback_used, latency_ms=result.latency_ms, call_id=result.call_id,
+                       tools_used=tuple(c.name for c in result.tool_calls))
 
     def count(self, run: Run, attempts, *, latency_ms: int, provider: str = "", model: str = "", selection: str = "",
-              fallback: bool = False, error: str = "", call_id: str = "") -> None:
+              fallback: bool = False, error: str = "", call_id: str = "", tools_used: tuple[str, ...] = ()) -> None:
         """Put one finished call in the usage ledger. Never raises."""
         run.counted = True
+        own = None if run.started is None else max(0.0, (run.clock() - run.started - run.waited) * 1000)
         try:
             tried = [a for a in attempts if not a.outcome.startswith("skipped:")]
             if error and tried:
                 provider, model = tried[-1].provider, tried[-1].model
+            model = self.label(provider, model) if model else model
             if not selection and run.candidates:
                 selection = run.candidates[0].selection
             request = run.request
@@ -450,19 +504,28 @@ class Gateway:
                 app=run.app, family=request.task_family, tier=request.tier, personal=request.data_class != "non_personal",
                 selection=selection, first_pick=run.candidates[0].model if run.candidates else "",
                 provider=provider, model=model, ok=not error, fallback=fallback, error=error, latency_ms=latency_ms,
-                billed=tuple(run.billed), correct=False if call_id in run.failed_checks else None, call_id=call_id),
+                billed=tuple(run.billed), correct=False if call_id in run.failed_checks else None, call_id=call_id,
+                own_ms=None if own is None else round(own, 2), tools_sent=len(run.tools), tools_used=len(tools_used)),
                 decision if run.candidates and self.config.selection == "routed" else None)
+            if run.tools and not error:
+                self.usage.tools(run.app, run.tools, tools_used)
         except Exception as exc:  # noqa: BLE001 - counting must never cost anyone their answer
             log.warning("usage_not_recorded error=%s", type(exc).__name__)
 
     def _graded(self, call_id: str, call: dict, correct: bool) -> None:
         """After every grade: count it for the app, and note it if the family's standings changed."""
         self.usage.graded(call_id, call, correct)
+        self.learn(call["family"])
+
+    def learn(self, family: str) -> None:
+        """Compare a family's standings with the last ones and note what changed, with the evidence."""
         try:
-            family = call["family"]
-            before, after = self.usage.standing(family), snapshot(standing(self, family))
+            rows = standing(self, family)
+            before, after = self.usage.standing(family), snapshot(rows)
             if before != after:
-                self.usage.learned(family, before or after, after)
+                self.usage.learned(family, before or after, after, {r["model"]: {
+                    k: r[k] for k in ("graded", "self_tests", "accuracy_lower_bound", "cost_per_correct_usd")}
+                    for r in rows})
         except Exception as exc:  # noqa: BLE001
             log.warning("standing_not_recorded error=%s", type(exc).__name__)
 

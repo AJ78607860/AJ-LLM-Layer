@@ -11,14 +11,19 @@ Two layers of protection:
    Once a provider reaches its limit it is skipped *before* it runs dry, so users
    never see the failed call. Set the limit a little under the prepaid balance.
 
+3. **Models that keep failing rest.** Three failures in a row (timeouts, outages, "no such model") and a model goes
+   to the back of the queue for 10 min → 30 min → 2 h → 6 h. One success clears it.
+
 State is shared across workers and replicas when `AJ_LLM_STATE_REDIS_URL` is set,
 otherwise kept in memory. If Redis is unreachable the gateway keeps working on
-in-memory state; health tracking must never be the thing that stops a reply.
+in-memory state; health tracking must never be the thing that stops a reply. Nor may it slow one down: the live
+service (`build_store`) reads what it remembers and lets a background thread talk to Redis.
 """
 from __future__ import annotations
 
 import json
 import logging
+import queue
 import threading
 import time
 from dataclasses import dataclass
@@ -31,6 +36,10 @@ log = logging.getLogger("aj.llm_layer.gateway.health")
 QUOTA_BACKOFF = (600.0, 1800.0, 7200.0, 21600.0)
 BACKOFF = {ErrorKind.QUOTA: QUOTA_BACKOFF, ErrorKind.AUTH: QUOTA_BACKOFF,
            ErrorKind.RATE_LIMIT: (20.0,)}
+STRUGGLING = frozenset({ErrorKind.TIMEOUT, ErrorKind.UNAVAILABLE, ErrorKind.NOT_CONFIGURED})
+FAILURES_IN_A_ROW = 3
+REMEMBER = 5.0            # seconds a value read from Redis is used before it is read again
+MAX_WAITING = 10_000      # writes waiting for a Redis that has stopped answering; more are dropped
 
 
 @dataclass(frozen=True)
@@ -170,15 +179,80 @@ class MemoryStore:
 
 
 class RedisStore:
-    """Shared state. Every operation falls back to a local MemoryStore on Redis errors."""
+    """Shared state. Every operation falls back to a local MemoryStore on Redis errors.
+
+    With `remember` above 0, a call doesn't wait for Redis: writes go to one background thread, in order, and the
+    values routing needs are answered from memory and read again behind the scenes once they are that old. Another
+    replica's news (a provider out of credit) is then seen up to a few seconds late; fallback covers the gap."""
 
     PREFIX = "aj-llm:gateway:"
 
-    def __init__(self, client, *, environment: str = "default"):
+    def __init__(self, client, *, environment: str = "default", remember: float = 0.0):
         self._r = client
         self._p = f"{self.PREFIX}{environment}:"
         self._local = MemoryStore()
         self._ok = True
+        self._remember = remember
+        self._memo: dict[str, tuple[object, float]] = {}
+        self._memo_lock = threading.Lock()
+        self._jobs: queue.Queue = queue.Queue(maxsize=MAX_WAITING)
+        if remember:
+            threading.Thread(target=self._work, name="aj-llm-store", daemon=True).start()
+
+    def _work(self):
+        while True:
+            job = self._jobs.get()
+            try:
+                job()
+            except Exception as exc:  # noqa: BLE001 - one bad job must not stop the rest
+                log.warning("health_store_job_failed error=%s", type(exc).__name__)
+            finally:
+                self._jobs.task_done()
+
+    def flush(self) -> None:
+        """Wait until everything written so far has reached Redis."""
+        if self._remember:
+            self._jobs.join()
+
+    def _write(self, op, fallback=lambda: None):
+        if not self._remember:
+            self._safe(op, fallback)
+            return
+        try:
+            self._jobs.put_nowait(lambda: self._safe(op, fallback))
+        except queue.Full:
+            log.warning("health_store_write_dropped")
+
+    def _read(self, key, op, fallback):
+        """A value routing needs on every call: from memory, read again in the background once it is old."""
+        if not self._remember:
+            return self._safe(op, fallback)
+        now = time.monotonic()
+        with self._memo_lock:
+            known = self._memo.get(key)
+            if known and now - known[1] >= self._remember:
+                self._memo[key] = (known[0], now)       # one reload at a time
+        if known is None:
+            return self._reload(key, op, fallback)
+        if now - known[1] >= self._remember:
+            try:
+                self._jobs.put_nowait(lambda: self._reload(key, op, fallback))
+            except queue.Full:
+                pass
+        return known[0]
+
+    def _reload(self, key, op, fallback):
+        value = self._safe(op, fallback)
+        with self._memo_lock:
+            self._memo[key] = (value, time.monotonic())
+        return value
+
+    def _update(self, key, change):
+        """Apply this process's own write to what it remembers."""
+        with self._memo_lock:
+            if key in self._memo:
+                value, at = self._memo[key]
+                self._memo[key] = (change(value), at)
 
     def _safe(self, op, fallback):
         try:
@@ -194,7 +268,7 @@ class RedisStore:
                 return None
             d = json.loads(raw)
             return Bench(ErrorKind(d["kind"]), float(d["until"]), int(d["strikes"]), float(d["since"]))
-        return self._safe(op, lambda: self._local.get_bench(provider))
+        return self._read("bench:" + provider, op, lambda: self._local.get_bench(provider))
 
     def set_bench(self, provider, bench):
         self._local.set_bench(provider, bench)
@@ -202,11 +276,13 @@ class RedisStore:
                               "strikes": bench.strikes, "since": bench.since})
         # Keep the record (and its strike count) a day past expiry so repeats escalate.
         ttl = int(max(60, bench.until - time.time() + 86400))
-        self._safe(lambda: self._r.set(self._p + "bench:" + provider, payload, ex=ttl), lambda: None)
+        self._update("bench:" + provider, lambda _: bench)
+        self._write(lambda: self._r.set(self._p + "bench:" + provider, payload, ex=ttl))
 
     def clear_bench(self, provider):
         self._local.clear_bench(provider)
-        self._safe(lambda: self._r.delete(self._p + "bench:" + provider), lambda: None)
+        self._update("bench:" + provider, lambda _: None)
+        self._write(lambda: self._r.delete(self._p + "bench:" + provider))
 
     def add_spend(self, provider, month, usd):
         key = f"{self._p}spend:{provider}:{month}"
@@ -216,13 +292,18 @@ class RedisStore:
             self._r.expire(key, 40 * 86400)
             return total
         local = self._local.add_spend(provider, month, usd)
-        return self._safe(op, lambda: local)
+        if not self._remember:
+            return self._safe(op, lambda: local)
+        total = self.get_spend(provider, month) + usd
+        self._update(f"spend:{provider}:{month}", lambda spent: spent + usd)
+        self._write(op)
+        return total
 
     def get_spend(self, provider, month):
         def op():
             raw = self._r.get(f"{self._p}spend:{provider}:{month}")
             return float(raw) if raw else 0.0
-        return self._safe(op, lambda: self._local.get_spend(provider, month))
+        return self._read(f"spend:{provider}:{month}", op, lambda: self._local.get_spend(provider, month))
 
     # Evidence keys live for 180 days of inactivity.
     _EVIDENCE_TTL = 180 * 86400
@@ -234,13 +315,14 @@ class RedisStore:
             self._r.hincrbyfloat(self._p + key, field, amount)
             self._r.sadd(self._p + "index", key)
             self._r.expire(self._p + key, self._EVIDENCE_TTL)
-        self._safe(op, lambda: None)
+        self._update(key, lambda h: {**h, field: h.get(field, 0.0) + amount})
+        self._write(op)
 
     def hgetall(self, key):
         def op():
             raw = self._r.hgetall(self._p + key)
             return {(k.decode() if isinstance(k, bytes) else k): float(v) for k, v in raw.items()}
-        return self._safe(op, lambda: self._local.hgetall(key))
+        return dict(self._read(key, op, lambda: self._local.hgetall(key)))
 
     def push_capped(self, key, value, cap):
         self._local.push_capped(key, value, cap)
@@ -249,20 +331,25 @@ class RedisStore:
             self._r.lpush(self._p + key, value)
             self._r.ltrim(self._p + key, 0, cap - 1)
             self._r.expire(self._p + key, self._EVIDENCE_TTL)
-        self._safe(op, lambda: None)
+        self._update(key, lambda items: [value, *items][:cap])
+        self._write(op)
 
     def get_list(self, key):
-        return self._safe(lambda: [float(v) for v in self._r.lrange(self._p + key, 0, -1)],
+        return self._read(key, lambda: [float(v) for v in self._r.lrange(self._p + key, 0, -1)],
                           lambda: self._local.get_list(key))
 
     def put(self, key, value, ttl):
         self._local.put(key, value, ttl)
-        self._safe(lambda: self._r.set(self._p + key, value, ex=ttl), lambda: None)
+        self._update(key, lambda _: value)
+        self._write(lambda: self._r.set(self._p + key, value, ex=ttl))
 
     def fetch(self, key):
         def op():
             raw = self._r.get(self._p + key)
             return raw.decode() if isinstance(raw, bytes) else raw
+        if key.startswith("lastgrade:"):
+            return self._read(key, op, lambda: self._local.fetch(key))
+        self.flush()        # a call id or a grade: rare, and it must be true everywhere
         return self._safe(op, lambda: self._local.fetch(key))
 
     def keys(self, prefix):
@@ -288,7 +375,7 @@ class RedisStore:
         def fallback():
             self._ok = False
             self._local.apply(adds, sets)
-        self._safe(op, fallback)
+        self._write(op, fallback)
 
     def read_many(self, keys):
         def text(v):
@@ -305,6 +392,7 @@ class RedisStore:
         def fallback():
             self._ok = False
             return self._local.read_many(keys)
+        self.flush()
         return self._safe(op, fallback) if keys else []
 
     def describe(self):
@@ -366,6 +454,27 @@ class ProviderHealth:
         """Owner action after topping up credits or fixing a key."""
         self.store.clear_bench(provider)
 
+    # -- models that keep failing ----------------------------------------------
+    def resting(self, provider: str, model: str) -> bool:
+        rest = self.store.get_bench(f"model:{provider}/{model}")
+        return rest is not None and rest.until > self._clock()
+
+    def note(self, provider: str, model: str, failure: ErrorKind | None) -> None:
+        """One try of one model: `failure` is None when it answered."""
+        name = f"model:{provider}/{model}"
+        before = self.store.get_bench(name)
+        if failure is None:
+            if before is not None:
+                self.store.clear_bench(name)
+        elif failure in STRUGGLING:
+            now, strikes = self._clock(), (before.strikes if before else 0) + 1
+            over = strikes - FAILURES_IN_A_ROW
+            seconds = QUOTA_BACKOFF[min(over, len(QUOTA_BACKOFF) - 1)] if over >= 0 else 0
+            self.store.set_bench(name, Bench(failure, now + seconds, strikes, before.since if before else now))
+            if seconds:
+                log.warning("model_resting model=%s/%s reason=%s failures=%d seconds=%d",
+                            provider, model, failure.value, strikes, seconds)
+
     def status(self, provider: str) -> dict:
         now = self._clock()
         bench = self.store.get_bench(provider)
@@ -387,7 +496,8 @@ def build_store(env: dict[str, str]) -> Store:
     try:
         import redis
         client = redis.Redis.from_url(url, socket_timeout=0.5, socket_connect_timeout=0.5)
-        return RedisStore(client, environment=(env.get("AJ_ENVIRONMENT") or "default").strip().lower())
+        return RedisStore(client, environment=(env.get("AJ_ENVIRONMENT") or "default").strip().lower(),
+                          remember=REMEMBER)
     except Exception as exc:
         log.warning("health_store_unavailable error=%s; using memory", type(exc).__name__)
         return MemoryStore()

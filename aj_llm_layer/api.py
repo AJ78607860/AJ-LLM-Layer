@@ -44,6 +44,9 @@ app.add_middleware(ReceiverEnvelope)
 from .certification.api import router as certification_router
 app.include_router(certification_router)
 from contextlib import asynccontextmanager
+
+from .gateway import brain as _brain
+from .gateway import http as _gateway_http
 from .certification.diagnostics import log_startup as _log_certification_config
 
 _base_lifespan = app.router.lifespan_context
@@ -53,8 +56,14 @@ _base_lifespan = app.router.lifespan_context
 async def _lifespan(application):
     # One content-free readiness line per process start (diagnostics never raise).
     _log_certification_config()
-    async with _base_lifespan(application) as state:
-        yield state
+    # The brain works in its own thread, so no call waits for it. Only a live gateway has one.
+    stop = _brain.start(_gateway_http.get_gateway) if _gateway_http._enabled() else None
+    try:
+        async with _base_lifespan(application) as state:
+            yield state
+    finally:
+        if stop:
+            stop.set()
 
 
 app.router.lifespan_context = _lifespan

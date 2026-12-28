@@ -187,7 +187,7 @@ def test_no_prompt_answer_or_free_text_is_ever_stored():
     assert SECRET not in kept and "secret_purpose" not in kept
     assert set(gw.usage.calls()[0]) == {"id", "app", "family", "tier", "personal", "selection", "first_pick", "provider",
                                         "model", "ok", "fallback", "error", "latency_ms", "correct", "at", "tokens_in",
-                                        "tokens_out", "cost_usd"}
+                                        "tokens_out", "cost_usd", "own_ms", "tools_sent", "tools_used"}
 
 
 def test_a_broken_store_never_stops_an_answer():

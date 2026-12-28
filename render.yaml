@@ -21,10 +21,22 @@ services:
         sync: false
       - key: XAI_API_KEY
         sync: false
+      # Every other company loads once its key is set; names are in aj_llm_layer/gateway/providers.json.
+      - key: OPENROUTER_API_KEY
+        sync: false
+      # Which models each app may use: private, all or compare. Unlisted apps are on private.
+      - key: AJ_LLM_APP_MODELS
+        value: '{"calibre": "private", "quadrahelm": "compare", "aj_assistant": "all"}'
       # The dashboard (/dashboard) needs the admin key, and a Redis that saves to disk to keep its history.
       - key: AJ_LLM_ADMIN_KEY
         sync: false
       - key: AJ_LLM_STATE_REDIS_URL
+        sync: false
+      # Most the brain may spend a day on checks and self-tests, in US dollars. 0 switches them off.
+      - key: AJ_LLM_BRAIN_USD_PER_DAY
+        value: "0.50"
+      # An https webhook (Slack-compatible) for budget and outage alerts. Off until set.
+      - key: AJ_LLM_ALERT_URL
         sync: false
       - key: AJ_LLM_APP_BUDGETS
         sync: false

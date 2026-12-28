@@ -18,6 +18,7 @@ class RawCompletion:
     usage: Usage
     tool_calls: tuple[ToolCall, ...] = ()
     replay: Replay | None = None
+    cost_usd: float | None = None   # what the provider says it charged, where it says so
 
 
 @dataclass(frozen=True)
@@ -65,6 +66,8 @@ def stream_sse(client: httpx.Client, provider: str, url: str, *, headers: dict, 
                     payload = response.json()
                 except ValueError:
                     payload = {}
+                if isinstance(payload, list) and payload:
+                    payload = payload[0]
                 raise classify(response.status_code, payload if isinstance(payload, dict) else {})
             event, data = "", []
             for line in response.iter_lines():
@@ -112,6 +115,8 @@ def post_json(client: httpx.Client, provider: str, url: str, *, headers: dict, b
         payload = response.json()
     except ValueError:
         payload = {}
+    if isinstance(payload, list) and payload:    # Gemini wraps an error in a one-item list
+        payload = payload[0]
     if response.status_code >= 400:
         raise classify(response.status_code, payload if isinstance(payload, dict) else {})
     if not isinstance(payload, dict):

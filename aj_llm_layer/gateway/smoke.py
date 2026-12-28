@@ -21,10 +21,18 @@ def main(argv: list[str]) -> int:
     runs = [None] if "--fallback" in argv else [(p.name,) for p in gateway.config.providers]
     failed = False
     for providers in runs:
+        name = providers[0] if providers else ""
+        if name and not any(m.provider == name for m in gateway.catalog.models):
+            # Nothing of this company's is picked by the Layer, so check the key by reading its list. Free.
+            found = gateway.market.fetch(name)
+            failed = failed or not found
+            print(json.dumps({"ok": bool(found), "provider": name, "models_on_sale": len(found or ())}))
+            continue
         # A company without a fast model (xAI) is tried with its standard one.
         fast = providers is None or gateway.catalog.default_for(providers[0], "fast")
         try:
-            r = gateway.complete(CompletionRequest(**base, tier="fast" if fast else "standard", providers=providers),
+            r = gateway.complete(CompletionRequest(**base, tier="fast" if fast else "standard", providers=providers,
+                                                   model_pool="all"),
                                  app="smoke")
             print(json.dumps({"ok": True, "provider": r.provider, "model": r.model,
                               "latency_ms": r.latency_ms, "fallback_used": r.fallback_used,
