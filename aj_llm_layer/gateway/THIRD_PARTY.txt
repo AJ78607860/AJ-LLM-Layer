@@ -22,3 +22,11 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+--------------------------------------------------------------------------------
+web/ai-*.svg are the marks of the AI companies the gateway can call, from LobeHub's icon set
+(https://github.com/lobehub/lobe-icons, package @lobehub/icons-static-svg 1.107.0), used under the MIT License above.
+Copyright (c) 2023 LobeHub
+
+Only the size of each file was changed. The marks are trademarks of their owners. They are used only to say which
+company a model comes from, and no company here endorses this project or is linked with it.

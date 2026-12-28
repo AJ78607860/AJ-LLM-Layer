@@ -7,8 +7,8 @@ const hexRgb = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
 const seeded = (seed) => () => { seed |= 0; seed = (seed + 0x6d2b79f5) | 0; let t = Math.imul(seed ^ (seed >>> 15), 1 | seed); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
 
 class Orb {
-  /* logo(id, light) returns a loaded picture or null; pick(id) opens a platform */
-  constructor({ logo, pick }) { this.logo = logo; this.pick = pick; this.cv = this.lc = null; this.raf = 0; this.vis = true; this.t0 = null; this.apps = []; this.now = 0; this.view = 'platforms'; this.open = ''; this.light = false; this.fresh = {}; this.seen = null; }
+  /* logo(id, light) and mark(model) return a loaded picture or null; pick(id) opens a platform */
+  constructor({ logo, mark, pick }) { this.logo = logo; this.mark = mark; this.pick = pick; this.cv = this.lc = null; this.raf = 0; this.vis = true; this.t0 = null; this.apps = []; this.now = 0; this.view = 'platforms'; this.open = ''; this.light = false; this.fresh = {}; this.seen = null; }
   /* apps: [{ id, name, calls, hot, sub, home, runs: [hours] }] */
   set({ apps, now, view, open, light }) {
     /* a platform that has called since the last refresh lights up */
@@ -144,7 +144,7 @@ class Orb {
         ctx.save(); ctx.translate(CX, CY); ctx.scale(word, word); ctx.translate(-CX, -CY); ctx.fillStyle = light ? 'rgba(255,255,255,.97)' : 'rgba(9,13,34,.95)'; ctx.strokeStyle = a.tint; ctx.lineWidth = 1.5; ctx.shadowColor = a.tint; ctx.shadowBlur = 24 * S; ctx.beginPath(); ctx.roundRect(x, y, w, h, 14); ctx.fill(); ctx.shadowBlur = 0; ctx.stroke();
         ctx.textBaseline = 'middle'; const put = (s, px, py, font, c, right) => { ctx.font = font; ctx.fillStyle = c; ctx.textAlign = right ? 'right' : 'left'; ctx.fillText(s, px, py); }, L16 = x + 16, R16 = x + w - 16;
         put(a.name, L16, y + 22, '600 16px Inter, system-ui, sans-serif', ink); put(a.rule, L16, y + 42, '500 12.5px Inter, system-ui, sans-serif', light ? a.tint : 'rgb(' + mix(rgb, [255, 255, 255], .3).join(',') + ')'); put(a.sub, L16, y + 64, '500 13px "JetBrains Mono", monospace', ink); put(a.month, R16, y + 22, '500 12.5px Inter, system-ui, sans-serif', ink3, true);
-        spark(a.days, L16, y + 78, w - 32, 24, rgb); a.top.forEach(([m, c], j) => { put(m.length > 25 ? m.slice(0, 24) + '…' : m, L16, y + 122 + 20 * j, '500 12.5px "JetBrains Mono", monospace', ink); put(c, R16, y + 122 + 20 * j, '500 12.5px "JetBrains Mono", monospace', ink, true); });
+        spark(a.days, L16, y + 78, w - 32, 24, rgb); a.top.forEach(([m, c], j) => { const pic = self.mark(m), y0 = y + 122 + 20 * j; if (pic) { ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.roundRect(L16, y0 - 8, 16, 16, 4); ctx.fill(); ctx.drawImage(pic, L16 + 2, y0 - 6, 12, 12); } put(m.length > 23 ? m.slice(0, 22) + '…' : m, L16 + (pic ? 23 : 0), y + 122 + 20 * j, '500 12.5px "JetBrains Mono", monospace', ink); put(c, R16, y + 122 + 20 * j, '500 12.5px "JetBrains Mono", monospace', ink, true); });
         ctx.restore(); }
       wires(t, full && split > .95, sel, light, view);
     };

@@ -57,7 +57,7 @@ function setTheme(t) { document.documentElement.dataset.theme = t; try { localSt
   document.documentElement.dataset.theme = saved === 'light' || saved === 'dark' ? saved : matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark'; }
 
 const blocks = new Blocks();
-const orb = new Orb({ logo: logoPicture, pick: (id) => go('platform', id) });
+const orb = new Orb({ logo: logoPicture, mark: markPicture, pick: (id) => go('platform', id) });
 
 function draw() {
   if (!data) return door('');

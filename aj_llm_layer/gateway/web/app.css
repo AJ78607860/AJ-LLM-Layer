@@ -17,6 +17,7 @@ body{margin:0}
 .top{position:relative;display:flex;align-items:center;gap:14px;min-height:46px}
 .logo{position:relative;flex:0 0 152px;height:26px;display:block}.logo img{width:152px;height:26px}.logo .onD{display:var(--onD)}.logo .onL{display:var(--onL)}
 .lg{flex:0 0 auto;display:inline-block;width:24px;height:24px;border-radius:6px;background-repeat:no-repeat;background-position:center;background-size:cover}
+.aj .ai{width:18px;height:18px;border-radius:5px;margin-right:7px;vertical-align:-4px}.dim>.ai{width:15px;height:15px;border-radius:4px;margin-right:5px;vertical-align:-3px}
 .withlg{display:flex;align-items:center;gap:10px;min-width:0}
 .lcore{position:absolute;left:10.1px;top:10.1px;width:5.8px;height:5.8px;background:#7B93FF;box-shadow:0 0 2.7px 1.3px #7B93FF,0 0 8px 2.3px rgba(123,147,255,.86);animation:lbeat 2.4s infinite}
 @keyframes lbeat{0%,24%,40%,100%{transform:scale(1)}12%{transform:scale(1.18)}32%{transform:scale(1.1)}}

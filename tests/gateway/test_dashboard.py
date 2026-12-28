@@ -111,6 +111,11 @@ def test_the_page_is_locked_down_and_holds_no_data(client, monkeypatch):
         assert client.get(name).status_code == 200, name
     for name in re.findall(r"'([\w-]+\.svg)'", WEB.joinpath("view.js").read_text()):
         assert client.get(f"/dashboard/{name}").headers["content-type"] == "image/svg+xml"
+    marks = re.search(r"const MARKS = '([^']+)'", WEB.joinpath("view.js").read_text()).group(1).split()
+    assert {f"ai-{m}.svg" for m in marks} == {f.name for f in WEB.iterdir() if f.name.startswith("ai-")}
+    assert set(marks) <= set(json.loads(WEB.joinpath("../providers.json").read_text())["providers"])
+    for mark in marks:
+        assert not re.search(r"<script|\son\w+=|href=", client.get(f"/dashboard/ai-{mark}.svg").text), mark
     assert "innerHTML" not in "".join(WEB.joinpath(f).read_text() for f in ("app.js", "view.js", "orb.js", "blocks.js"))
     for name in ("..%2Fhttp.py", "../http.py", "catalog.json", "nothing.js"):
         assert client.get(f"/dashboard/{name}").status_code == 404
@@ -422,6 +427,17 @@ def test_the_owners_note_about_a_key_is_shown(monkeypatch, notes, shown):
     gw = fresh()
     add(gw, 1)
     assert overview(gw, apps=["calibre"], skipped=[])["platforms"][0]["note"] == shown
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="needs node")
+def test_every_model_on_sale_shows_its_makers_mark():
+    from aj_llm_layer.gateway.catalog import load_catalog
+    ids = sorted({m.id for m in load_catalog(None).models})
+    script = WEB.joinpath("view.js").read_text() + ";console.log(JSON.stringify(process.argv.slice(1).map((m) => [m, makerOf(m)])))"
+    found = dict(json.loads(subprocess.run(["node", "-e", script, *ids], capture_output=True, text=True, check=True).stdout))
+    direct = {m.id: m.provider for m in load_catalog(None).models if m.provider != "openrouter"}
+    assert all(found.values()) and {m: found[m] for m in direct} == direct
+    assert found["meta/muse-spark-1.3"] == "meta" and found["amazon/nova-2-lite-v1"] == "amazon_nova"
 
 
 # -- the page fills in -----------------------------------------------------------------------------
