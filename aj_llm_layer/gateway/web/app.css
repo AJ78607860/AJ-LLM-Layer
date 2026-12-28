@@ -15,6 +15,7 @@ body{margin:0}
 .root{position:relative;min-height:900px;display:flex;flex-direction:column;gap:14px;padding:16px 28px 18px;overflow:hidden;background:var(--bg);color:var(--ink);font-family:Inter,system-ui,sans-serif;font-size:14px;line-height:1.45}
 .grid{position:absolute;inset:0;pointer-events:none;background-image:linear-gradient(var(--gridc) 1px,transparent 1px),linear-gradient(90deg,var(--gridc) 1px,transparent 1px);background-size:44px 44px}
 .top{position:relative;display:flex;align-items:center;gap:14px;min-height:46px}
+.aj .home1{display:flex;align-items:center;gap:8px;border:0;background:none;padding:0;min-height:44px}
 .logo{position:relative;flex:0 0 152px;height:26px;display:block}.logo img{width:152px;height:26px}.logo .onD{display:var(--onD)}.logo .onL{display:var(--onL)}
 .lg{flex:0 0 auto;display:inline-block;width:24px;height:24px;border-radius:6px;background-repeat:no-repeat;background-position:center;background-size:cover}
 .aj .ai{width:18px;height:18px;border-radius:5px;margin-right:7px;vertical-align:-4px}.dim>.ai{width:15px;height:15px;border-radius:4px;margin-right:5px;vertical-align:-3px}
@@ -22,16 +23,16 @@ body{margin:0}
 .lcore{position:absolute;left:10.1px;top:10.1px;width:5.8px;height:5.8px;background:#7B93FF;box-shadow:0 0 2.7px 1.3px #7B93FF,0 0 8px 2.3px rgba(123,147,255,.86);animation:lbeat 2.4s infinite}
 @keyframes lbeat{0%,24%,40%,100%{transform:scale(1)}12%{transform:scale(1.18)}32%{transform:scale(1.1)}}
 @media (prefers-reduced-motion:reduce){.lcore{animation:none}}
-.brand{display:flex;align-items:center;gap:8px;flex:0 0 auto}
+.brand{display:flex;align-items:center;gap:8px;flex:1 1 0;min-width:max-content}
 .status{display:flex;align-items:center;gap:10px;padding:9px 20px;border-radius:999px;border:1px solid var(--accentLine);background:var(--chip);font-size:15px;font-weight:600;white-space:nowrap;box-shadow:0 0 24px rgba(124,147,255,.35),inset 0 0 12px rgba(124,147,255,.15)}
-.seg{display:flex;padding:3px;border-radius:12px;border:1px solid var(--edge);background:var(--chip);margin-right:auto}
+.seg{display:flex;padding:3px;border-radius:12px;border:1px solid var(--edge);background:var(--chip);margin-left:8px}
 .aj .seg button{border:0;background:none;border-radius:9px;min-height:38px;padding:0 14px;font-size:14px;font-weight:500;color:var(--ink2);white-space:nowrap}.aj .seg button.on{background:var(--pick);color:var(--pickInk);font-weight:600}
-.coP .ph>*{white-space:nowrap}.aj .coP .link{padding-left:4px}.coP h2{letter-spacing:-.01em}.chips{display:flex;flex-wrap:wrap;gap:7px}.chips>span{display:inline-flex;align-items:center;font-size:14px;padding:5px 11px 5px 9px;border:1px solid var(--line);border-radius:9px;white-space:nowrap}.chips .sq{margin-right:8px}.chips .ai{margin-right:6px}
+.coP .ph>*{white-space:nowrap}.aj .coP .link{padding-left:4px}.coP h2{letter-spacing:-.01em}.chips b{font-weight:400}.chips{display:flex;flex-wrap:wrap;gap:7px}.chips>span{display:inline-flex;align-items:center;font-size:14px;padding:5px 11px 5px 9px;border:1px solid var(--line);border-radius:9px;white-space:nowrap}.chips .sq{margin-right:8px}.chips .ai{margin-right:6px}
 .filters{display:flex;flex-wrap:wrap;gap:10px;align-items:flex-end;padding:2px 0 6px}.filters label{display:flex;flex-direction:column;gap:4px;font-size:14px;color:var(--ink3);flex:1 1 130px;min-width:0}.filters .find1{flex:2 1 200px}
 .filters input,.filters select{width:100%;min-height:44px;padding:0 12px;border-radius:10px;border:1px solid var(--edge);background:var(--card);color:var(--ink);font:500 15px Inter,system-ui,sans-serif}.filters input::placeholder{color:var(--ink3)}
 .filters input:focus-visible,.filters select:focus-visible{outline:2px solid var(--accent);outline-offset:2px}.aj .filters .link{margin:0;padding:0 6px}
 .aj .save{min-height:44px;padding:0 16px;border:0;border-radius:10px;background:var(--pick);color:var(--pickInk);font-size:15px;font-weight:600;white-space:nowrap}
-.right{display:flex;align-items:center;justify-content:flex-end;gap:12px;flex:0 0 auto;margin-left:auto}
+.right{display:flex;align-items:center;justify-content:flex-end;gap:12px;flex:1 1 0}
 .stage{position:relative;flex:1;display:grid;grid-template-columns:clamp(300px,25cqw,430px) minmax(0,1fr) clamp(300px,25cqw,430px);gap:22px;align-items:start}
 .sub{position:relative;flex:1;display:grid;grid-template-columns:clamp(280px,23cqw,360px) minmax(0,1fr);gap:26px;align-items:start}
 .col{display:flex;flex-direction:column;gap:14px;min-width:0}
@@ -68,7 +69,7 @@ body{margin:0}
 .aj .dock button.on{background:var(--pick);color:var(--pickInk);font-weight:600}
 .cards{display:none}
 .peek .mid0{visibility:hidden}.coreN{display:none;font-size:14px;opacity:.85}@container (min-width:480px){.coreN{display:block}}
-.key{align-self:center;text-align:center;font-size:14px;display:flex;flex-direction:column;align-items:center;gap:2px}.key i{display:inline-block;width:9px;height:9px;border-radius:5px;margin-right:7px}
+.key{align-self:center;text-align:center;font-size:13px;display:flex;flex-direction:column;align-items:center;gap:2px}.key i{display:inline-block;width:9px;height:9px;border-radius:5px;margin-right:7px}
 .kpis{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px 10px;padding-top:4px}.kpis>div{display:flex;flex-direction:column;gap:1px}.kpis .mono{font-size:21px;font-weight:600;letter-spacing:-.03em;text-shadow:var(--numGlow)}.kpis .mid{font-size:14px;line-height:1.3}
 .shares{display:flex;flex-direction:column}.shares>div,.aj .shares button{display:grid;grid-template-columns:minmax(0,1fr) 64px 84px;gap:5px 8px;align-items:center;text-align:right;font-size:14px}.shares>div{font-size:14px}
 .aj .shares button{border:0;background:none;padding:7px 0;border-top:1px dashed var(--line);font-size:15px}.shares .withlg{text-align:left}.shares .meter{grid-column:1/-1;height:4px}
@@ -99,18 +100,19 @@ body{margin:0}
 .two{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
 .h1{font:600 30px/1.15 "Space Grotesk",Inter,sans-serif;letter-spacing:-.02em}
 .find{font:600 21px/1.3 "Space Grotesk",Inter,sans-serif;letter-spacing:-.01em;text-wrap:balance}
-.foot{position:relative;align-self:flex-start;font-size:14px;color:var(--ink3)}
+.foot{position:relative;align-self:flex-start;font-size:13px;color:var(--ink3)}
 .meter{position:relative;height:6px;border-radius:3px;background:var(--track)}
 .meter i{position:absolute;left:0;top:0;bottom:0;border-radius:3px}
 .meter u{position:absolute;top:-4px;bottom:-4px;width:2px;background:var(--ink)}
 .cols{display:flex;align-items:flex-end;gap:3px}
 .cols>div{flex:1;min-width:0}
+@container (max-width:1500px){.shares>div,.aj .shares button{grid-template-columns:minmax(0,1fr) 50px 68px;column-gap:4px}.home .splitP .shares .dim{letter-spacing:-.02em}}
 @container (max-width:1260px){.upd{display:none}.aj .dock button{padding:0 13px}}
 .t .says{text-align:left;white-space:normal;min-width:230px}
 @container (max-width:900px){
 .t.stack .says{grid-column:1/-1;min-width:0}.sub .ph>.dim{flex:0 1 50%;text-align:right}
 .root{padding:14px 16px 24px;gap:16px;min-height:0}
-.top{flex-wrap:wrap}.brand{order:1}.right{order:2}.seg{order:4;width:100%}.aj .seg button{flex:1}.status{order:3;width:100%;justify-content:center;font-size:14px;padding:9px 8px}
+.top{flex-wrap:wrap}.brand{order:1}.right{order:2}.seg{order:4;margin:0;width:100%}.brand{flex-wrap:wrap}.aj .seg button{flex:1}.status{order:3;width:100%;justify-content:center;font-size:14px;padding:9px 8px}
 .stage,.sub{grid-template-columns:minmax(0,1fr);gap:16px}
 .stage .C{order:-1}.stage .R{order:0}.stage .L{order:1}
 .L,.R{transform:none}
@@ -147,21 +149,23 @@ body{margin:0}
 .root{min-height:100vh}
 /* The centre is limited by the window's height as well as its width, so the home screen fits without scrolling.
    The pixels taken off are everything above and below it. */
-@container (min-width:900.02px){.stage .orb{align-self:center;width:min(100%,max(380px,(100vh - 308px)*656/640))}.home .orb{width:min(100% + 48px,max(380px,(100vh - 254px)*656/640))}
+@container (min-width:900.02px){.stage .orb{align-self:center;width:min(100%,max(380px,(100vh - 308px)*656/640))}.home .orb{width:min(100% + 48px,max(380px,(100vh - 238px)*656/640))}
 .home{grid-template-columns:clamp(290px,22cqw,410px) minmax(0,1fr) clamp(290px,22cqw,410px)}.home .stats,.home .how{display:none}
 /* The side columns run down beside the menu, and the last card in each takes whatever height is left. Rows that don't fit
    are left out whole. */
 .home{align-items:stretch}.home .L,.home .R{margin-bottom:-66px}.home .L{transform:perspective(2400px) rotateY(5deg)}.home .R{transform:perspective(2400px) rotateY(-5deg)}
-.home .C{justify-content:center}.home .grow{flex:1 1 0;min-height:150px;overflow:hidden}.home .feed{flex:1 1 0;min-height:0;flex-wrap:wrap;overflow:hidden}}
+.home .C{justify-content:center}.home .grow{flex:1 1 0;min-height:150px;overflow:hidden}.home .feed{flex:1 1 0;min-height:0;flex-wrap:wrap;overflow:hidden}
+.home .L [data-fit]{display:none}.home .L .in{display:flex}.home .splitP{flex:1 0 auto}.home .splitP .shares{flex:1 0 auto}.home .splitP .shares button{flex:1 0 auto;max-height:64px}
+.home .splitP.cutoff{flex:1 1 0;min-height:118px;overflow:hidden}.home .cutoff.tall{min-height:200px}.home .cutoff .shares{flex:1 1 0;min-height:0;flex-wrap:wrap;overflow:hidden}.home .cutoff .shares>*{width:100%}.home .cutoff .shares button{flex:0 0 auto}}
 .door .logo{flex:0 0 26px;width:152px;margin-bottom:8px}
 /* Shorter windows keep what matters most: the cards that have a page of their own go. */
-@media (max-height:1080px){@container (min-width:900.02px){.home .splitP,.home .brainP,.home .keysP{display:none}
-.home .chips>span{font-size:0;padding:5px 8px}.home .chips .sq{margin-right:6px}.home .chips .ai{width:20px;height:20px;margin:0}}}
-@media (max-height:940px){@container (min-width:900.02px){
+@media (max-height:1080px){@container (min-width:900.02px){.home .brainP{display:none}
+.home .chips .marked{font-size:0}.home .chips>span{padding:5px 8px}.home .chips .sq{margin-right:6px}.home .chips .ai{width:20px;height:20px;margin:0}}}
+@media (max-height:880px){@container (min-width:900.02px){
 .home .L,.home .R{gap:10px}.home .panel{padding:11px 16px;gap:5px}.home .kpis{gap:7px 10px}.home .feed .row{padding:5px 0}
-.home .monthP{display:none}.home .grow{min-height:92px}.home .R .mid{line-height:1.35}
+.home [role=img]{height:28px!important}
 }}
 /* Shorter still, as on a laptop with the browser's bars showing: the circle is as wide as the height allows, so the side
    columns take the spare width and their words need fewer lines. */
 @media (max-height:760px){@container (min-width:1200px){.home{grid-template-columns:clamp(300px,25cqw,430px) minmax(0,1fr) clamp(300px,25cqw,430px)}}}
-@media (max-height:700px){@container (min-width:900.02px){.home .orb{width:min(100% + 48px,max(380px,(100vh - 206px)*656/640))}}}
+@media (max-height:700px){@container (min-width:900.02px){.home .orb{width:min(100% + 48px,max(380px,(100vh - 190px)*656/640))}}}

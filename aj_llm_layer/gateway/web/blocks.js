@@ -45,7 +45,7 @@ class Blocks {
       for (let i = 0; i < c.cells.length - 1; i++) { const [x, y] = c.cells[i], [px, py] = c.cells[i + 1], at = (a, b) => (b + (a - b) * c.part) * STEP, f = 1 - i / TAIL, s = SQUARE * (.55 + .45 * f), X = at(x, px), Y = at(y, py);
         if (!i) { g.fillStyle = `rgba(${col},${this.light ? .10 : .16})`; g.fillRect(X - s * 1.2, Y - s * 1.2, s * 2.4, s * 2.4); }
         g.fillStyle = `rgba(${col},${(this.light ? .42 : .62) * f * f})`; g.fillRect(X - s / 2, Y - s / 2, s, s); } }
-    g.globalCompositeOperation = 'destination-out'; g.fillStyle = 'rgba(0,0,0,.75)'; for (const r of this.faint) g.fillRect(...r); g.globalCompositeOperation = 'source-over';
+    g.globalCompositeOperation = 'destination-out'; g.fillStyle = 'rgba(0,0,0,.35)'; for (const r of this.faint) g.fillRect(...r); g.globalCompositeOperation = 'source-over';
     for (const [x, y, w, h] of this.busy) g.clearRect(x - 3, y - 3, w + 6, h + 6);
   }
 }

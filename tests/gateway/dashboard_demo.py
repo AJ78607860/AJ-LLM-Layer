@@ -63,11 +63,11 @@ EVIDENCE = {
 SIZE = {"extraction": (2600, 320), "conversation": (1300, 210), "coding": (5600, 950), "writing": (1500, 480), "research": (4200, 800)}
 
 
-def demo_gateway(*, calm: bool = False, now: float = NOW) -> Gateway:
+def demo_gateway(*, calm: bool = False, now: float = NOW, extra: dict | None = None) -> Gateway:
     env = {"OPENAI_API_KEY": "made-up", "ANTHROPIC_API_KEY": "made-up", "AJ_LLM_SPEND_LIMITS": '{"anthropic": 900, "openai": 400}',
            "AJ_LLM_APP_BUDGETS": json.dumps({"aj_assistant": 320, "calibre": 420, "caliber_qa": 60,
                                              "quadrahelm": 420 if calm else 180})}
-    gateway = Gateway(load_config(env), wall_clock=lambda: now, retry_delay=0)
+    gateway = Gateway(load_config({**env, **(extra or {})}), wall_clock=lambda: now, retry_delay=0)
     store, rng = gateway.health.store, random.Random(7)
 
     def provider(model):

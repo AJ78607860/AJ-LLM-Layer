@@ -306,7 +306,7 @@ def _models(gateway, boards, total) -> list[dict]:
 
 
 def _providers(gateway, days, in_month, this) -> list[dict]:
-    out, now = [], gateway.wall()
+    out, now, sells = [], gateway.wall(), {m.provider for m in gateway.catalog.models}
     checks, _ = gateway.usage.brain_facts()
     for p in gateway.config.providers:
         h, key = gateway.health.status(p.name), bool(p.api_key) or p.name in gateway.selector.available
@@ -315,7 +315,7 @@ def _providers(gateway, days, in_month, this) -> list[dict]:
                     "personal_data_approved": p.personal_data_approved, "code_approved": p.code_approved,
                     "spend_month": h["spend_this_month_usd"], "limit": gateway.config.spend_limits.get(p.name),
                     "benched": h["benched"], "check": checks.get(p.name),
-                    **_state(key, gateway.health.blocked(p.name), h["benched"], checks.get(p.name), now),
+                    **_state(key, p.name in sells, gateway.health.blocked(p.name), h["benched"], checks.get(p.name), now),
                     "calls": int(row.get("calls", 0)), "failed": int(row.get("failed", 0)), "spend": row.get("cost", 0.0),
                     "p50_ms": _latency(row, .5),
                     "spend_days": [sum(v.get("cost", 0) for (_, q, _), v in days[d].items() if q == p.name)
@@ -323,13 +323,16 @@ def _providers(gateway, days, in_month, this) -> list[dict]:
     return out
 
 
-def _state(key: bool, blocked: str | None, benched: dict | None, check: dict | None, now: float) -> dict:
-    """Whether a company is answering: "working", "failing" (with why), "limit", "unchecked" or "no_key".
+def _state(key: bool, sells: bool, blocked: str | None, benched: dict | None, check: dict | None, now: float) -> dict:
+    """Whether a company is answering: "working", "failing" (with why), "limit", "unchecked", "no_models" (we list
+    none of its models, so nothing is sent to it and nothing is checked) or "no_key".
 
     The hourly check is what says a company is down for good: the rest after a failure is only minutes long.
     """
     if not key:
         return {"state": "no_key", "why": None}
+    if not sells:
+        return {"state": "no_models", "why": None}
     if blocked == "spend_limit_reached":
         return {"state": "limit", "why": None}
     if benched:

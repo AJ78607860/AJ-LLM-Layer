@@ -646,3 +646,43 @@ def test_calls_can_be_searched_and_filtered(client):
     assert all(x["cost_usd"] >= 1 for x in ask(period="month", min_cost=1)["calls"])
     for bad in ({"period": "year"}, {"limit": 10001}, {"result": "maybe"}, {"min_cost": -1}):
         assert client.get("/v1/admin/usage/calls", params=bad, headers=bearer(ADMIN)).status_code == 422
+
+
+# -- the approved look ---------------------------------------------------------------------------------
+def test_a_company_whose_models_we_do_not_list_is_named_and_not_counted(monkeypatch):
+    """A Portkey key alone drew a tile with no name, and "4 of 8 OK" when nothing had been checked."""
+    gw = demo_gateway(calm=True, extra={"PORTKEY_API_KEY": "made-up"})
+    o = checked(gw, monkeypatch, openai="", anthropic="")
+    assert next(p for p in o["providers"] if p["id"] == "portkey")["state"] == "no_models"
+    shown = fill(o)
+    assert "Portkey" in shown["platforms"] and "2 of 2 OK" in shown["platforms"] and "Not used" in shown["companies"]
+
+
+def test_the_logo_opens_the_home_screen_from_every_page():
+    page = WEB.joinpath("index.html").read_text()
+    logo = re.search(r"<button[^>]*class=\"home1\"[^>]*>(.*?)</button>", page, re.S)
+    assert 'data-click="goHome"' in logo[0] and logo[1].count('alt="Ledgers Lab"') == 2
+    assert page.index(logo[0]) < page.index('class="dock"') and "goHome: go.platforms" in WEB.joinpath("view.js").read_text()
+
+
+def test_the_ring_never_takes_its_colour_from_who_spends_most():
+    """One platform with 95% of the spend turned the whole ring its own colour. The two largest slices are violet
+    and blue whoever they belong to."""
+    js = WEB.joinpath("orb.js").read_text()
+    assert "dark: ['#8878FF', '#5B93FF'" in js and "(self.light ? RING.light : RING.dark)[j % 9]" in js
+
+
+def test_a_deploy_never_leaves_old_scripts_with_a_new_page(client):
+    page = client.get("/dashboard").text
+    build = re.search(r'<meta name="build" content="([0-9a-f]{12})">', page)[1]
+    linked = re.findall(r'(?:src|href)="(/dashboard/[a-z]+\.(?:css|js)[^"]*)"', page)
+    assert len(linked) == 5 and all(link.endswith("?v=" + build) for link in linked)
+    assert all(client.get(link).status_code == 200 for link in linked)
+    assert client.get(READS[0], headers=bearer(ADMIN)).json()["build"] == build
+
+
+def test_a_broken_request_is_logged_by_app_and_field_without_its_words(client, caplog):
+    sent = {"task": "SECRET words", "made_up_SECRET": 1}
+    r = client.post("/v1/complete", json=sent, headers=bearer(APP_KEY))
+    line = next(x.getMessage() for x in caplog.records if "llm_request_invalid" in x.getMessage())
+    assert r.status_code == 422 and "app=" + KEYS.split(":")[0] in line and "other" in line and "SECRET" not in line
