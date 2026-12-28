@@ -14,7 +14,7 @@ from aj_llm_layer.gateway.providers import RawCompletion
 from aj_llm_layer.gateway.providers.base import Delta
 from aj_llm_layer.gateway.responses import ResponsesError, ResponsesService
 from aj_llm_layer.gateway.types import Usage
-from aj_llm_layer.gateway.usage import DAY, KEEP_TOTALS, UsageLedger, bucket, percentile
+from aj_llm_layer.gateway.usage import DAY, KEEP_TOTALS, UsageLedger, bucket, call_log_seconds, percentile
 
 from .fakeredis_stub import FakeRedis
 from .test_router import BASE_ENV, Clock, Fake, req
@@ -53,7 +53,7 @@ def test_an_answer_is_counted_for_its_app_model_and_family():
     assert row["cost"] == pytest.approx(out.cost_usd) and "failed" not in row and "fallback" not in row
     month = gw.usage.months(["2026-12"])["2026-12"]["calibre", out.provider, out.model, "writing"]
     assert month["calls"] == 1 and month["tier:standard"] == 1 and month["sel:untested"] == 1
-    assert gw.usage.detail(TODAY)["calibre", "family"] == {"writing": 1}
+    assert gw.usage.detail([TODAY])["calibre", "family"] == {"writing": 1}
     assert gw.usage.latest()["last"] == {"calibre": int(T0)}
 
 
@@ -166,7 +166,7 @@ def test_forced_calls_are_told_apart_from_chosen_ones():
     gw, _, _ = gateway(env=ROUTED)
     gw.complete(ask(model="gpt-6.2-sol", providers=("openai",)), app="ledgers_lab")
     gw.complete(ask(), app="calibre")
-    assert gw.usage.detail(TODAY)["ledgers_lab", "sel"] == {"pinned": 1}
+    assert gw.usage.detail([TODAY])["ledgers_lab", "sel"] == {"pinned": 1}
     month = gw.usage.months(["2026-12"])["2026-12"]
     assert not any(k[0] == "ledgers_lab" and v.get("picked") for k, v in month.items())   # not routing's choice
     assert sum(v.get("picked", 0) for v in month.values()) == 1
@@ -184,10 +184,11 @@ def test_no_prompt_answer_or_free_text_is_ever_stored():
     gw.feedback(out.call_id, True, app="calibre")
     kept = json.dumps([store._rows, store._values, store._hashes], default=str)
     assert "from openai" not in kept and "from anthropic" not in kept   # what the fakes answer
-    assert SECRET not in kept and "secret_purpose" not in kept
+    assert SECRET not in kept
     assert set(gw.usage.calls()[0]) == {"id", "app", "family", "tier", "personal", "selection", "first_pick", "provider",
                                         "model", "ok", "fallback", "error", "latency_ms", "correct", "at", "tokens_in",
-                                        "tokens_out", "cost_usd", "own_ms", "tools_sent", "tools_used"}
+                                        "tokens_out", "cost_usd", "own_ms", "tools_sent", "tools_used", "purpose"}
+    assert gw.usage.calls()[0]["purpose"] == "secret_purpose"     # a label of a-z, 0-9 and _, for the owner's call log
 
 
 def test_a_broken_store_never_stops_an_answer():
@@ -219,7 +220,7 @@ def test_failed_sign_ins_are_written_at_most_once_a_second():
     assert ledger.failed_sign_ins([TODAY]) == {"calibre": 500, "?": 1}
 
 
-def test_totals_are_kept_for_over_13_months_and_calls_for_7_days():
+def test_totals_are_kept_for_over_13_months_and_calls_for_30_days():
     assert KEEP_TOTALS >= 397 * DAY
     client = FakeRedis()
     kept = {}
@@ -227,15 +228,20 @@ def test_totals_are_kept_for_over_13_months_and_calls_for_7_days():
     gw, _, _ = gateway(store=RedisStore(client, environment="test"))
     gw.complete(ask(), app="calibre")
     assert kept[f"use:day:{TODAY}"] == kept["use:month:2026-12"] == KEEP_TOTALS
-    assert kept[f"use:calls:{TODAY}"] == 7 * DAY
+    assert kept[f"use:calls:{TODAY}"] == 30 * DAY
 
 
-def test_calls_older_than_7_days_are_not_returned():
+def test_calls_older_than_30_days_are_not_returned():
     gw, clock, _ = gateway()
     gw.complete(ask(), app="calibre")
     assert len(gw.usage.calls()) == 1 and gw.usage.calls(app="other") == []
-    clock.now += 7 * DAY + 1
+    clock.now += 30 * DAY + 1
     assert gw.usage.calls() == []
+
+
+@pytest.mark.parametrize("setting, days", [("", 30), ("7", 7), ("90", 90), ("0", 30), ("91", 30), ("soon", 30)])
+def test_the_owner_can_choose_how_long_calls_are_kept(setting, days):
+    assert call_log_seconds({"AJ_LLM_CALL_LOG_DAYS": setting}) == days * DAY
 
 
 def test_redis_and_memory_agree_and_an_outage_is_reported():
@@ -313,3 +319,15 @@ def test_app_budgets_ignore_only_what_is_wrong():
     assert load_config(env).app_budgets == {"calibre": 420.0, "sandbox": 5.5}
     assert load_config({"AJ_LLM_APP_BUDGETS": "not json"}).app_budgets == {}
     assert load_config({"AJ_LLM_APP_BUDGETS": "[1]"}).app_budgets == {}
+
+
+def test_finding_calls_keeps_to_the_days_and_filters_asked_for():
+    gw, _, _ = gateway()
+    for app, purpose in (("calibre", "invoice_coding"), ("calibre", "bank_match"), ("quadrahelm", "invoice_coding")):
+        gw.complete(ask(purpose=purpose), app=app)
+    find = lambda **k: gw.usage.find(since=0, **k)
+    assert find()["matched"] == 3 and find(app="calibre")["matched"] == 2 and find(limit=1)["matched"] == 3
+    assert find(text="Invoice coding")["matched"] == 2 and find(text="calibre invoice")["matched"] == 1 and find(text="bank-match")["matched"] == 1
+    assert find(answered=False)["matched"] == 0 and find(min_cost=99)["matched"] == 0
+    assert find()["cost"] == pytest.approx(sum(c["cost_usd"] or 0 for c in find()["calls"]))
+    assert gw.usage.find(since=T0 + 1)["matched"] == 0
