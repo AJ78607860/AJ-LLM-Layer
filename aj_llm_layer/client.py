@@ -102,6 +102,13 @@ class LLMClient:
         response.raise_for_status()
         return response.json()
 
+    def tool_review(self) -> dict:
+        """This app's tools over 30 days: `unused` names the ones no model ever asked for. Leave them out of the
+        next calls and every answer gets faster and cheaper."""
+        response = self._client.get(f"{self._url}/v1/tools/review", headers=self._headers, timeout=self._timeout)
+        response.raise_for_status()
+        return response.json()
+
     def chat(self, prompt: str, *, system: str | None = None, history: list[dict] | None = None,
              **options) -> CompletionResult:
         messages = [Message(**m) for m in (history or [])]

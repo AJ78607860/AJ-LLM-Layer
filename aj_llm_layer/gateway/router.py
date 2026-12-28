@@ -60,6 +60,10 @@ class Run:
     billed: list[Billed] = field(default_factory=list)
     failed_checks: set[str] = field(default_factory=set)   # call ids already graded wrong
     counted: bool = False
+    clock: Callable[[], float] = time.monotonic
+    started: float | None = None
+    waited: float = 0.0                 # seconds spent waiting for providers; the rest of a call is the Layer's own
+    tools: tuple = ()                   # (name, definition) of each tool the app sent
 
 
 class Gateway:
@@ -166,7 +170,8 @@ class Gateway:
         started = self._clock()
         request, understanding = self.resolve(request, app)
         candidates, attempts, _ = self._candidates(request, app)
-        run = Run(app, request, candidates, tuple(attempts), understanding["tier_source"] == "app")
+        run = Run(app, request, candidates, tuple(attempts), understanding["tier_source"] == "app", clock=self._clock,
+                  started=started, tools=tuple((t.name, (t.description, t.parameters)) for t in request.tools))
         with self._always_counted(run, attempts, started):
             return self._complete(run, attempts, understanding, started)
 
@@ -198,11 +203,13 @@ class Gateway:
                 try:
                     raw = provider.complete(request, model)
                 except ProviderError as exc:
+                    run.waited += self._clock() - t0
                     elapsed = int((self._clock() - t0) * 1000)
                     attempts.append(Attempt(provider=name, model=model, outcome=exc.kind.value,
                                             latency_ms=elapsed))
                     last = exc
                     self.health.record_failure(name, exc.kind)
+                    self.health.note(name, model, exc.kind)
                     if exc.kind not in (ErrorKind.BAD_REQUEST, ErrorKind.REFUSED):
                         self.ledger.record_attempt(family, self.label(name, model), ok=False,
                                                    timeout=exc.kind is ErrorKind.TIMEOUT,
@@ -212,6 +219,7 @@ class Gateway:
                             time.sleep(self._retry_delay)
                         continue
                     break
+                run.waited += self._clock() - t0
                 elapsed = int((self._clock() - t0) * 1000)
                 attempts.append(Attempt(provider=name, model=model, outcome="ok", latency_ms=elapsed))
                 cost = self._cost(model, raw.usage, name) if raw.cost_usd is None else raw.cost_usd
@@ -220,6 +228,7 @@ class Gateway:
                 if cost is not None:
                     spent = (spent or 0.0) + cost
                 self.health.record_success(name, cost)
+                self.health.note(name, model, None)
                 self.ledger.record_attempt(family, self.label(name, model), ok=True, timeout=False,
                                            latency_ms=elapsed, cost_usd=cost)
                 call_id = self.ledger.new_call(family=family, model=self.label(name, model), provider=name, app=app)
@@ -286,7 +295,8 @@ class Gateway:
         started = self._clock()
         request, understanding = self.resolve(request, app)
         candidates, attempts, _ = self._candidates(request, app)
-        run = Run(app, request, candidates, tuple(attempts), understanding["tier_source"] == "app")
+        run = Run(app, request, candidates, tuple(attempts), understanding["tier_source"] == "app", clock=self._clock,
+                  started=started, tools=tuple((t.name, (t.description, t.parameters)) for t in request.tools))
         with self._always_counted(run, attempts, started):
             yield from self._stream(run, attempts, understanding, started)
 
@@ -329,10 +339,12 @@ class Gateway:
                     if raw is None:
                         raise ProviderError(ErrorKind.UNAVAILABLE, name, "stream ended early")
                 except ProviderError as exc:
+                    run.waited += self._clock() - t0
                     elapsed = int((self._clock() - t0) * 1000)
                     attempts.append(Attempt(provider=name, model=model, outcome=exc.kind.value, latency_ms=elapsed))
                     last = exc
                     self.health.record_failure(name, exc.kind)
+                    self.health.note(name, model, exc.kind)
                     if exc.kind not in (ErrorKind.BAD_REQUEST, ErrorKind.REFUSED):
                         self.ledger.record_attempt(family, self.label(name, model), ok=False,
                                                    timeout=exc.kind is ErrorKind.TIMEOUT,
@@ -347,6 +359,7 @@ class Gateway:
                             time.sleep(self._retry_delay)
                         continue
                     break
+                run.waited += self._clock() - t0
                 elapsed = int((self._clock() - t0) * 1000)
                 attempts.append(Attempt(provider=name, model=model, outcome="ok", latency_ms=elapsed))
                 cost = self._cost(model, raw.usage, name) if raw.cost_usd is None else raw.cost_usd
@@ -355,6 +368,7 @@ class Gateway:
                 if cost is not None:
                     spent = (spent or 0.0) + cost
                 self.health.record_success(name, cost)
+                self.health.note(name, model, None)
                 self.ledger.record_attempt(family, self.label(name, model), ok=True, timeout=False,
                                            latency_ms=elapsed, cost_usd=cost)
                 call_id = self.ledger.new_call(family=family, model=self.label(name, model), provider=name, app=app)
@@ -407,6 +421,10 @@ class Gateway:
                      "price_in_per_m": m.input, "price_out_per_m": m.output,
                      "price_verified": m.price_verified, **self.ledger.summary(fam, m.id)}
                     for m in self.catalog.models]
+            # Models asked for by name have a record too, though no tier: the Layer doesn't pick them by itself.
+            rows += [{"model": name, "provider": name.split("/")[0], "tier": None, "price_in_per_m": None,
+                      "price_out_per_m": None, "price_verified": False, **self.ledger.summary(fam, name)}
+                     for name in self.ledger.models(fam) if self.catalog.get(name) is None]
             rows.sort(key=lambda r: (-(r["accuracy_lower_bound"] or 0),
                                      r["cost_per_correct_usd"] if r["cost_per_correct_usd"] is not None else 1e9,
                                      r["model"]))
@@ -430,9 +448,16 @@ class Gateway:
             return entry.cost(usage.input_tokens, usage.output_tokens)
         return self.market.cost(provider, model, usage.input_tokens, usage.output_tokens) if provider else None
 
+    def use_catalog(self, catalog: Catalog) -> None:
+        """Put a refreshed catalogue (new prices, models gone from sale) to use, between calls."""
+        self.catalog = self.selector.catalog = self.market.catalog = catalog
+
     def status(self) -> dict:
         status = self.config.status()
+        checks, _ = self.usage.brain_facts()
         for name, info in status.items():
+            if name in checks:
+                info["last_check"] = checks[name]
             info.update(self.health.status(name))
             info["models_on_sale"] = self.market.size(name)
             info["catalog_models"] = [m.id for m in self.catalog.models if m.provider == name]
@@ -455,12 +480,14 @@ class Gateway:
             self.count(run, attempts, error=outcome, latency_ms=int((self._clock() - started) * 1000))
         else:
             self.count(run, attempts, provider=result.provider, model=result.model, selection=result.selection,
-                       fallback=result.fallback_used, latency_ms=result.latency_ms, call_id=result.call_id)
+                       fallback=result.fallback_used, latency_ms=result.latency_ms, call_id=result.call_id,
+                       tools_used=tuple(c.name for c in result.tool_calls))
 
     def count(self, run: Run, attempts, *, latency_ms: int, provider: str = "", model: str = "", selection: str = "",
-              fallback: bool = False, error: str = "", call_id: str = "") -> None:
+              fallback: bool = False, error: str = "", call_id: str = "", tools_used: tuple[str, ...] = ()) -> None:
         """Put one finished call in the usage ledger. Never raises."""
         run.counted = True
+        own = None if run.started is None else max(0.0, (run.clock() - run.started - run.waited) * 1000)
         try:
             tried = [a for a in attempts if not a.outcome.startswith("skipped:")]
             if error and tried:
@@ -477,19 +504,28 @@ class Gateway:
                 app=run.app, family=request.task_family, tier=request.tier, personal=request.data_class != "non_personal",
                 selection=selection, first_pick=run.candidates[0].model if run.candidates else "",
                 provider=provider, model=model, ok=not error, fallback=fallback, error=error, latency_ms=latency_ms,
-                billed=tuple(run.billed), correct=False if call_id in run.failed_checks else None, call_id=call_id),
+                billed=tuple(run.billed), correct=False if call_id in run.failed_checks else None, call_id=call_id,
+                own_ms=None if own is None else round(own, 2), tools_sent=len(run.tools), tools_used=len(tools_used)),
                 decision if run.candidates and self.config.selection == "routed" else None)
+            if run.tools and not error:
+                self.usage.tools(run.app, run.tools, tools_used)
         except Exception as exc:  # noqa: BLE001 - counting must never cost anyone their answer
             log.warning("usage_not_recorded error=%s", type(exc).__name__)
 
     def _graded(self, call_id: str, call: dict, correct: bool) -> None:
         """After every grade: count it for the app, and note it if the family's standings changed."""
         self.usage.graded(call_id, call, correct)
+        self.learn(call["family"])
+
+    def learn(self, family: str) -> None:
+        """Compare a family's standings with the last ones and note what changed, with the evidence."""
         try:
-            family = call["family"]
-            before, after = self.usage.standing(family), snapshot(standing(self, family))
+            rows = standing(self, family)
+            before, after = self.usage.standing(family), snapshot(rows)
             if before != after:
-                self.usage.learned(family, before or after, after)
+                self.usage.learned(family, before or after, after, {r["model"]: {
+                    k: r[k] for k in ("graded", "self_tests", "accuracy_lower_bound", "cost_per_correct_usd")}
+                    for r in rows})
         except Exception as exc:  # noqa: BLE001
             log.warning("standing_not_recorded error=%s", type(exc).__name__)
 

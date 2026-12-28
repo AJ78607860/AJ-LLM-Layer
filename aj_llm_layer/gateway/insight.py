@@ -12,7 +12,8 @@ from math import sqrt
 from .appkeys import SkippedEntry
 from .catalog import TIER_RANK
 from .types import CompletionRequest, Message, Usage
-from .usage import NONE, UNMATCHED, answered, clean, percentile
+from .brain_settings import BrainSettings
+from .usage import ANY_TOOL, NONE, UNMATCHED, answered, clean, own_delay, percentile
 
 ERROR_SHARE = .03        # a platform "needs a look" above this share of failed calls today...
 ERROR_CALLS = 3          # ...and at least this many failures, so one unlucky call isn't an alarm
@@ -125,6 +126,9 @@ def overview(gateway, *, apps: list[str], skipped: tuple[SkippedEntry, ...] = ()
 
     platforms = [_platform(gateway, a, "active" if a in {clean(x) for x in apps} else "removed", this, month, days,
                            in_month, recent, detail, facts, failed, before, since, now) for a in ids]
+    tools = usage.tool_use(dates[-30:])
+    for p in platforms:
+        p["tools"] = _tools(gateway, tools.get(p["id"], {}), recent, p["id"])
     platforms.sort(key=lambda p: (-p["calls"], -p["spend_month"], p["id"]))
     families = sorted(set(gateway.ledger.families()) | {k[3] for k in month})
     boards = {f: standing(gateway, f) for f in families}
@@ -147,7 +151,7 @@ def overview(gateway, *, apps: list[str], skipped: tuple[SkippedEntry, ...] = ()
                      "strategy": s.strategy, "selection": gateway.config.selection},
         "platforms": platforms, "models": _models(gateway, days, in_month, boards, this), "providers": providers,
         "families": boards, "families_by_use": _families_by_use(month, boards),
-        "how": _how(detail, month), "decision": _decision(gateway, facts["decisions"], boards),
+        "brain": _brain(gateway), "how": _how(detail, month), "decision": _decision(gateway, facts["decisions"], boards),
         "learned": {"months": [{"month": m, "cost_per_correct": _month_cost_per_right(months[m], s.min_samples)}
                                for m in month_names[-6:]], "events": facts["learned"][:12]},
         "keys": {"active": len(apps), "never_called": sum(1 for a in {clean(x) for x in apps} if a not in facts["last"]),
@@ -206,12 +210,53 @@ def _platform(gateway, app, key, this, month, days, in_month, recent, detail, fa
         "spend_today": day.get("cost", 0.0), "spend_month": total, "spend_days": spend,
         "trend": total / same - 1 if known and same > 0 else None, "budget": budget,
         "p50_ms": _latency(day, .5), "p95_ms": _latency(day, .95),
+        "own_p50_ms": own_delay(day, .5), "own_p95_ms": own_delay(day, .95),
         "graded": graded, "quality": right / graded if enough else None,
         "cost_per_correct": _cost_per_right(last30, gateway.selector.settings.min_samples),
         "last_call": facts["last"].get(app), "failed_sign_ins": failed.get(app, 0),
         "families": dict(sorted(((k, int(v)) for k, v in detail.get((app, "family"), {}).items()), key=lambda kv: -kv[1])),
         "slots": sorted(int(k) for k in detail.get((app, "slot"), {})),
         "models": sorted(models, key=lambda m: (-m["calls"], -m["spend"])), "trouble": trouble}
+
+
+def _tools(gateway, used: dict, recent, app: str) -> dict | None:
+    """What this platform's tools cost it over 30 days, and which ones no model ever asked for. The Layer itself
+    never adds a tool to a call, and never removes one either: that is the platform's decision."""
+    calls = used.get(ANY_TOOL, {}).get("calls", 0)
+    if not calls:
+        return None
+    rows = {name: r for name, r in used.items() if name != ANY_TOOL and r.get("sent")}
+    unused = sorted((n for n, r in rows.items() if not r.get("used") and r["sent"] >= MIN_FINDING_CALLS),
+                    key=lambda n: (-rows[n]["tokens"], n))
+    read = {m.id: m.input for m in gateway.catalog.models}
+    tokens = [(v.get("in", 0), read[m]) for (a, _, m), v in recent.items() if a == app and m in read]
+    price = sum(n * p for n, p in tokens) / total if (total := sum(n for n, _ in tokens)) else None
+    wasted = sum(rows[n]["tokens"] for n in unused)
+    return {"calls": int(calls), "different": len(rows), "per_call": sum(r["sent"] for r in rows.values()) / calls,
+            "tokens_per_call": sum(r["tokens"] for r in rows.values()) / calls, "unused": unused,
+            "unused_tokens_per_call": wasted / calls,
+            "unused_usd": wasted * price / 1_000_000 if price is not None else None}     # before any cache discount
+
+
+def tool_review(gateway, app: str) -> dict:
+    """The same figures for one platform, so it can trim its own list."""
+    now = datetime.fromtimestamp(gateway.wall(), timezone.utc)
+    dates = [_iso(now - timedelta(days=i)) for i in range(30)]
+    used = gateway.usage.tool_use(dates, app).get(clean(app), {})
+    found = _tools(gateway, used, _add_days(gateway.usage.days(dates).values()), clean(app))
+    return {"app": app, "days": 30, **(found or {"calls": 0, "unused": []}),
+            "tools": {n: {k: int(r.get(k, 0)) for k in ("sent", "used", "tokens")}
+                      for n, r in sorted(used.items()) if n != ANY_TOOL}}
+
+
+def _brain(gateway) -> dict:
+    checks, priced = gateway.usage.brain_facts()
+    day = gateway.usage.brain_day()
+    return {"spend_today": day["cost"], "cap": BrainSettings.from_env().usd_per_day, "tests_today": int(day["practice"]),
+            "checked": len(checks), "answering": sum(1 for c in checks.values() if not c["error"]),
+            "last_check": max((c["at"] for c in checks.values()), default=None),
+            "prices_at": priced["at"] if priced else None,
+            "prices_changed": sum(1 for c in priced["changes"] if c["used"]) if priced else 0}
 
 
 def _models(gateway, days, in_month, boards, this) -> list[dict]:
@@ -236,12 +281,13 @@ def _models(gateway, days, in_month, boards, this) -> list[dict]:
 
 def _providers(gateway, days, in_month) -> list[dict]:
     out = []
+    checks, _ = gateway.usage.brain_facts()
     for p in gateway.config.providers:
         h = gateway.health.status(p.name)
         out.append({"id": p.name, "key_configured": bool(p.api_key) or p.name in gateway.selector.available,
                     "personal_data_approved": p.personal_data_approved, "code_approved": p.code_approved,
                     "spend_month": h["spend_this_month_usd"], "limit": gateway.config.spend_limits.get(p.name),
-                    "benched": h["benched"],
+                    "benched": h["benched"], "check": checks.get(p.name),
                     "spend_days": [sum(v.get("cost", 0) for (_, q, _), v in days[d].items() if q == p.name)
                                    for d in in_month]})
     return out
@@ -416,6 +462,9 @@ def _plan(o: dict) -> dict:
             seen.add(f["app"])
             steps.append({"kind": "stop_forcing", "app": f["app"], "model": f["model"], "share": f["share"],
                           "calls": f["calls"], "saving": None})
+    steps += [{"kind": "drop_tools", "app": p["id"], "unused": len(p["tools"]["unused"]), "different": p["tools"]["different"],
+               "calls": p["tools"]["calls"], "tokens": p["tools"]["unused_tokens_per_call"], "saving": None}
+              for p in o["platforms"] if p["tools"] and p["tools"]["unused"]]
     steps += [{"kind": "set_budget", "app": p["id"], "saving": None}
               for p in o["platforms"] if p["spend_month"] > 0 and not p["budget"]]
     save = sum(s["saving"] or 0 for s in steps)

@@ -21,6 +21,7 @@ from starlette.concurrency import run_in_threadpool
 
 from .appkeys import MIN_KEY_CHARS, parse_app_keys, skipped_app
 from .errors import ErrorKind, GatewayError
+from .insight import tool_review
 from .router import Gateway
 from .types import CompletionRequest
 
@@ -276,6 +277,12 @@ def supermarket(app: str = Depends(caller), search: str = Query(default="", max_
     gateway = get_gateway()
     return gateway.market.search(gateway.config.pool(app, pool), search=search, provider=provider.lower(), ready=ready,
                                  max_input_price=max_input_price, sort=sort, limit=limit, offset=offset)
+
+
+@router.get("/v1/tools/review")
+def review_tools(app: str = Depends(caller)):
+    """The calling app's own tools over 30 days: how often each was sent and used, and the ones never used."""
+    return tool_review(get_gateway(), app)
 
 
 @router.post("/v1/admin/providers/{provider}/reset")

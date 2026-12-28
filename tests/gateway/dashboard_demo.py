@@ -51,6 +51,7 @@ WORK = {
     "ledgers_lab": (.002, 1900, .007, None, [(S, "writing", 310, 1500, 480, "standard", "pinned"),
                                              (H, "research", 260, 1300, 210, "fast", "untested")], {"timeout": 3}),
 }
+TOOLS = {"quadrahelm": (22, 9, 400), "aj_assistant": (12, 12, 400)}   # app -> (tools sent, of those used, calls)
 # family -> model -> (graded, right, slowest-5% ms, failures in 1,000)
 EVIDENCE = {
     "extraction": {H: (412, 384, 1900, 6), S: (388, 371, 4200, 5), L: (96, 90, 4600, 11), O: (12, 12, 7800, 0), T: (44, 34, 2100, 14)},
@@ -86,7 +87,7 @@ def demo_gateway(*, calm: bool = False, now: float = NOW) -> Gateway:
             bad = sum(failed.values()) / sum(w[2] for w in work)
             for model, family, calls, tin, tout, tier, selection in work:
                 n = max(1, round(calls * size))
-                base = dict(app=app, family=family, tier=tier, personal=app == "aj_assistant", selection=selection,
+                base = dict(own_ms=1.4 if app == "quadrahelm" else .7, app=app, family=family, tier=tier, personal=app == "aj_assistant", selection=selection,
                             first_pick=model, provider=provider(model), model=model)
                 cost = gateway.catalog.get(model).cost(tin, tout)
                 paid = (Billed(provider(model), model, tin, tout, cost),)
@@ -129,6 +130,15 @@ def demo_gateway(*, calm: bool = False, now: float = NOW) -> Gateway:
             "at": int(now), "family": "extraction", "tier": "standard", "asked": True, "picked": S, "selection": "proven",
             "candidates": [[S, "proven"], [L, "proven"], [O, "stronger_tier"], [A, "stronger_tier"]], "skipped": []}), KEEP_TOTALS),
         *(Put("use:learned", f"{n}", json.dumps({**e, "at": int(now - n * DAY)}), KEEP_TOTALS) for n, e in learned)])
+    for app, (tools, used, calls) in TOOLS.items():
+        for _ in range(calls):
+            gateway.usage.tools(app, [(f"{app}_tool_{i}", "x" * 640) for i in range(tools)],
+                                [f"{app}_tool_{rng.randrange(used)}"])
+    for n in range(46):
+        gateway.usage.brain_spent("practice" if n % 5 else "checks", .004)
+    for name in ("openai", "anthropic"):
+        gateway.usage.checked(name, "a-model", "", 640)
+    gateway.usage.note_prices([])
     store.describe = lambda: {"kind": "redis", "ok": True}   # as it looks once a Redis is set
     return gateway
 

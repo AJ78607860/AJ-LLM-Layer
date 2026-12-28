@@ -36,6 +36,8 @@ KEEP_TOTALS = 430 * DAY   # 13 months is at most 397 days
 SEP = "|"
 UNMATCHED = "?"
 NONE = "-"                # no model was reached
+ANY_TOOL = "*"            # counts calls that carried tools; no real tool can have this name
+TOOLS_EVERY = 10          # seconds between writes of the tool counts
 
 # Latency buckets grow by 12% each, so a percentile read back from them is within about 6% of the real one.
 _BASE_MS, _GROWTH, _BUCKETS = 20.0, 1.12, 92
@@ -93,6 +95,15 @@ class Call:
     billed: tuple[Billed, ...] = ()
     correct: bool | None = None
     call_id: str = ""
+    own_ms: float | None = None   # time spent in the Layer itself, not waiting for a provider
+    tools_sent: int = 0
+    tools_used: int = 0
+
+
+def own_delay(row: dict[str, float], q: float) -> float | None:
+    """The q-th delay the Layer itself added, in milliseconds. Kept in hundredths, so 1 ms isn't lost in a bucket."""
+    found = percentile({int(k[3:]): v for k, v in row.items() if k.startswith("own")}, q)
+    return None if found is None else found / 100
 
 
 def clean(name: str) -> str:
@@ -118,6 +129,8 @@ def increments(call: Call, at: float) -> list[Add]:
         if call.fallback:
             add(day, d, "fallback")
         add(day, d, f"ms{bucket(call.latency_ms)}")
+        if call.own_ms is not None:
+            add(day, d, f"own{bucket(call.own_ms * 100)}")
     elif call.error != "stopped":
         add(day, d, f"err:{call.error}")
     if call.personal:
@@ -158,6 +171,9 @@ class UsageLedger:
         self._lock = threading.Lock()
         self._failed: dict[tuple[str, str], int] = {}   # (day, app) waiting to be written
         self._flushed = 0.0
+        self._tools: dict[str, dict[str, float]] = {}   # key -> field -> amount, waiting to be written
+        self._sizes: dict[tuple[str, str], int] = {}    # (app, tool) -> tokens its definition takes
+        self._tools_flushed = 0.0
 
     # -- writing -------------------------------------------------------------------
     def record(self, call: Call, decision: dict | None = None) -> None:
@@ -215,7 +231,75 @@ class UsageLedger:
         except Exception as exc:  # noqa: BLE001
             log.warning("sign_ins_not_recorded error=%s", type(exc).__name__)
 
-    def learned(self, family: str, before: dict, after: dict) -> None:
+    # -- tools: counted in memory and written every few seconds, so 60 tools on a call aren't 60 writes ----------
+    def tools(self, app: str, sent: Iterable[tuple[str, object]], used: Iterable[str]) -> None:
+        """One answered call that carried tools: each tool's name and definition, and the names the model asked for.
+        Only names, counts and sizes are kept, never what a tool was asked or what it returned."""
+        try:
+            app, now = clean(app), self._clock()
+            with self._lock:
+                row = self._tools.setdefault(f"use:tools:{day_of(now)}", {})
+
+                def add(name, field, n=1):
+                    key = SEP.join((app, name, field))
+                    row[key] = row.get(key, 0.0) + n
+                add(ANY_TOOL, "calls")
+                for name, definition in sent:
+                    name = clean(name)
+                    size = self._sizes.get((app, name))
+                    if size is None:       # measured again after each write, in case the definition changed
+                        size = self._sizes[app, name] = max(1, len(str(definition)) // 4)
+                    add(name, "sent")
+                    add(name, "tokens", size)
+                for name in used:
+                    add(clean(name), "used")
+                due = now - self._tools_flushed >= TOOLS_EVERY
+            if due:
+                self.flush_tools()
+        except Exception as exc:  # noqa: BLE001 - counting must never cost anyone their answer
+            log.warning("tools_not_recorded error=%s", type(exc).__name__)
+
+    def flush_tools(self) -> None:
+        with self._lock:
+            waiting, self._tools, self._sizes = self._tools, {}, {}
+            self._tools_flushed = self._clock()
+        if waiting:
+            self.store.apply([Add(key, row, KEEP_DETAIL) for key, row in waiting.items()])
+
+    def tool_use(self, dates: Iterable[str], app: str | None = None) -> dict[str, dict[str, dict[str, float]]]:
+        """app -> tool -> {sent, tokens, used}, with the calls that carried tools under ANY_TOOL."""
+        self.flush_tools()
+        out: dict[str, dict[str, dict[str, float]]] = {}
+        for day in self.store.read_many([f"use:tools:{d}" for d in dates]):
+            for (a, name), row in _split(day, 2).items():
+                if app is None or a == clean(app):
+                    kept = out.setdefault(a, {}).setdefault(name, {})
+                    for k, v in row.items():
+                        kept[k] = kept.get(k, 0.0) + v
+        return out
+
+    # -- the brain's own work (brain.py) ------------------------------------------------------------------------
+    def brain_spent(self, kind: str, usd: float) -> None:
+        self.store.apply([Add(f"use:brain:{day_of(self._clock())}", {"cost": usd, kind: 1.0}, KEEP_DETAIL)])
+
+    def brain_day(self) -> dict[str, float]:
+        row = self.store.read_many([f"use:brain:{day_of(self._clock())}"])[0]
+        return {k: float(row.get(k, 0)) for k in ("cost", "checks", "practice")}
+
+    def checked(self, provider: str, model: str, error: str, ms: int | None) -> None:
+        self.store.apply([], [Put("use:checks", provider, json.dumps(
+            {"at": int(self._clock()), "model": model, "error": error, "latency_ms": ms}), KEEP_DETAIL)])
+
+    def note_prices(self, changes: list[dict]) -> None:
+        self.store.apply([], [Put("use:prices", "last", json.dumps({"at": int(self._clock()), "changes": changes}),
+                                  KEEP_DETAIL)])
+
+    def brain_facts(self) -> tuple[dict[str, dict], dict | None]:
+        """(each company's last check, the last price update)"""
+        checks, priced = self.store.read_many(["use:checks", "use:prices"])
+        return ({p: json.loads(v) for p, v in checks.items()}, json.loads(priced["last"]) if "last" in priced else None)
+
+    def learned(self, family: str, before: dict, after: dict, evidence: dict | None = None) -> None:
         """Note what changed in a task family after a grade. At most one line of each kind per model a day."""
         now = self._clock()
         events = []
@@ -227,6 +311,8 @@ class UsageLedger:
                                   and not before["best"] else {})})
         if before["best"] and after["best"] and before["best"] != after["best"]:
             events.append({"kind": "best", "model": after["best"], "over": before["best"]})
+        for e in events:
+            e.update((evidence or {}).get(e["model"], {}))
         self.store.apply([], [
             Put("use:standing", family, json.dumps(after), KEEP_TOTALS),
             *(Put("use:learned", f"{day_of(now)}{SEP}{family}{SEP}{e['kind']}{SEP}{e['model'] if e['kind'] != 'best' else ''}",

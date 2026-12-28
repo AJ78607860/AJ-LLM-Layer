@@ -13,12 +13,14 @@ For each request the selector builds a shortlist from the catalogue and orders i
 3. **Untested next.** Models without enough evidence yet, cheapest first for this
    request's token counts. A small share of traffic (`AJ_LLM_EXPLORE_RATE`) tries an
    untested model first so evidence keeps growing. For an app that compares models
-   (`AJ_LLM_APP_MODELS`) an untested model always goes first, the least used one, until
-   each has had `min_samples` turns.
+   (`AJ_LLM_APP_MODELS`) the least used model goes first, until each has had
+   `min_samples` turns on real calls.
 4. **Proven-poor last.** Models with enough evidence that they fall below the bar
    are only used when nothing better is available.
 5. **Stronger tiers as backup.** If every model in the requested tier fails, the
    next tier up is tried (never a weaker one).
+
+A model that keeps failing (health.py) goes to the very end until it has rested.
 
 No provider is preferred by name. Order comes from evidence and price only. An app on private
 models is offered only the companies in `AJ_LLM_AUTO_PROVIDERS`, unless its request names another.
@@ -51,7 +53,7 @@ DEMOTE = {"QUALITY_BELOW_THRESHOLD", "RELIABILITY_BELOW_THRESHOLD", "LATENCY_LIM
 class Candidate:
     provider: str
     model: str
-    selection: str  # proven | untested | compare | explore | proven_poor | stronger_tier | pinned | ordered
+    selection: str  # proven | untested | compare | explore | resting | proven_poor | stronger_tier | pinned | ordered
 
 
 @dataclass(frozen=True)
@@ -130,6 +132,7 @@ class Selector:
         skipped: list[Attempt] = []
         wanted = {p.lower() for p in request.providers} if request.providers else None
         pool: list[CatalogModel] = []
+        tired: list[CatalogModel] = []
         for m in self.catalog.models:
             if wanted is not None and m.provider not in wanted:
                 continue
@@ -141,7 +144,7 @@ class Selector:
             if reason:
                 skipped.append(Attempt(provider=m.provider, model=m.id, outcome=f"skipped:{reason}"))
             else:
-                pool.append(m)
+                (tired if self.health.resting(m.provider, m.id) else pool).append(m)
 
         def price(m: CatalogModel) -> float:
             return m.cost(input_tokens, request.max_tokens)
@@ -158,12 +161,12 @@ class Selector:
         ordered: list[Candidate] = [Candidate(by_id[i].provider, i, "proven") for i in proven]
         turns = {}
         if compare:
-            used = {m.id: self.ledger.turns(request.task_family, m.id) for m in untested}
+            used = {m.id: self.ledger.turns(request.task_family, m.id) for m in same_tier if m.id not in demoted}
             turns = {i: n for i, n in used.items() if n < self.settings.min_samples}
         if turns:
-            pick = min((m for m in untested if m.id in turns), key=lambda m: (turns[m.id], price(m), tie[m.id]))
+            pick = min((m for m in same_tier if m.id in turns), key=lambda m: (turns[m.id], price(m), tie[m.id]))
             self.ledger.take_turn(request.task_family, pick.id)
-            ordered.insert(0, Candidate(pick.provider, pick.id, "compare"))
+            ordered = [Candidate(pick.provider, pick.id, "compare"), *(c for c in ordered if c.model != pick.id)]
             untested = [m for m in untested if m.id != pick.id]
         elif untested and proven and self._rng.random() < self.settings.explore_rate:
             pick = min(untested, key=lambda m: (self._graded(request.task_family, m.id), price(m)))
@@ -174,6 +177,8 @@ class Selector:
         higher = sorted((m for m in pool if m.tier != request.tier),
                         key=lambda m: (TIER_RANK[m.tier], price(m), tie[m.id]))
         ordered += [Candidate(m.provider, m.id, "stronger_tier") for m in higher]
+        ordered += [Candidate(m.provider, m.id, "resting")
+                    for m in sorted(tired, key=lambda m: (TIER_RANK[m.tier], m.cost(input_tokens, request.max_tokens)))]
         return ordered, skipped, decision_info
 
     def _graded(self, family: str, model_id: str) -> int:

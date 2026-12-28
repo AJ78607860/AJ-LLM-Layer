@@ -183,6 +183,12 @@
           <div class="row"><span class="{{o.sq}}"></span><span data-s="flex:1; font-size:15px">{{o.l}}</span><span class="mono" data-s="font-size:15px">{{o.v}}</span></div>
         </template>
       </section>
+      <template data-if="p.busy"><section class="{{p.toolPanel}}" data-s="--c:#3BC9DB">
+        <header class="ph"><span class="ic" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#0B0E1C" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 6a4 4 0 0 0-5 5l-6 6 3 3 6-6a4 4 0 0 0 5-5l-2.5 2.5-3-3z"/></svg></span><h2>Tools and delay</h2></header>
+        <template data-each="p.own" data-as="o"><div class="row"><span data-s="flex:1; font-size:15px">{{o.l}}</span><span class="mono" data-s="font-size:15px">{{o.v}}</span></div></template>
+        <template data-each="p.tools" data-as="o"><div class="row"><span data-s="flex:1; font-size:15px">{{o.l}}</span><span class="mono" data-s="font-size:15px">{{o.v}}</span></div></template>
+        <template data-if="p.dropTools"><p class="mid" data-s="font-size:14px; overflow-wrap:anywhere">{{p.dropText}}</p></template>
+      </section></template>
       <template data-if="p.busy"><section class="panel" data-s="--c:#3ECF8E">
         <header class="ph"><span class="ic" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#0B0E1C" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 17l6-6 4 4 8-9M15 6h6v6"/></svg></span><h2>Savings</h2><button type="button" class="link" data-click="go.evidence">Evidence</button></header>
         <p data-s="font-size:15px">{{p.tip}}</p>
@@ -270,7 +276,7 @@
               <td data-l="Graded answers" class="mono">{{m.graded}}</td><td data-l="Cost per right answer" class="mono">{{m.cpc}}</td><td data-l="p95 latency" class="mono">{{m.p95}}</td><td data-l="Failures" class="mono">{{m.fail}}</td><td data-l="Picked by routing" class="mono">{{m.pick}}</td>
             </tr></template></tbody>
           </table></div>
-          <p class="dim" data-s="font-size:13px; padding-top:4px">The upright line is the {{set.bar}} bar. A model needs {{set.samples}} graded answers before its score counts.{{famNote}} “Unknown” means no evidence yet, not zero.</p>
+          <p class="dim" data-s="font-size:13px; padding-top:4px">The upright line is the {{set.bar}} bar. A model needs {{set.samples}} graded answers before its score counts. The brain’s own tests count until 30 real answers are graded.{{famNote}} “Unknown” means no evidence yet, not zero.</p>
         </section>
         <section class="panel" data-s="--c:#3ECF8E">
           <header class="ph"><span class="ic" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#0B0E1C" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 17l6-6 4 4 8-9M15 6h6v6"/></svg></span><h2>What it has learned</h2><span class="dim" data-s="font-size:13px">cost per right answer, last six months</span></header>
@@ -278,6 +284,10 @@
             <div><div role="img" aria-label="{{learn.label}}" data-chart="learn.chart" data-s="height:90px"></div><div class="mono mid" data-s="display:flex; justify-content:space-between; font-size:13px; padding-top:6px"><span>{{learn.from}}</span><span>{{learn.to}}</span></div></div>
             <div><template data-each="learn.items" data-as="e"><div class="row" data-s="align-items:flex-start"><span class="mono dim" data-s="flex:0 0 58px; font-size:13px; padding-top:2px">{{e.d}}</span><span data-s="font-size:15px">{{e.t}}</span></div></template></div>
           </div>
+        </section>
+        <section class="panel" data-s="--c:#7C93FF">
+          <header class="ph"><span class="ic" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#0B0E1C" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 7v5l3 2M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0z"/></svg></span><h2>What it does by itself</h2><span class="dim" data-s="font-size:13px">in the background, so no call waits</span></header>
+          <template data-each="mind" data-as="o"><div class="row"><span data-s="flex:1; font-size:15px">{{o.l}}</span><span class="mono" data-s="font-size:15px">{{o.v}}</span></div></template>
         </section>
       </template>
 

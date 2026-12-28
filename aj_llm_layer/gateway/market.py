@@ -56,8 +56,12 @@ class Listing:
 @lru_cache(maxsize=1)
 def price_list() -> dict[str, dict[str, Listing]]:
     data = json.loads(resources.files("aj_llm_layer.gateway").joinpath("market.json").read_text(encoding="utf-8"))
+    return as_listings(data["providers"])
+
+
+def as_listings(providers: dict[str, list]) -> dict[str, dict[str, Listing]]:
     return {p: {r[0]: Listing(r[0], r[1], r[2], r[3], tuple(map(tuple, r[5])), r[6]) for r in rows}
-            for p, rows in data["providers"].items()}
+            for p, rows in providers.items()}
 
 
 def _per_million(value) -> float | None:
@@ -73,9 +77,10 @@ class Market:
                  clock: Callable[[], float] = time.time):
         self._configs = {p.name: p for p in config.providers}
         self._missing = config.missing
-        self._catalog = catalog
+        self.catalog = catalog
         self._client = client
         self._clock = clock
+        self.prices = price_list()        # replaced each day by prices.py
         self._live: dict[str, dict[str, Listing]] = {}
         self._due: dict[str, float] = {}
         self._lock = threading.Lock()
@@ -90,7 +95,7 @@ class Market:
         path = cfg.spec.get("private_hosts_path")
         hosts = self._read(cfg, path) if path else None
         keeps_nothing = None if hosts is None else {str(h.get("model_id")) for h in hosts if isinstance(h, dict)}
-        known, out = price_list().get(name, {}), {}
+        known, out = self.prices.get(name, {}), {}
         for row in rows:
             model = str(row.get("id") or "").removeprefix("models/") if isinstance(row, dict) else ""
             if not model or NOT_TEXT.search(model.lower()) or model.endswith(":batch"):
@@ -134,12 +139,16 @@ class Market:
                     self._live[name] = found
                     self._due[name] = now + FRESH
 
+    def live(self, name: str) -> dict[str, Listing]:
+        """A company's own list as last read; empty if it hasn't been."""
+        return self._live.get(name, {})
+
     # -- reading -----------------------------------------------------------------------
     def listings(self, name: str) -> dict[str, Listing]:
         shelf = {m.id: Listing(m.id, m.input, m.output, m.context_limit,
                                ((m.long_above, m.long_input, m.long_output),) if m.long_above else ())
-                 for m in self._catalog.models if m.provider == name}
-        rows = {**(self._live.get(name) or price_list().get(name, {}))}
+                 for m in self.catalog.models if m.provider == name}
+        rows = {**(self._live.get(name) or self.prices.get(name, {}))}
         rows.update({i: replace(row, private_host=rows[i].private_host if i in rows else None) for i, row in shelf.items()})
         return rows
 
@@ -147,7 +156,7 @@ class Market:
         return len(self.listings(name))
 
     def cost(self, name: str, model: str, tokens_in: int, tokens_out: int) -> float | None:
-        for rows in (self._live.get(name, {}), price_list().get(name, {})):
+        for rows in (self._live.get(name, {}), self.prices.get(name, {})):
             if model in rows and (cost := rows[model].cost(tokens_in, tokens_out)) is not None:
                 return cost
         return None
@@ -173,7 +182,7 @@ class Market:
                max_input_price: float | None = None, sort: str = "name", limit: int = 100, offset: int = 0) -> dict:
         """The models a call on this pool may name. `pool` is already settled by the app's rule."""
         self.refresh()
-        words, tiers = search.lower().split(), {(m.provider, m.id): m.tier for m in self._catalog.models}
+        words, tiers = search.lower().split(), {(m.provider, m.id): m.tier for m in self.catalog.models}
         today = time.strftime("%Y-%m-%d", time.gmtime(self._clock()))
         companies, rows = {}, []
         for name, company in self.companies().items():

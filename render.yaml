@@ -32,6 +32,12 @@ services:
         sync: false
       - key: AJ_LLM_STATE_REDIS_URL
         sync: false
+      # Most the brain may spend a day on checks and self-tests, in US dollars. 0 switches them off.
+      - key: AJ_LLM_BRAIN_USD_PER_DAY
+        value: "0.50"
+      # An https webhook (Slack-compatible) for budget and outage alerts. Off until set.
+      - key: AJ_LLM_ALERT_URL
+        sync: false
       - key: AJ_LLM_APP_BUDGETS
         sync: false
       - key: AJ_LLM_OPENAI_MODEL_STANDARD
