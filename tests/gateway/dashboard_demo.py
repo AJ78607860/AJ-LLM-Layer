@@ -18,6 +18,8 @@ from aj_llm_layer.gateway import http as gateway_http
 from aj_llm_layer.gateway.health import Add, Put
 from aj_llm_layer.gateway.usage import DAY, KEEP_TOTALS, Billed, Call, day_of, grade_increments, increments
 
+from .news_demo import fill as fill_news
+
 NOW = calendar.timegm((2026, 12, 17, 16, 40, 0))
 ADMIN = "made-up-admin-key-for-the-demo-only-0000"
 APPS = ("aj_assistant", "calibre", "quadrahelm", "caliber_qa", "ledgers_lab", "sandbox")
@@ -139,6 +141,7 @@ def demo_gateway(*, calm: bool = False, now: float = NOW, extra: dict | None = N
     for name in ("openai", "anthropic"):
         gateway.usage.checked(name, "a-model", "", 640)
     gateway.usage.note_prices([])
+    fill_news(gateway)
     store.describe = lambda: {"kind": "redis", "ok": True}   # as it looks once a Redis is set
     return gateway
 

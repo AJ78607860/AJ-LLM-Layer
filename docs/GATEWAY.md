@@ -152,6 +152,7 @@ One background thread (`brain.py`) wakes every 5 minutes. No call ever waits for
 | **Checks:** asks every connected company for one word, so an outage, an empty balance or a refused key is known early, and a topped-up company is back within the hour | hourly | paid |
 | **Self-tests:** asks the models it knows least about a question it can mark itself, then re-ranks | up to 5 every 5 minutes | paid |
 | **Alerts:** posts `{"text": ...}` to `AJ_LLM_ALERT_URL`: a budget or limit at 80% and 100%, no credit, a refused key, more errors than usual, an outage, history storage down. Each is sent once | as they happen | free |
+| **News:** reads the AI companies' news feeds, OpenRouter's public list and the public rankings for the dashboard's News page (`news.py`) | hourly | free |
 
 - **One cap covers everything paid:** `AJ_LLM_BRAIN_USD_PER_DAY`, default $0.50 (about $15 a month at most). `0` switches paid work off. The cost also counts towards each company's spend limit.
 - **Which new models join.** A model on OpenRouter joins if it has a price, can use tools, was first listed within a year, isn't already on the shelf, and has a published score (Artificial Analysis's intelligence index, from OpenRouter's list). Its output price sets the tier: up to $1.50 a million tokens is `fast` and needs a score of 20, up to $10 is `standard` and needs 30, above that is `smart` and needs 45. At most 40 can join, best scores first. Joining only lets a model be tried: it still has to prove itself. One whose hosts all keep prompts is used only for non-personal calls on all models. Apps on private models aren't moved to newcomers. `AJ_LLM_DISABLED_MODELS` keeps one out, and an owner's own `AJ_LLM_CATALOG_PATH` is left alone.
@@ -266,13 +267,29 @@ It is read-only. Nothing on it can change a key, a budget or routing.
 
 Quality and cost per right answer cover the last 30 days. The trend compares this month with the same days last month. The switch at the top sets what calls, spend, tokens, speed and errors cover: today, the last 7 days or this month. Budgets, savings and "needs a look" don't change with it. Savings and the example decision show a short list first; "Show all" opens the rest.
 
-The figures come from three endpoints. Each needs the admin key; an app's key gets a 401.
+- **News:** how models compare on price, quality, accounting, votes, use and speed; the best for each job; who leads each public ranking; the latest stories; and models about to retire. The number beside it in the menu, and a short note after signing in, say how many stories are new. What you have seen is remembered in that browser only.
+
+**Where the News page's figures come from.** The brain reads each site once an hour and keeps the result, so the page never waits for another site and a call never waits for the page. If a site fails, its last figures stay, under their own date. Every story and figure links to its source.
+
+| Source | Used for | Needs |
+|---|---|---|
+| [OpenRouter](https://openrouter.ai/rankings) | prices, new and retiring models, tokens used in a week, time to first word | the last two need `OPENROUTER_API_KEY`; it is only sent to OpenRouter |
+| [Artificial Analysis](https://artificialanalysis.ai), through OpenRouter | quality, accounting, coding, law, health and engineering scores | |
+| [Arena](https://arena.ai/leaderboard) (CC BY 4.0) | people's votes on text, images and video | |
+| [Epoch AI](https://epoch.ai/benchmarks) (CC BY) | its capabilities index | |
+| The companies' own feeds and TechCrunch | stories: title, date and link only | |
+| [A volunteer-run copy](https://github.com/Olshansk/rss-feeds) | Anthropic, Mistral, Meta, xAI and Cohere, which have no feed. Only links to the company's own site are kept | |
+
+LiveBench, the speech ranking and the other accounting tests are links only, because their terms don't clearly allow their figures to be shown. Stories are kept for 40 days and shown for 30. A price change shows for models that are ranked or that the brain can pick.
+
+The figures come from these endpoints. Each needs the admin key; an app's key gets a 401.
 
 ```
 GET /v1/admin/usage/overview?period=week        everything the dashboard shows (today, week or month)
 GET /v1/admin/usage/daily?days=397&app=calibre  daily totals per app and model
 GET /v1/admin/usage/market?status=picked          every model on the market, OpenRouter first, and who sells it
 GET /v1/admin/usage/calls?limit=100&app=calibre one row per call, last 30 days
+GET /v1/admin/usage/news                         what the News page shows, as last read
 ```
 
 With a `period`, the calls endpoint returns only the calls in it, and how many match and what they cost. Narrow them with `app`, `model`, `result` (`answered` or `failed`), `min_cost` and `q`, which searches the labels: task, purpose, model, source, program and address. "Download for Excel" on the calls page saves up to 10,000 matching calls.

@@ -9,6 +9,7 @@ One background thread wakes every few minutes and does whatever is due:
 * **Practice**, a few questions at a time: ask the models the brain knows least about something it can mark itself
   (practice.py), and feed the result to the same ranking real grades feed. That closes the loop: ask, mark, rank,
   route, and ask again where it is still unsure.
+* **News**, once an hour and last of all: read the AI companies' news and the public rankings (news.py). It is free.
 * **Alerts**, if `AJ_LLM_ALERT_URL` is set: budgets, limits, empty balances, refused keys, outages.
 
 It can only move models up and down inside the rules: it never touches privacy, data approvals, spend limits or the
@@ -26,7 +27,7 @@ from typing import Callable
 
 import httpx
 
-from . import newcomers, practice, prices
+from . import newcomers, news, practice, prices
 from .appkeys import parse_app_keys
 from .brain_settings import BrainSettings
 from .catalog import disabled_models
@@ -66,7 +67,7 @@ class Brain:
             self.round()
 
     def round(self) -> None:
-        for job in (self.gw.usage.flush_tools, self.prices, self.checks, self.practice, self.alerts):
+        for job in (self.gw.usage.flush_tools, self.prices, self.checks, self.practice, self.alerts, self.news):
             self._try(job)
 
     @staticmethod
@@ -139,6 +140,12 @@ class Brain:
             except ProviderError as exc:
                 log.warning("company_check_failed provider=%s model=%s error=%s", name, m.id, exc.kind.value)
                 self.gw.usage.checked(name, m.id, exc.kind.value, None)
+
+    # -- news --------------------------------------------------------------------------
+    def news(self) -> None:
+        now = self.gw.wall()
+        if self._claim("news", int(now // HOUR), 2 * HOUR):
+            news.refresh(self.gw, self.client, daily=self._claim("news-daily", day_of(now), 2 * DAY))
 
     # -- practice ------------------------------------------------------------------------
     def _next(self, left: float):
