@@ -113,6 +113,8 @@ class Selector:
         refused = cfg.refuses(request, m.id)
         if refused:
             return refused
+        if not m.private_host and not (request.model_pool == "all" and request.data_class == "non_personal"):
+            return NOT_PRIVATE
         if m.provider not in self.available:
             return "no_api_key"
         blocked = self.health.blocked(m.provider)

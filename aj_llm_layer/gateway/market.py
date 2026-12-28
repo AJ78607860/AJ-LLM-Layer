@@ -43,6 +43,11 @@ class Listing:
     context: int = 0
     steps: tuple = ()                 # (prompt tokens above which it applies, input, output), rising
     last_day: str = ""
+    cached: float | None = None
+    most_output: int = 0
+    tools: bool = False
+    score: float | None = None        # Artificial Analysis's intelligence index, where the list carries it
+    released: float = 0.0             # when its seller first listed it (Unix time)
     private_host: bool | None = None  # a gateway's model: whether a host that keeps nothing sells it; None: not known
 
     def cost(self, tokens_in: int, tokens_out: int) -> float | None:
@@ -72,6 +77,18 @@ def _per_million(value) -> float | None:
     except (TypeError, ValueError):
         return None
     return round(price, 6) if price >= 0 else None        # OpenRouter writes -1 for "depends"
+
+
+def _facts(row: dict) -> dict:
+    """What a gateway's list says about a model beyond its price. Anything missing or misshapen is left out."""
+    def number(*path):
+        value = row
+        for key in path:
+            value = value.get(key) if isinstance(value, dict) else None
+        return value if isinstance(value, (int, float)) and not isinstance(value, bool) and value > 0 else None
+    return {"most_output": int(number("top_provider", "max_completion_tokens") or 0),
+            "tools": "tools" in (row.get("supported_parameters") or ()),
+            "score": number("benchmarks", "artificial_analysis", "intelligence_index"), "released": number("created") or 0.0}
 
 
 class Market:
@@ -109,7 +126,8 @@ class Market:
             if cfg.spec.get("live_prices"):
                 price, context = row.get("pricing") or {}, row.get("context_length")
                 listing = Listing(model, _per_million(price.get("prompt")), _per_million(price.get("completion")),
-                                  context if isinstance(context, int) else listing.context)
+                                  context if isinstance(context, int) else listing.context,
+                                  cached=_per_million(price.get("input_cache_read")), **_facts(row))
             if keeps_nothing is not None:
                 listing = replace(listing, private_host=model in keeps_nothing)
             out[model] = listing

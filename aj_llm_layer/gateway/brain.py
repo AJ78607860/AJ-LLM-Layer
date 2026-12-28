@@ -2,7 +2,8 @@
 
 One background thread wakes every few minutes and does whatever is due:
 
-* **Prices**, once a day: read today's prices and models (prices.py).
+* **Prices**, once a day: read today's prices and models (prices.py), and put good new models on the shelf
+  (newcomers.py).
 * **Checks**, once an hour: a one-word question to every connected company, so an outage, an empty balance or a refused
   key is known before a platform runs into it, and a topped-up company is back in use within the hour.
 * **Practice**, a few questions at a time: ask the models the brain knows least about something it can mark itself
@@ -26,9 +27,10 @@ from typing import Callable
 
 import httpx
 
-from . import news, practice, prices
+from . import newcomers, news, practice, prices
 from .appkeys import parse_app_keys
 from .brain_settings import BrainSettings
+from .catalog import disabled_models
 from .errors import ErrorKind, ProviderError
 from .evidence import ENOUGH_REAL
 from .health import Put
@@ -115,6 +117,8 @@ class Brain:
         if self._priced != today:
             self._priced = today
             changes = prices.refresh(self.gw, self.client, today)
+            if not os.getenv("AJ_LLM_CATALOG_PATH"):         # an owner's own catalogue is left as they wrote it
+                newcomers.refresh(self.gw, disabled_models(dict(os.environ)))
             self.gw.usage.note_prices(changes)
 
     # -- once an hour ------------------------------------------------------------------
