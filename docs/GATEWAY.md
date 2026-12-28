@@ -269,6 +269,7 @@ The figures come from three endpoints. Each needs the admin key; an app's key ge
 ```
 GET /v1/admin/usage/overview?period=week        everything the dashboard shows (today, week or month)
 GET /v1/admin/usage/daily?days=397&app=calibre  daily totals per app and model
+GET /v1/admin/usage/market?status=picked          every model on the market, OpenRouter first, and who sells it
 GET /v1/admin/usage/calls?limit=100&app=calibre one row per call, last 30 days
 ```
 

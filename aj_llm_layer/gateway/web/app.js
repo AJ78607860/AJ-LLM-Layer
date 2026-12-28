@@ -5,6 +5,8 @@ const VIEWS = ['platforms', 'platform', 'compare', 'calls', 'models', 'choose', 
 const root = document.getElementById('app');
 let calls = null, wanted = 0;   /* the call log on screen: { page, app, limit, rows, days, matched, cost } */
 const NO_FILTERS = { q: '', model: '', result: '', min_cost: '' };
+const NO_SHELF = { q: '', provider: '', status: '', private: '', sort: '' };
+let shelf = null, shelfFor = NO_SHELF, shelfAsked = 0;   /* the full model list, read only when the Models page is open */
 let period = 'today', filters = NO_FILTERS, saving = '', typing = 0;
 let adminKey = '', data = null, stale = false, timer = 0, family = '', asked = 0;
 
@@ -67,7 +69,7 @@ const orb = new Orb({ logo: logoPicture, mark: markPicture, pick: (id) => go('pl
 function draw() {
   if (!data) return door('');
   const { view, app } = place(), log = calls && calls.app === app && calls.page === (view === 'calls') ? calls : null;
-  const scope = viewModel(data, { view, app, family, calls: log, moreCalls: () => loadCalls(Math.min(1000, (calls ? calls.limit : 60) * 4)), light: theme() === 'light', stale, go, filters, saving, setFilters, download,
+  const scope = viewModel(data, { view, app, family, calls: log, moreCalls: () => loadCalls(Math.min(1000, (calls ? calls.limit : 60) * 4)), light: theme() === 'light', stale, go, filters, saving, setFilters, download, shelf, shelfFor, setShelf, moreShelf: () => loadShelf(Math.min(2000, (shelf && shelf.limit || 60) * 4)),
     setPeriod: (p) => { if (p !== period) { period = p; load(); } },
     setFamily: (f) => { family = f; draw(); }, flip: () => { setTheme(theme() === 'light' ? 'dark' : 'light'); draw(); }, signOut: () => { forget(); door(''); } });
   /* redrawing replaces the page, so put the reader back where they were */
@@ -118,6 +120,16 @@ async function loadCalls(limit) {
 }
 function setFilters(some) { filters = { ...filters, ...some }; clearTimeout(typing); typing = setTimeout(() => loadCalls(60), 'q' in some && some.q ? 300 : 0); }
 
+async function loadShelf(limit) {
+  if (place().view !== 'models') return;
+  const mine = ++shelfAsked, most = limit || 60, q = new URLSearchParams({ limit: most }); for (const k in shelfFor) if (shelfFor[k]) q.set(k, shelfFor[k]);
+  let next = { ...(shelf || {}), failed: true };
+  try { const r = await read('market?' + q); if (r.ok) next = { ...await r.json(), limit: most }; } catch { /* the page says it couldn't be read */ }
+  if (mine !== shelfAsked || !data) return;
+  shelf = next; if (!choosing()) draw();
+}
+function setShelf(some) { shelfFor = { ...shelfFor, ...some }; clearTimeout(typing); typing = setTimeout(() => loadShelf(), some.q ? 300 : 0); }
+
 /* ---------- every matching call as a file Excel opens ---------- */
 const save = async (name, text) => { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([text], { type: 'text/csv;charset=utf-8' })); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 10000); };
 const COLUMNS = { 'Time (UTC)': (c) => new Date(c.at * 1000).toISOString().slice(0, 19).replace('T', ' '), Platform: (c) => nameOf(c.app), 'What for': (c) => c.purpose ? plain(c.purpose) : '', 'Kind of task': (c) => familyName(c.family), Company: (c) => c.provider ? provider(c.provider) : '', Model: (c) => c.model,
@@ -136,7 +148,7 @@ async function download() {
   } catch { say('Couldn’t save. Try again'); }
   setTimeout(() => say(''), 4000);
 }
-function forget() { adminKey = ''; data = null; calls = null; wanted++; filters = NO_FILTERS; period = 'today'; clearTimeout(typing); blocks.stop(); asked++; clearTimeout(timer); orb.stop(); orb.t0 = null; }
+function forget() { adminKey = ''; data = null; calls = null; wanted++; filters = NO_FILTERS; shelf = null; shelfFor = NO_SHELF; shelfAsked++; period = 'today'; clearTimeout(typing); blocks.stop(); asked++; clearTimeout(timer); orb.stop(); orb.t0 = null; }
 function door(message) {
   const next = document.createDocumentFragment();
   fill(document.getElementById('sign-in').content, next, { message });
@@ -164,10 +176,10 @@ async function load() {
   if (fresh && fresh.build && fresh.build !== document.querySelector('meta[name=build]').content) { forget(); return location.reload(); }
   if (fresh) data = fresh;
   stale = !fresh;
-  if (!choosing()) draw(); loadCalls();
+  if (!choosing()) draw(); loadCalls(); if (!shelf || shelf.failed) loadShelf();
   timer = setTimeout(load, REFRESH_MS);
 }
-addEventListener('hashchange', () => { if (data) { draw(); scrollTo(0, 0); loadCalls(); } });
+addEventListener('hashchange', () => { if (data) { draw(); scrollTo(0, 0); loadCalls(); loadShelf(); } });
 document.addEventListener('visibilitychange', () => { if (data && !document.hidden && Date.now() / 1000 - data.generated_at > REFRESH_MS / 1000) load(); });
 addEventListener('resize', () => { fit(); if (data && orb.cv && !orb.cv.clientWidth) draw(); });
 if (document.fonts) document.fonts.load('600 17px Inter');

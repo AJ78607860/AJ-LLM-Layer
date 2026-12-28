@@ -107,6 +107,21 @@ def usage_daily(days: int = Query(default=31, ge=1, le=397), app: str | None = Q
     return JSONResponse({"days": days, "rows": rows}, headers=_NO_STORE)
 
 
+@router.get("/v1/admin/usage/market", dependencies=[Depends(require_admin)])
+def usage_market(q: str = Query(default="", max_length=100), provider: str = Query(default="", max_length=40),
+                 status: Literal["ready", "no_key", "picked"] | None = None, private: bool = False,
+                 sort: Literal["ready", "price", "name"] = "ready", limit: int = Query(default=60, ge=1, le=2000)):
+    """Every model the Layer can call or could with a key, OpenRouter's first, and how many each company sells."""
+    market = get_gateway().market
+    found = market.search("private" if private else "all", search=q, provider=provider, ready=status in ("ready", "picked"),
+                          no_key=status == "no_key", picked=status == "picked", sort=sort, limit=limit)
+    everything = market.search("all", limit=0)["providers"]
+    picked = market.search("all", ready=True, picked=True, limit=0)["total"]
+    sellers = {name: {k: c[k] for k in ("label", "state", "models", "live")} for name, c in everything.items() if c["models"]}
+    return JSONResponse({"models": found["models"], "total": found["total"], "picked": picked, "sellers": sellers},
+                        headers=_NO_STORE)
+
+
 @router.get("/v1/admin/usage/calls", dependencies=[Depends(require_admin)])
 def usage_calls(limit: int = Query(default=100, ge=1, le=MOST_CALLS), app: str | None = Query(default=None, max_length=64),
                 period: Literal["today", "week", "month"] | None = None,

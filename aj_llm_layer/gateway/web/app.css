@@ -169,3 +169,7 @@ body{margin:0}
    columns take the spare width and their words need fewer lines. */
 @media (max-height:760px){@container (min-width:1200px){.home{grid-template-columns:clamp(300px,25cqw,430px) minmax(0,1fr) clamp(300px,25cqw,430px)}}}
 @media (max-height:700px){@container (min-width:900.02px){.home .orb{width:min(100% + 48px,max(380px,(100vh - 190px)*656/640))}}}
+
+.three.four4{grid-template-columns:repeat(4,minmax(0,1fr))}@container (max-width:900px){.three.four4{grid-template-columns:repeat(2,minmax(0,1fr))}}
+.shelf th .mono{overflow-wrap:anywhere}
+@container (min-width:900.02px) and (max-width:1500px){.shelf th[scope=row]{white-space:normal;max-width:250px}.shelf td,.shelf th{padding-left:6px;padding-right:6px}}

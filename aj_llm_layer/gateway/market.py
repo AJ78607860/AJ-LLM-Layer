@@ -12,6 +12,7 @@ for by name: `providers: ["openrouter"], model: "z-ai/glm-5.4"`.
 from __future__ import annotations
 
 import json
+import logging
 import re
 import threading
 import time
@@ -26,6 +27,7 @@ import httpx
 from .catalog import Catalog
 from .config import CORE_PROVIDERS, PRIVATE_RATINGS, SPECS, GatewayConfig
 
+log = logging.getLogger("aj_llm_layer.gateway")
 FRESH = 6 * 3600          # how long a company's own list is used before it is read again
 RETRY = 300               # and how long after a failed read
 LIST_TIMEOUT = 8.0
@@ -135,6 +137,7 @@ class Market:
             return
         with ThreadPoolExecutor(max_workers=min(16, len(due))) as pool:
             for name, found in zip(due, pool.map(self.fetch, due)):
+                log.info("company_list_read provider=%s models=%s", name, len(found) if found else "failed")
                 if found:
                     self._live[name] = found
                     self._due[name] = now + FRESH
@@ -179,15 +182,17 @@ class Market:
         return out
 
     def search(self, pool: str, *, search: str = "", provider: str = "", ready: bool = False,
-               max_input_price: float | None = None, sort: str = "name", limit: int = 100, offset: int = 0) -> dict:
-        """The models a call on this pool may name. `pool` is already settled by the app's rule."""
+               max_input_price: float | None = None, sort: str = "name", limit: int = 100, offset: int = 0,
+               no_key: bool = False, picked: bool = False) -> dict:
+        """The models a call on this pool may name. `pool` is already settled by the app's rule. `no_key` keeps only
+        what still needs a key, `picked` only what the Layer picks by itself."""
         self.refresh()
         words, tiers = search.lower().split(), {(m.provider, m.id): m.tier for m in self.catalog.models}
         today = time.strftime("%Y-%m-%d", time.gmtime(self._clock()))
         companies, rows = {}, []
         for name, company in self.companies().items():
             if (pool != "all" and not company["private"]) or (provider and name != provider) \
-                    or (ready and company["state"] != "ready"):
+                    or (ready and company["state"] != "ready") or (no_key and company["state"] == "ready"):
                 continue
             cfg, sold = self._configs.get(name), 0
             for item in self.listings(name).values():
@@ -196,13 +201,16 @@ class Market:
                     continue
                 sold += 1
                 if not all(w in f"{item.model} {name} {company['label']}".lower() for w in words) or (
-                        max_input_price is not None and (item.input is None or item.input > max_input_price)):
+                        max_input_price is not None and (item.input is None or item.input > max_input_price)) or (
+                        picked and (name, item.model) not in tiers):
                     continue
                 rows.append({"model": item.model, "provider": name, "private": company["private"] and not weak,
                              "ready": company["state"] == "ready", "input_per_m": item.input,
                              "output_per_m": item.output, "context": item.context or None,
                              "tier": tiers.get((name, item.model))})
-            companies[name] = {**company, "models": sold}
-        rows.sort(key=(lambda r: (r["input_per_m"] is None, r["input_per_m"] or 0, r["output_per_m"] or 0, r["model"]))
-                  if sort == "price" else lambda r: (r["model"].lower(), r["provider"]))
+            companies[name] = {**company, "models": sold, "live": name in self._live}
+        rows.sort(key={
+            "price": lambda r: (r["input_per_m"] is None, r["input_per_m"] or 0, r["output_per_m"] or 0, r["model"]),
+            "ready": lambda r: (not r["ready"], r["provider"] != "openrouter", r["provider"], not r["tier"], r["model"].lower()),
+        }.get(sort, lambda r: (r["model"].lower(), r["provider"])))
         return {"pool": pool, "total": len(rows), "models": rows[offset:offset + limit], "providers": companies}
