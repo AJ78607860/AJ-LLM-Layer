@@ -33,7 +33,7 @@ const tree = parse(html.slice(a, html.lastIndexOf('</template>')));
 const views = ['platforms', 'compare', 'calls', ...data.platforms.map((p) => 'calls/' + p.id), 'models', 'choose', 'brain', 'efficiency', 'keys', 'budgets', 'companies', 'choose/all', 'efficiency/all', ...data.platforms.map((p) => 'platform/' + p.id)];
 for (const light of [false, true]) for (const v of views) {
   const [view, app] = v.split('/');
-  const nothing = () => {}, page = walk(tree, viewModel(data, { view, app: app || '', family: '', light, stale: false, moreCalls: () => {}, filters: { q: '', model: '', result: '', min_cost: '' }, saving: '', setFilters: nothing, download: nothing, setPeriod: nothing, calls: { limit: 200, days: 30, rows: (data.calls || []).filter((c) => !app || c.app === app) }, go: nothing, setFamily: nothing, flip: nothing, signOut: nothing }), v);
+  const nothing = () => {}, page = walk(tree, viewModel(data, { view, app: app || '', family: '', light, stale: false, moreCalls: () => {}, shelf: data.shelf || null, shelfFor: { q: '', provider: '', status: '', private: '', sort: '' }, setShelf: () => {}, moreShelf: () => {}, filters: { q: '', model: '', result: '', min_cost: '' }, saving: '', setFilters: nothing, download: nothing, setPeriod: nothing, calls: { limit: 200, days: 30, rows: (data.calls || []).filter((c) => !app || c.app === app) }, go: nothing, setFamily: nothing, flip: nothing, signOut: nothing }), v);
   const words = page.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
   for (const w of ['undefined', 'NaN', 'Infinity', '[object', 'null']) if (page.includes(w)) bad.push(`${v}: shows ${w}`);
   shown[v] = words;

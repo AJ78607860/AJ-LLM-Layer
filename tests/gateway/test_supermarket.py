@@ -408,3 +408,25 @@ def test_the_responses_endpoint_takes_the_users_choice(shop):
         http.post("/v1/responses", json={"input": "hi"}, headers={
             "Authorization": "Bearer " + "q" * 40, **({"X-AJ-Model-Pool": header} if header else {})})
         assert seen.pop() == pool
+
+
+def test_the_owner_sees_every_model_openrouter_first(shop, monkeypatch):
+    gw, _, http = shop
+    monkeypatch.setenv("AJ_LLM_ADMIN_KEY", "a" * 40)
+    from aj_llm_layer.gateway import dashboard
+    http.app.include_router(dashboard.router)
+    look = lambda **q: http.get("/v1/admin/usage/market", params=q, headers={"Authorization": "Bearer " + "a" * 40}).json()
+    assert http.get("/v1/admin/usage/market").status_code == 401
+    everything = look(limit=2000)
+    rows, sellers = everything["models"], everything["sellers"]
+    assert rows[0]["provider"] == "openrouter" and sellers["openrouter"]["live"] and not sellers["deepseek"]["live"]
+    assert sum(s["models"] for s in sellers.values()) == everything["total"]
+    ready = [r["ready"] for r in rows]
+    assert ready == sorted(ready, reverse=True)
+    sold = [r for r in rows if r["provider"] == "openrouter"]
+    assert "new/model-1" in {r["model"] for r in sold} and len(sold) == sellers["openrouter"]["models"]
+    assert all(not r["ready"] for r in look(status="no_key")["models"])
+    picked = look(status="picked", limit=2000)
+    assert picked["total"] == everything["picked"] == len(picked["models"]) and all(r["tier"] and r["ready"] for r in picked["models"])
+    assert all(r["private"] for r in look(private=True)["models"])
+    assert "key-1" not in json.dumps(everything) and "ds-k" not in json.dumps(everything)

@@ -686,3 +686,13 @@ def test_a_broken_request_is_logged_by_app_and_field_without_its_words(client, c
     r = client.post("/v1/complete", json=sent, headers=bearer(APP_KEY))
     line = next(x.getMessage() for x in caplog.records if "llm_request_invalid" in x.getMessage())
     assert r.status_code == 422 and "app=" + KEYS.split(":")[0] in line and "other" in line and "SECRET" not in line
+
+
+def test_the_models_page_lists_every_model_and_says_which_company_is_failing(client, monkeypatch):
+    gw = demo_gateway(calm=True)
+    o = checked(gw, monkeypatch, openai="", anthropic="quota")
+    monkeypatch.setattr(gateway_http.get_gateway().market, "refresh", lambda: None)
+    o["shelf"] = client.get("/v1/admin/usage/market?limit=2000", headers=bearer(ADMIN)).json()
+    page = fill(o)["models"]
+    assert f"{len(o['shelf']['models']):,} models" in page and "Needs a key" in page and "No credit" in page
+    assert "Yes, fast" in page and "No, by name" in page and "Reading each company" not in page
