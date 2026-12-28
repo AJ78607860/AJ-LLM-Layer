@@ -112,7 +112,7 @@ The Layer can call 47 companies: the makers (OpenAI, Anthropic, Google, DeepSeek
 | `all` | Every company |
 | `compare` | Every company, and untested models take turns, so the Layer learns which are good |
 
-Built in: `quadrahelm` and `quadrahelm_qa` compare, `aj_assistant` uses all. Caliber (`calibre`) is on private like every other app. App names are those in `AJ_LLM_GATEWAY_KEYS`.
+Built in: `quadrahelm`, `quadrahelm_qa` and `qa` (its code review) compare, `aj_assistant` uses all. Caliber (`calibre`) is on private like every other app. App names are those in `AJ_LLM_GATEWAY_KEYS`.
 
 - **A user's choice.** A call can send `"model_pool": "private"` or `"all"` (on `/v1/responses`, the header `X-AJ-Model-Pool`). It can narrow the app's rule, never widen it: "all" from Caliber still means private. The reply's `understanding.model_pool` says what was used.
 - **Data approvals still apply on top.** Personal data goes only to `AJ_LLM_PERSONAL_DATA_PROVIDERS` and private code only to `AJ_LLM_CODE_PROVIDERS`, whatever the rule. A call that doesn't state its `data_class` counts as personal, so an app comparing models must send `"data_class": "non_personal"` where that is true.
@@ -175,7 +175,7 @@ OpenAI and Anthropic don't offer an API to read a prepaid balance, so the Layer 
    - After each bench expires, one real call checks whether credit is back. A success clears the bench.
    - A bad key benches the same way. Rate limits bench for 20 s only.
    - Outages and timeouts don't bench. The gateway retries, then falls back.
-2. **Proactive spend limit (optional).** Set `AJ_LLM_SPEND_LIMITS` a little under your prepaid balance for each provider. Spend is counted from token usage at catalogue prices. Once a provider reaches its limit for the month, it is skipped before it runs dry.
+2. **Proactive spend limit (optional).** Set `AJ_LLM_SPEND_LIMITS` a little under your prepaid balance for each provider. Spend is counted from token usage at catalogue prices. Once a provider reaches its limit for the month, it is skipped before it runs dry. A limit set on the company's own account works too: when the company says it is reached, the call goes to the next allowed company and the full one is rested.
 3. **Shared state.** With `AJ_LLM_STATE_REDIS_URL` set, every worker and replica sees the same benches, spend and evidence. Without it, each process tracks its own. If Redis goes down, the gateway falls back to memory and never blocks a reply.
 4. **Topped up?** `POST /v1/admin/providers/<name>/reset` with the admin key (`AJ_LLM_ADMIN_KEY`) puts the provider back in use immediately.
 

@@ -140,3 +140,26 @@ def test_reset_needs_admin_key_configured(admin_client, monkeypatch):
     monkeypatch.delenv("AJ_LLM_ADMIN_KEY")
     assert client.post("/v1/admin/providers/openai/reset",
                        headers={"Authorization": f"Bearer {ADMIN}"}).status_code == 503
+
+
+@pytest.mark.parametrize("company, status, error", [
+    ("anthropic", 400, {"type": "invalid_request_error", "message": "You have reached your specified API usage limits. You will regain access on 2027-01-01 at 00:00 UTC."}),
+    ("anthropic", 429, {"type": "rate_limit_error", "message": "You have reached your API usage limits: ...", "details": {"error_code": "enforced_spend_limit_reached"}}),
+    ("openai", 429, {"code": "project_spend_limit_exceeded", "message": "-"}),
+    ("openai", 429, {"code": "organization_spend_limit_exceeded", "message": "-"}),
+    ("openrouter", 403, {"code": 403, "message": "Key limit exceeded. $20 of $20 used; resets 2027-01-01T00:00:00Z", "metadata": {"limit_source": "openrouter_key_limit"}}),
+    ("openrouter", 403, {"code": 403, "message": "Key limit exceeded (monthly limit)."}),
+])
+def test_a_limit_set_on_a_companys_own_account_rests_it_so_another_can_answer(company, status, error):
+    """A 400 or 403 that means "you have spent what you allowed" must not be read as a bad request or a bad key."""
+    from aj_llm_layer.gateway.config import SPECS
+    from aj_llm_layer.gateway.providers import CompatibleProvider, anthropic, openai
+    classify = {"anthropic": anthropic.classify, "openai": openai.classify,
+                "openrouter": CompatibleProvider("openrouter", SPECS["openrouter"], "k", base_url="https://x.test").classify}[company]
+    assert classify(status, {"error": error}).kind is ErrorKind.QUOTA
+
+
+def test_an_ordinary_bad_request_or_rate_limit_is_still_what_it_was():
+    from aj_llm_layer.gateway.providers import anthropic
+    assert anthropic.classify(400, {"error": {"type": "invalid_request_error", "message": "messages: at least one is needed"}}).kind is ErrorKind.BAD_REQUEST
+    assert anthropic.classify(429, {"error": {"type": "rate_limit_error", "message": "This request would exceed your rate limit"}}).kind is ErrorKind.RATE_LIMIT

@@ -59,7 +59,8 @@ NOT_PRIVATE = "not_private"
 # Which models an app may use: "private" (only companies rated private), "all", or "compare" (all, taking turns
 # until each model has enough calls to judge). An app not listed is on "private". Owner's choices, 28 Dec 2026.
 APP_RULES = ("private", "all", "compare")
-APP_MODELS = {"quadrahelm": "compare", "quadrahelm_qa": "compare", "aj_assistant": "all"}
+# `qa` is the name Quadrahelm's code review has its key under on staging.
+APP_MODELS = {"quadrahelm": "compare", "quadrahelm_qa": "compare", "qa": "compare", "aj_assistant": "all"}
 
 # Per-tier models now come from the catalogue (catalog.json); env overrides apply
 # to "ordered" mode only.

@@ -97,7 +97,9 @@ class CompatibleProvider:
         parts = error if isinstance(error, dict) else {**payload, "message": error or payload.get("message")}
         text = " ".join(str(parts.get(k) or "") for k in ("code", "type", "status", "message")).lower()
         code = str(parts.get("code") or "")
-        if status == 402 or code == "1113" or (status == 400 and "arrear" in text) \
+        meta = parts.get("metadata") if isinstance(parts.get("metadata"), dict) else {}
+        budget = bool(meta.get("limit_source")) or "limit exceeded" in text and "rate" not in text   # OpenRouter's key and budget limits
+        if status == 402 or code == "1113" or (status == 403 and budget) or (status == 400 and "arrear" in text) \
                 or (status in (403, 429) and any(w in text for w in _NO_CREDIT)):
             return failed(ErrorKind.QUOTA, "out of credits")
         if status == 404 or (status in (400, 403, 422) and "model" in text and any(w in text for w in _NO_MODEL)):

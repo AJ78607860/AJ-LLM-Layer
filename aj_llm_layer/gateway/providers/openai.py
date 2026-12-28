@@ -12,7 +12,8 @@ from .base import Delta, RawCompletion, StreamItem, generic_status, parse_argume
 
 NAME = "openai"
 DEFAULT_BASE_URL = "https://api.openai.com/v1"
-_QUOTA_CODES = {"insufficient_quota", "billing_hard_limit_reached", "billing_not_active"}
+_QUOTA_CODES = {"insufficient_quota", "billing_hard_limit_reached", "billing_not_active",
+                "organization_spend_limit_exceeded", "project_spend_limit_exceeded"}
 
 
 def classify(status: int, payload: dict) -> ProviderError:

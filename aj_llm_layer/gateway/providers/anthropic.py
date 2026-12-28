@@ -25,7 +25,11 @@ def classify(status: int, payload: dict) -> ProviderError:
     error = payload.get("error") if isinstance(payload.get("error"), dict) else {}
     etype = str(error.get("type") or "")
     message = str(error.get("message") or "").lower()
-    if status == 402 or etype == "billing_error" or "credit balance" in message:
+    details = error.get("details") if isinstance(error.get("details"), dict) else {}
+    # A spend limit set in the Console comes back as a 400, the usage tier's own cap as a 429.
+    capped = details.get("error_code") == "enforced_spend_limit_reached" or (
+        status in (400, 429) and "usage limits" in message and "reached" in message)
+    if status == 402 or etype == "billing_error" or "credit balance" in message or capped:
         return ProviderError(ErrorKind.QUOTA, NAME, "out of credits", status)
     if etype == "overloaded_error" or status == 529:
         return ProviderError(ErrorKind.UNAVAILABLE, NAME, "overloaded", status)
