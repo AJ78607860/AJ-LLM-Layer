@@ -11,8 +11,11 @@ All of it needs AJ_LLM_ADMIN_KEY. Nothing here writes: keys, budgets and routing
 """
 from __future__ import annotations
 
+import hashlib
 import os
+import re
 from datetime import datetime, timedelta, timezone
+from functools import lru_cache
 from importlib import resources
 from typing import Literal
 
@@ -39,25 +42,31 @@ MOST_CALLS = 10_000     # rows in one answer, which is also the most a download 
 _NO_STORE = {"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"}
 
 
-def _files() -> dict[str, bytes]:
+@lru_cache(maxsize=1)
+def _shipped() -> tuple[dict[str, bytes], str]:
+    """The page's files and their version. Its scripts and styles carry this version in their addresses, so a browser can never mix files
+    from two deploys."""
+    files = _read()
+    mark = hashlib.sha256(b"".join(files[k] for k in sorted(files))).hexdigest()[:12]
+    page = files["index.html"].decode().replace('content="this build"', f'content="{mark}"')
+    files["index.html"] = re.sub(r'(/dashboard/(?:app|blocks|orb|view)\.(?:css|js))"', rf'\1?v={mark}"', page).encode()
+    return files, mark
+
+
+def _read() -> dict[str, bytes]:
     return {f.name: f.read_bytes() for f in resources.files("aj_llm_layer.gateway").joinpath("web").iterdir()
             if f.is_file() and f.name.rsplit(".", 1)[-1] in _TYPES}
-
-
-_cache: dict[str, bytes] | None = None
 
 
 @router.get("/dashboard", include_in_schema=False)
 @router.get("/dashboard/{name}", include_in_schema=False)
 def page(name: str = "index.html"):
-    global _cache
     if not _enabled():
         raise HTTPException(status_code=404, detail="not found")
-    if _cache is None:
-        _cache = _files()
-    if name not in _cache:   # only the files we ship, looked up by exact name: no path is ever opened
+    files, _ = _shipped()
+    if name not in files:   # only the files we ship, looked up by exact name: no path is ever opened
         raise HTTPException(status_code=404, detail="not found")
-    return Response(_cache[name], media_type=_TYPES[name.rsplit(".", 1)[-1]], headers=_PAGE_HEADERS)
+    return Response(files[name], media_type=_TYPES[name.rsplit(".", 1)[-1]], headers=_PAGE_HEADERS)
 
 
 @router.get("/login", include_in_schema=False)
@@ -76,7 +85,8 @@ def front_door():
 @router.get("/v1/admin/usage/overview", dependencies=[Depends(require_admin)])
 def usage_overview(period: Literal["today", "week", "month"] = "today"):
     keys, skipped = parse_app_keys(os.getenv("AJ_LLM_GATEWAY_KEYS"))
-    return JSONResponse(overview(get_gateway(), apps=list(keys), skipped=skipped, period=period), headers=_NO_STORE)
+    figures = overview(get_gateway(), apps=list(keys), skipped=skipped, period=period)
+    return JSONResponse({**figures, "build": _shipped()[1]}, headers=_NO_STORE)
 
 
 @router.get("/v1/admin/usage/daily", dependencies=[Depends(require_admin)])

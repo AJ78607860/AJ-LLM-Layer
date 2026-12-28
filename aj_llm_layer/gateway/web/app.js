@@ -79,10 +79,24 @@ function draw() {
   const field = id && document.getElementById(id);
   if (field) { field.focus({ preventScroll: true }); if (caret) field.setSelectionRange(...caret); }
   else if (was) { const back = [...root.querySelectorAll('button')].find((e) => mark(e) === was); if (back) back.focus({ preventScroll: true }); }
+  fit();
   orb.set({ apps: scope.orbApps, now: scope.nowHour, view, open: app, light: theme() === 'light' });
   const shown = [...root.querySelectorAll('[data-ref=orb]')].find((c) => c.clientWidth) || null;
   blocks.attach(root.querySelector('[data-ref=blocks]'), theme() === 'light');
   orb.attach(shown, root.querySelector('[data-ref=lines]'));
+}
+
+/* The home screen's left column runs the height of the window. Extra cards go in, most useful first, while they fit;
+   if even the first is too long it is cut to the rows there is room for. A phone scrolls, so it shows them all. */
+function fit() {
+  const col = root.querySelector('.home .L'); if (!col) return;
+  const cards = [...col.querySelectorAll('[data-fit]')].sort((a, b) => a.dataset.fit - b.dataset.fit); cards.forEach((c) => c.classList.remove('in', 'cutoff', 'tall'));
+  if (getComputedStyle(cards[0]).display !== 'none') return;
+  const room = col.clientHeight, [split, companies, ...rest] = cards;
+  /* tries some cards together, and takes them out again if the column grows */
+  const fits = (...want) => { const now = want.map((w) => { const [card, ...how] = [].concat(w); card.classList.add('in', ...how); return card; }); if (col.clientHeight <= room + 1) return true; now.forEach((x) => x.classList.remove('in', 'cutoff', 'tall')); return false; };
+  if (fits(split, companies)) rest.forEach((x) => fits(x));
+  else if (!fits([split, 'cutoff', 'tall'], companies) && !fits(split)) fits([split, 'cutoff']);
 }
 
 /* ---------- signing in and refreshing ---------- */
@@ -146,6 +160,8 @@ async function load() {
   if (mine !== asked) return;   /* signed out, or asked again, while waiting */
   if (REFUSED[status]) { forget(); return door(REFUSED[status]); }
   if (!fresh && !data) { adminKey = ''; return door('Couldn’t reach the gateway. Try again.'); }
+  /* the gateway was updated while this tab was open: its figures may not fit this page, so load the new one */
+  if (fresh && fresh.build && fresh.build !== document.querySelector('meta[name=build]').content) { forget(); return location.reload(); }
   if (fresh) data = fresh;
   stale = !fresh;
   if (!choosing()) draw(); loadCalls();
@@ -153,6 +169,6 @@ async function load() {
 }
 addEventListener('hashchange', () => { if (data) { draw(); scrollTo(0, 0); loadCalls(); } });
 document.addEventListener('visibilitychange', () => { if (data && !document.hidden && Date.now() / 1000 - data.generated_at > REFRESH_MS / 1000) load(); });
-addEventListener('resize', () => { if (data && orb.cv && !orb.cv.clientWidth) draw(); });
+addEventListener('resize', () => { fit(); if (data && orb.cv && !orb.cv.clientWidth) draw(); });
 if (document.fonts) document.fonts.load('600 17px Inter');
 door('');

@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex">
+<meta name="build" content="this build">
 <title>Ledgers Lab LLM</title>
 <link rel="icon" href="/dashboard/ledgerslab-symbol-light.svg">
 <link rel="stylesheet" href="/dashboard/app.css">
@@ -39,10 +40,7 @@
   </div>
 
   <header class="top">
-    <div class="brand">
-      <span class="logo"><img class="onD" src="/dashboard/ledgerslab-light.svg" alt="Ledgers Lab" width="152" height="26"><img class="onL" src="/dashboard/ledgerslab-ink.svg" alt="Ledgers Lab" width="152" height="26"><i class="lcore" aria-hidden="true"></i></span><strong data-s="font:600 20px Inter,sans-serif; letter-spacing:-.01em">LLM</strong>
-      
-    </div>
+    <div class="brand"><button type="button" class="home1" aria-label="Ledgers Lab LLM, go to the home screen" data-click="goHome"><span class="logo"><img class="onD" src="/dashboard/ledgerslab-light.svg" alt="Ledgers Lab" width="152" height="26"><img class="onL" src="/dashboard/ledgerslab-ink.svg" alt="Ledgers Lab" width="152" height="26"><i class="lcore" aria-hidden="true"></i></span><strong data-s="font:600 20px Inter,sans-serif; letter-spacing:-.01em">LLM</strong></button></div>
     <div class="seg" role="group" aria-label="Figures for"><template data-each="periods" data-as="x"><button type="button" class="{{x.cls}}" aria-pressed="{{x.on}}" data-click="x.pick">{{x.name}}</button></template></div>
     <div class="status"><span class="live"></span><span>{{status.text}}</span><span class="{{status.moreCls}}">{{status.more}}</span></div>
     <div class="right">
@@ -66,7 +64,7 @@
         </template>
         <p class="dim" data-s="font-size:14px">{{budgetNote}}</p>
       </section>
-      <section class="panel keysP" data-a="keys" data-s="--c:#3BC9DB">
+      <section class="panel" data-fit="3" data-a="keys" data-s="--c:#3BC9DB">
         <header class="ph"><span class="ic" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#0B0E1C" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="15" r="4"/><path d="M11 12l9-9M16 7l3 3"/></svg></span><h2>Keys</h2><button type="button" class="link" data-click="go.keys">Open</button></header>
         <div class="row"><span class="sq"></span><span data-s="flex:1; font-size:15px">Active</span><span class="mono" data-s="font-size:17px">{{keys.active}}</span></div>
         <div class="row"><span class="{{keys.skipSq}}"></span><span data-s="flex:1; font-size:15px">Skipped, badly formed</span><span class="mono" data-s="font-size:17px">{{keys.skipped}}</span></div>
@@ -78,13 +76,18 @@
         <p data-s="font-size:15px">{{plan.short}}</p>
       </section>
       <section class="panel" data-a="figures" data-s="--c:#5B93FF">
-        <header class="ph"><span class="ic" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#0B0E1C" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 14a8 8 0 1 1 16 0M12 14l4-5"/></svg></span><h2>Speed and cost</h2><span class="dim" data-s="font-size:14px">{{SPAN}}</span></header>
+        <header class="ph"><span class="ic" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#0B0E1C" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 14a8 8 0 1 1 16 0M12 14l4-5"/></svg></span><h2>Speed and cost {{SPAN}}</h2></header>
         <div class="kpis"><template data-each="kpis" data-as="k"><div><span class="mono">{{k.v}}</span><span class="mid">{{k.l}}</span></div></template></div>
       </section>
-      <section class="panel splitP grow" data-s="--c:#8878FF">
+      <section class="panel splitP" data-fit="1" data-s="--c:#8878FF">
         <header class="ph"><span class="ic" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#0B0E1C" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3a9 9 0 1 0 9 9h-9z"/></svg></span><h2>Spend by platform</h2><button type="button" class="link" data-click="go.compare">Compare</button></header>
         <div class="shares"><div class="dim"><span></span><span>{{SPAN}}</span><span>{{head2}}</span></div>
         <template data-each="split" data-as="x"><button type="button" data-click="x.pick"><span class="withlg"><i class="lg" data-s="{{x.lg}};width:20px;height:20px"></i><span class="cut">{{x.name}}</span></span><span class="mono">{{x.spend}}</span><span class="mono mid">{{x.second}}</span><span class="meter"><i data-s="{{x.fill}}"></i></span></button></template></div>
+      </section>
+      <section class="{{co.panel}}" data-fit="2" data-s="--c:#3ECF8E">
+        <header class="ph"><span class="ic" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#0B0E1C" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="5" width="14" height="14" rx="3"/><path d="M9 2v3M15 2v3M9 19v3M15 19v3M2 9h3M2 15h3M19 9h3M19 15h3"/></svg></span><h2>AI companies</h2><span data-s="font-size:14px; font-weight:600; color:{{co.ink}}">{{co.count}}</span><button type="button" class="link" data-click="go.companies">Open</button></header>
+        <div class="chips"><template data-each="co.list" data-as="x"><span title="{{x.name}}: {{x.says}}"><i class="{{x.sq}}"></i><i class="lg ai" data-s="{{x.lg}}"></i><b class="{{x.nameCls}}">{{x.name}}</b></span></template></div>
+        <template data-if="co.none"><p class="mid" data-s="font-size:15px">No company keys are set.</p></template>
       </section>
     </div>
 
@@ -116,11 +119,6 @@
         </template>
         <template data-if="calm"><p class="mid" data-s="font-size:15px">{{calmText}}</p></template>
       </section>
-      <section class="{{co.panel}}" data-s="--c:#3ECF8E">
-        <header class="ph"><span class="ic" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#0B0E1C" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="5" width="14" height="14" rx="3"/><path d="M9 2v3M15 2v3M9 19v3M15 19v3M2 9h3M2 15h3M19 9h3M19 15h3"/></svg></span><h2>AI companies</h2><span data-s="font-size:14px; font-weight:600; color:{{co.ink}}">{{co.count}}</span><button type="button" class="link" data-click="go.companies">Open</button></header>
-        <div class="chips"><template data-each="co.list" data-as="x"><span title="{{x.name}}: {{x.says}}"><i class="{{x.sq}}"></i><i class="lg ai" data-s="{{x.lg}}"></i>{{x.name}}</span></template></div>
-        <template data-if="co.none"><p class="mid" data-s="font-size:15px">No company keys are set.</p></template>
-      </section>
       <section class="panel brainP" data-a="brain" data-s="--c:#DA77F2">
         <header class="ph"><span class="ic" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#0B0E1C" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v4M12 17v4M3 12h4M17 12h4M6 6l2.5 2.5M15.5 15.5L18 18M6 18l2.5-2.5M15.5 8.5L18 6"/></svg></span><h2>{{value.title}}</h2><button type="button" class="link" data-click="value.open">Open</button></header>
         <template data-each="value.rows" data-as="f">
@@ -128,7 +126,7 @@
         </template>
         <template data-if="value.none"><p class="mid" data-s="font-size:15px">No calls {{SPAN}}.</p></template>
       </section>
-      <section class="panel monthP" data-s="--c:#7C93FF">
+      <section class="panel" data-s="--c:#7C93FF">
         <header class="ph"><span class="ic" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#0B0E1C" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 17l6-6 4 4 8-9"/></svg></span><h2>Spend this month</h2><span class="mono" data-s="font-size:17px">{{all.month}}</span></header>
         <div role="img" aria-label="{{all.label}}" data-chart="all.chart" data-s="height:48px"></div>
       </section>
@@ -241,7 +239,7 @@
         <section class="panel" data-s="--c:#7C93FF">
           <header class="ph"><span class="ic" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#0B0E1C" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="6" rx="2"/><rect x="3" y="14" width="18" height="6" rx="2"/></svg></span><h2>Side by side</h2><span class="dim" data-s="font-size:14px">{{SPAN}}, and trend is against last month</span></header>
           <div class="scroll"><table class="t stack tight">
-            <thead><tr><th scope="col">Platform</th><th scope="col" data-s="text-align:left">Key</th><th scope="col">Calls</th><th scope="col">Tokens</th><th scope="col">Spend</th><th scope="col">Month</th><th scope="col">Trend</th><th scope="col">Errors</th><th scope="col">Time p50</th><th scope="col">Time p95</th><th scope="col">Quality</th><th scope="col">Per right answer</th></tr></thead>
+            <thead><tr><th scope="col">Platform</th><th scope="col" data-s="text-align:left">Key</th><th scope="col">Calls</th><th scope="col">Tokens</th><th scope="col">{{HEAD}}</th><th scope="col">Month</th><th scope="col">Trend</th><th scope="col">Errors</th><th scope="col">Time p50</th><th scope="col">Time p95</th><th scope="col">Quality</th><th scope="col">Per right answer</th></tr></thead>
             <tbody><template data-each="side" data-as="x"><tr><th scope="row"><button type="button" data-click="x.pick" data-s="border:0; background:none; padding:0; min-height:44px; display:inline-flex; align-items:center; gap:10px; font-size:16px; font-weight:600; color:var(--ink)"><i class="lg" data-s="{{x.lg}}"></i>{{x.name}}<i class="{{x.sq}}"></i></button></th><td data-l="Key" data-s="text-align:left; color:{{x.kInk}}">{{x.key}}</td><td data-l="Calls {{SPAN}}" class="mono">{{x.calls}}</td><td data-l="Tokens {{SPAN}}" class="mono">{{x.tokens}}</td><td data-l="Spend {{SPAN}}" class="mono">{{x.spend}}</td><td data-l="This month" class="mono" data-s="color:{{x.mInk}}">{{x.month}}</td><td data-l="On last month" class="mono">{{x.trend}}</td><td data-l="Errors" class="mono" data-s="color:{{x.eInk}}">{{x.err}}</td><td data-l="p50 latency" class="mono">{{x.p50}}</td><td data-l="p95 latency" class="mono">{{x.p95}}</td><td data-l="Right answers" class="mono">{{x.q}}</td><td data-l="Cost per right answer" class="mono">{{x.cpc}}</td></tr></template></tbody>
           </table></div>
           <p class="dim" data-s="font-size:14px; padding-top:4px">Quality is the share of graded answers that were right. p50 is a typical call, p95 the slowest 1 in 20. “Unknown” means fewer than {{set.samples}} graded. Amber is over budget or above 3% errors.</p>

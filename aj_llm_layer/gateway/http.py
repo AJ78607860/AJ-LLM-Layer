@@ -171,6 +171,17 @@ def _note_origin(request: Request) -> None:
     ORIGIN.set({"source": text("x-aj-source", 120), "client": text("user-agent", 80), "address": address})
 
 
+def _invalid(exc: ValidationError, app: str) -> JSONResponse:
+    """What is wrong with a request: field locations and messages only, never input values. The log names the app and
+    the fields, so the owner can find a caller that sends broken requests; a field's name can be the caller's own
+    text, so only names we know are written."""
+    errors = [{"loc": list(e["loc"]), "msg": e["msg"]} for e in exc.errors()]
+    known = CompletionRequest.model_fields
+    fields = sorted({str(e["loc"][0]) if e["loc"] and e["loc"][0] in known else "other" for e in exc.errors()})
+    log.warning("llm_request_invalid app=%s fields=%s", app, ",".join(fields))
+    return JSONResponse(status_code=422, content={"error": "invalid_request", "details": errors})
+
+
 @router.post("/v1/complete")
 async def complete(request: Request, app: str = Depends(caller)):
     _note_origin(request)
@@ -178,9 +189,7 @@ async def complete(request: Request, app: str = Depends(caller)):
     try:
         parsed = CompletionRequest.model_validate_json(body)
     except ValidationError as exc:
-        # Field locations and messages only, never input values.
-        errors = [{"loc": list(e["loc"]), "msg": e["msg"]} for e in exc.errors()]
-        return JSONResponse(status_code=422, content={"error": "invalid_request", "details": errors})
+        return _invalid(exc, app)
     try:
         result = await run_in_threadpool(get_gateway().complete, parsed, app=app)
     except GatewayError as exc:
@@ -200,8 +209,7 @@ async def complete_stream(request: Request, app: str = Depends(caller)):
     try:
         parsed = CompletionRequest.model_validate_json(body)
     except ValidationError as exc:
-        errors = [{"loc": list(e["loc"]), "msg": e["msg"]} for e in exc.errors()]
-        return JSONResponse(status_code=422, content={"error": "invalid_request", "details": errors})
+        return _invalid(exc, app)
     gateway = get_gateway()
 
     def events():
