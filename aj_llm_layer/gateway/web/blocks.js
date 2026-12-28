@@ -1,20 +1,26 @@
-/* The Ledgers Lab blocks: short chains of small squares that run along the page's grid behind everything, and a few
+/* The Ledgers Lab blocks: short chains of small squares that run along the page's grid behind everything, never over or
+   through a panel or any words, and a few
    small copies of the ten by ten block of squares they come from, as in Quadrahelm's sign-in. Kept faint and slow, and still for anyone who asked for less motion. */
 'use strict';
 const STEP = 22, SQUARE = 11, TAIL = 13;
 const BLUES = { dark: [[123, 147, 255], [76, 110, 245], [168, 184, 255]], light: [[76, 110, 245], [58, 90, 224], [112, 72, 232]] };
 
 class Blocks {
-  constructor() { this.cv = null; this.raf = 0; this.chains = []; this.light = false; }
+  constructor() { this.cv = null; this.raf = 0; this.chains = []; this.busy = []; this.faint = []; this.light = false; }
   attach(cv, light) {
     this.stop(); this.cv = cv; this.light = light; if (!cv || !cv.getContext) return;
-    const still = matchMedia('(prefers-reduced-motion: reduce)'), g = cv.getContext('2d'); let last = 0;
-    const size = () => { const w = cv.clientWidth, h = cv.clientHeight; if (!w || !h) return; if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h; } this.people(w, h); this.draw(g); };
+    const still = matchMedia('(prefers-reduced-motion: reduce)'), g = cv.getContext('2d'); let last = 0, seen = 0;
+    const size = () => { const w = cv.clientWidth, h = cv.clientHeight; if (!w || !h) return; if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h; } this.people(w, h); this.look(); this.draw(g); };
     this.ro = new ResizeObserver(size); this.ro.observe(cv); size();
-    const loop = (n) => { this.raf = requestAnimationFrame(loop); if (document.hidden || still.matches || n - last < 40) return; const dt = Math.min(.1, (n - last) / 1000); last = n; for (const c of this.chains) this.move(c, dt); this.draw(g); };
+    const loop = (n) => { this.raf = requestAnimationFrame(loop); if (document.hidden || still.matches || n - last < 40) return; if (n - seen > 2000) { seen = n; this.look(); } const dt = Math.min(.1, (n - last) / 1000); last = n; for (const c of this.chains) this.move(c, dt); this.draw(g); };
     this.raf = requestAnimationFrame(loop);
   }
   stop() { cancelAnimationFrame(this.raf); if (this.ro) this.ro.disconnect(); this.ro = null; }
+  /* where the page has something to read, so nothing is drawn there; and the circle, where they are only faint */
+  look() {
+    const o = this.cv.getBoundingClientRect(), at = (e) => { const r = e.getBoundingClientRect(); return [r.left - o.left, r.top - o.top, r.width, r.height]; }, all = (q) => [...document.querySelectorAll(q)].map(at).filter((r) => r[2] && r[3]);
+    this.busy = all('.panel, .top > *, .dock, .foot, .key, .tabs, .stats, .pcard, .L > .h1, .L > p, .stage .C > p, .stage .C > div:not(.orb):not(.cards)'); this.faint = all('.orb');
+  }
   /* more room, more chains; the ones already running carry on */
   people(w, h) {
     this.w = Math.ceil(w / STEP); this.h = Math.ceil(h / STEP);
@@ -39,5 +45,7 @@ class Blocks {
       for (let i = 0; i < c.cells.length - 1; i++) { const [x, y] = c.cells[i], [px, py] = c.cells[i + 1], at = (a, b) => (b + (a - b) * c.part) * STEP, f = 1 - i / TAIL, s = SQUARE * (.55 + .45 * f), X = at(x, px), Y = at(y, py);
         if (!i) { g.fillStyle = `rgba(${col},${this.light ? .10 : .16})`; g.fillRect(X - s * 1.2, Y - s * 1.2, s * 2.4, s * 2.4); }
         g.fillStyle = `rgba(${col},${(this.light ? .42 : .62) * f * f})`; g.fillRect(X - s / 2, Y - s / 2, s, s); } }
+    g.globalCompositeOperation = 'destination-out'; g.fillStyle = 'rgba(0,0,0,.75)'; for (const r of this.faint) g.fillRect(...r); g.globalCompositeOperation = 'source-over';
+    for (const [x, y, w, h] of this.busy) g.clearRect(x - 3, y - 3, w + 6, h + 6);
   }
 }

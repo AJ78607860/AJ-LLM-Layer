@@ -96,8 +96,9 @@ def test_the_dashboard_can_only_read(client):
         for method in ("post", "put", "patch", "delete"):
             assert getattr(client, method)(path, headers=bearer(ADMIN)).status_code == 405
     script = "".join(WEB.joinpath(f).read_text() for f in ("app.js", "view.js", "orb.js", "blocks.js"))
-    assert re.findall(r"fetch\('([^'?]+)", script) == ["/v1/admin/usage/calls", "/v1/admin/usage/overview"]
-    assert script.count("fetch(") == 2 and "method:" not in script
+    assert re.findall(r"fetch\('([^'?]+)", script) == ["/v1/admin/usage/"]
+    assert set(re.findall(r"'(\w+)\?", script)) >= {"calls", "overview"}
+    assert script.count("fetch(") == 1 and "method:" not in script
     assert "XMLHttpRequest" not in script and "sendBeacon" not in script
 
 
@@ -163,7 +164,7 @@ def test_each_platform_adds_up(figures, demo):
     assert set(rows) == set(APPS) and figures["platforms"][0]["id"] == "aj_assistant"   # busiest first
     for p in rows.values():
         assert sum(p["spend_days"]) == pytest.approx(p["spend_month"]) and len(p["spend_days"]) == 17
-        assert p["spend_days"][-1] == pytest.approx(p["spend_today"])
+        assert p["spend_days"][-1] == pytest.approx(p["spend"])
         assert sum(m["calls"] for m in p["models"]) == pytest.approx(p["calls"], abs=2)
     assert sum(p["spend_month"] for p in rows.values()) == pytest.approx(figures["totals"]["spend_month"])
     c = rows["calibre"]
@@ -184,7 +185,7 @@ def test_quality_is_unknown_until_enough_is_graded():
     gw.usage.store.apply(grade_increments("calibre", "anthropic", S, "extraction", False, NOW))
     p = overview(gw, apps=["calibre"])["platforms"][0]
     assert p["quality"] == pytest.approx(29 / 30)
-    assert p["cost_per_correct"] == pytest.approx(p["spend_today"] / 100 / (29 / 30))
+    assert p["cost_per_correct"] == pytest.approx(p["spend"] / 100 / (29 / 30))
 
 
 def test_the_trend_waits_for_a_full_month_to_compare_with():
@@ -496,7 +497,7 @@ def test_a_call_over_http_reaches_the_dashboard(monkeypatch):
         assert c.post("/v1/feedback", json={"call_id": reply["call_id"], "correct": True}, headers=bearer(APP_KEY)).status_code == 200
         o = c.get(READS[0], headers=bearer(ADMIN)).json()
         p = next(p for p in o["platforms"] if p["id"] == "aj_assistant")
-        assert (p["calls"], p["graded"], p["last_call"]) == (1, 1, NOW) and p["spend_today"] == pytest.approx(reply["cost_usd"])
+        assert (p["calls"], p["graded"], p["last_call"]) == (1, 1, NOW) and p["spend"] == pytest.approx(reply["cost_usd"])
         assert p["models"][0]["model"] == reply["model"] and o["how"]["trying"] == 1
     finally:
         gateway_http.set_gateway(None)
@@ -575,3 +576,73 @@ def test_login_opens_the_dashboard_on_any_domain(client, monkeypatch, host):
     assert client.get(READS[0], headers={**at, **bearer(ADMIN)}).status_code == 200
     monkeypatch.setenv("AJ_LLM_GATEWAY_ENABLED", "false")
     assert client.get("/login").status_code == client.get("/").status_code == 404
+
+
+# -- periods, company status and finding a call -------------------------------------------------------
+def test_a_period_changes_the_figures_but_not_budgets_or_alerts():
+    gw = demo_gateway()
+    today, week, month = (overview(gw, apps=list(APPS), period=p) for p in ("today", "week", "month"))
+    assert today["totals"]["calls"] < week["totals"]["calls"] < month["totals"]["calls"]
+    assert month["totals"]["spend"] == pytest.approx(month["totals"]["spend_month"])
+    for o in (today, week, month):
+        for part in ("platforms", "models"):   # the made-up counts aren't whole numbers, so each row can round down
+            assert sum(x["calls"] for x in o[part]) == pytest.approx(o["totals"]["calls"], abs=3)
+        assert sum(p["spend"] for p in o["providers"]) == pytest.approx(o["totals"]["spend"])
+        fill(o)
+        for same in ("attention", "alerts", "findings", "plan", "spend_by_month"):
+            assert o[same] == today[same]
+    assert "calls in 7 days" in fill(week)["compare"] and "calls this month" in fill(month)["compare"]
+
+
+def checked(gw, monkeypatch, **errors):
+    checks = {name: {"at": gw.wall() - 1200, "model": "m", "error": e, "latency_ms": None if e else 800} for name, e in errors.items()}
+    monkeypatch.setattr(gw.usage, "brain_facts", lambda: (checks, {}))
+    return overview(gw, apps=list(APPS))
+
+
+def test_a_company_that_fails_its_check_is_never_all_quiet(monkeypatch):
+    gw = demo_gateway(calm=True)
+    o = checked(gw, monkeypatch, openai="", anthropic="quota")
+    assert {p["id"]: p["state"] for p in o["providers"] if p["key_configured"]} == {"openai": "working", "anthropic": "failing"}
+    shown = fill(o)
+    assert "All quiet" not in shown["platforms"] and "Anthropic is out of credit" in shown["platforms"] and "1 of 2 OK" in shown["platforms"]
+    assert "No credit, or its own limit reached" in shown["companies"]
+    o = checked(gw, monkeypatch, openai="auth", anthropic="timeout")
+    assert [i["kind"] for i in o["attention"]] == ["provider_auth", "provider_down"]
+    home = fill(o)["platforms"]
+    assert "Two AI companies aren’t working" in home and "OpenAI: key refused." in home and "Anthropic: not answering." in home
+
+
+def test_an_old_check_says_nothing_about_now(monkeypatch):
+    gw = demo_gateway(calm=True)
+    monkeypatch.setattr(gw.usage, "brain_facts", lambda: ({"openai": {"at": gw.wall() - 5 * 3600, "model": "m", "error": "quota", "latency_ms": None}}, {}))
+    o = overview(gw, apps=list(APPS))
+    assert next(p for p in o["providers"] if p["id"] == "openai")["state"] == "unchecked" and o["attention"] == []
+
+
+def test_the_home_screen_shows_spend_by_model_until_something_is_proven(figures):
+    assert "Best value by task" in fill(figures)["platforms"]
+    gw = fresh()
+    add(gw, 40)
+    shown = fill(overview(gw, apps=["calibre"]))["platforms"]
+    assert "Spend by model" in shown and "Best value by task" not in shown and "Not proven yet" not in shown
+
+
+def test_calls_can_be_searched_and_filtered(client):
+    def ask(**params):
+        r = client.get("/v1/admin/usage/calls", params=params, headers=bearer(ADMIN))
+        assert r.status_code == 200, r.text
+        return r.json()
+    everything = ask(period="month", limit=10000)
+    rows = everything["calls"]
+    assert everything["matched"] == len(rows) and everything["cost"] == pytest.approx(sum(r["cost_usd"] or 0 for r in rows))
+    if rows:
+        r = rows[0]
+        assert all(x["model"] == r["model"] for x in ask(period="month", model=r["model"])["calls"])
+        assert r["id"] in {x["id"] for x in ask(period="month", q=r["family"].replace("_", " ").upper(), limit=10000)["calls"]}
+        assert ask(period="month", limit=1)["matched"] == len(rows)
+    assert ask(period="month", q="no such thing")["matched"] == 0
+    assert all(not x["ok"] for x in ask(period="month", result="failed")["calls"])
+    assert all(x["cost_usd"] >= 1 for x in ask(period="month", min_cost=1)["calls"])
+    for bad in ({"period": "year"}, {"limit": 10001}, {"result": "maybe"}, {"min_cost": -1}):
+        assert client.get("/v1/admin/usage/calls", params=bad, headers=bearer(ADMIN)).status_code == 422

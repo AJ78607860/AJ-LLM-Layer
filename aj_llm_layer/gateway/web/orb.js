@@ -1,5 +1,5 @@
 /* The centre of the dashboard, from the approved boards: one glass lobe per platform round a beating blue core, inside
-   a glowing ring split by who spent what today. Drawn on a canvas; `Orb` only needs the numbers. */
+   a glowing ring split by who spent what. Drawn on a canvas; `Orb` only needs the numbers. */
 'use strict';
 const VW = 656, VH = 640, TOP = 30, CX = 328, CY = 350;   /* the window on the drawing */
 const MOST_LOBES = 9;                                    /* past this the lobes stop being readable; the lists show everyone */
@@ -61,7 +61,7 @@ class Orb {
       /* on a big screen the drawing grows but its words stay near the size of the panels' */
       const word = Math.min(1, 1.15 * VW * dpr / W), pulse = (heart(t) - 1) / .18, split = ease((t - 1.4) / 1.8);
       const lit = (L) => { const f = self.fresh[L.app.id]; return f ? Math.max(0, 1 - (performance.now() - f) / 2600) : 0; };
-      /* the ring: each platform's share of today's spend. The smallest slices are widened so they can be seen; the figures beside them are the true ones */
+      /* the ring: each platform's share of spend. The smallest slices are widened so they can be seen; the figures beside them are the true ones */
       const R = 284, open = ease(t - 2.2);
       const well = ctx.createRadialGradient(CX, CY, R * .45, CX, CY, R); well.addColorStop(0, 'rgba(76,110,245,0)'); well.addColorStop(1, light ? 'rgba(76,110,245,.10)' : 'rgba(76,110,245,.20)');
       ctx.save(); ctx.globalAlpha = open; ctx.fillStyle = well; ctx.beginPath(); ctx.arc(CX, CY, R, 0, 6.2832); ctx.fill(); ctx.lineCap = 'round';
@@ -143,8 +143,8 @@ class Orb {
       if (peek) { const a = APPS[sel], w = 288, h = 128 + 20 * a.top.length, x = CX - w / 2, y = CY - h / 2, rgb = lobes[sel].rgb;
         ctx.save(); ctx.translate(CX, CY); ctx.scale(word, word); ctx.translate(-CX, -CY); ctx.fillStyle = light ? 'rgba(255,255,255,.97)' : 'rgba(9,13,34,.95)'; ctx.strokeStyle = a.tint; ctx.lineWidth = 1.5; ctx.shadowColor = a.tint; ctx.shadowBlur = 24 * S; ctx.beginPath(); ctx.roundRect(x, y, w, h, 14); ctx.fill(); ctx.shadowBlur = 0; ctx.stroke();
         ctx.textBaseline = 'middle'; const put = (s, px, py, font, c, right) => { ctx.font = font; ctx.fillStyle = c; ctx.textAlign = right ? 'right' : 'left'; ctx.fillText(s, px, py); }, L16 = x + 16, R16 = x + w - 16;
-        put(a.name, L16, y + 22, '600 16px Inter, system-ui, sans-serif', ink); put(a.rule, L16, y + 42, '500 12.5px Inter, system-ui, sans-serif', light ? a.tint : 'rgb(' + mix(rgb, [255, 255, 255], .3).join(',') + ')'); put(a.sub, L16, y + 64, '500 13px "JetBrains Mono", monospace', ink); put(a.month, R16, y + 22, '500 12.5px Inter, system-ui, sans-serif', ink3, true);
-        spark(a.days, L16, y + 78, w - 32, 24, rgb); a.top.forEach(([m, c], j) => { const pic = self.mark(m), y0 = y + 122 + 20 * j; if (pic) { ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.roundRect(L16, y0 - 8, 16, 16, 4); ctx.fill(); ctx.drawImage(pic, L16 + 2, y0 - 6, 12, 12); } put(m.length > 23 ? m.slice(0, 22) + '…' : m, L16 + (pic ? 23 : 0), y + 122 + 20 * j, '500 12.5px "JetBrains Mono", monospace', ink); put(c, R16, y + 122 + 20 * j, '500 12.5px "JetBrains Mono", monospace', ink, true); });
+        put(a.name, L16, y + 22, '600 16px Inter, system-ui, sans-serif', ink); put(a.rule, L16, y + 42, '500 13.5px Inter, system-ui, sans-serif', light ? a.tint : 'rgb(' + mix(rgb, [255, 255, 255], .3).join(',') + ')'); put(a.sub, L16, y + 64, '500 13px "JetBrains Mono", monospace', ink); put(a.month, R16, y + 22, '500 13.5px Inter, system-ui, sans-serif', ink3, true);
+        spark(a.days, L16, y + 78, w - 32, 24, rgb); a.top.forEach(([m, c], j) => { const pic = self.mark(m), y0 = y + 122 + 20 * j; if (pic) { ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.roundRect(L16, y0 - 8, 16, 16, 4); ctx.fill(); ctx.drawImage(pic, L16 + 2, y0 - 6, 12, 12); } put(m.length > 23 ? m.slice(0, 22) + '…' : m, L16 + (pic ? 23 : 0), y + 122 + 20 * j, '500 13.5px "JetBrains Mono", monospace', ink); put(c, R16, y + 122 + 20 * j, '500 13.5px "JetBrains Mono", monospace', ink, true); });
         ctx.restore(); }
       wires(t, full && split > .95, sel, light, view);
     };

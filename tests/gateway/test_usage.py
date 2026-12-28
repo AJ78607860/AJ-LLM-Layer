@@ -53,7 +53,7 @@ def test_an_answer_is_counted_for_its_app_model_and_family():
     assert row["cost"] == pytest.approx(out.cost_usd) and "failed" not in row and "fallback" not in row
     month = gw.usage.months(["2026-12"])["2026-12"]["calibre", out.provider, out.model, "writing"]
     assert month["calls"] == 1 and month["tier:standard"] == 1 and month["sel:untested"] == 1
-    assert gw.usage.detail(TODAY)["calibre", "family"] == {"writing": 1}
+    assert gw.usage.detail([TODAY])["calibre", "family"] == {"writing": 1}
     assert gw.usage.latest()["last"] == {"calibre": int(T0)}
 
 
@@ -166,7 +166,7 @@ def test_forced_calls_are_told_apart_from_chosen_ones():
     gw, _, _ = gateway(env=ROUTED)
     gw.complete(ask(model="gpt-6.2-sol", providers=("openai",)), app="ledgers_lab")
     gw.complete(ask(), app="calibre")
-    assert gw.usage.detail(TODAY)["ledgers_lab", "sel"] == {"pinned": 1}
+    assert gw.usage.detail([TODAY])["ledgers_lab", "sel"] == {"pinned": 1}
     month = gw.usage.months(["2026-12"])["2026-12"]
     assert not any(k[0] == "ledgers_lab" and v.get("picked") for k, v in month.items())   # not routing's choice
     assert sum(v.get("picked", 0) for v in month.values()) == 1
@@ -319,3 +319,15 @@ def test_app_budgets_ignore_only_what_is_wrong():
     assert load_config(env).app_budgets == {"calibre": 420.0, "sandbox": 5.5}
     assert load_config({"AJ_LLM_APP_BUDGETS": "not json"}).app_budgets == {}
     assert load_config({"AJ_LLM_APP_BUDGETS": "[1]"}).app_budgets == {}
+
+
+def test_finding_calls_keeps_to_the_days_and_filters_asked_for():
+    gw, _, _ = gateway()
+    for app, purpose in (("calibre", "invoice_coding"), ("calibre", "bank_match"), ("quadrahelm", "invoice_coding")):
+        gw.complete(ask(purpose=purpose), app=app)
+    find = lambda **k: gw.usage.find(since=0, **k)
+    assert find()["matched"] == 3 and find(app="calibre")["matched"] == 2 and find(limit=1)["matched"] == 3
+    assert find(text="Invoice coding")["matched"] == 2 and find(text="calibre invoice")["matched"] == 1 and find(text="bank-match")["matched"] == 1
+    assert find(answered=False)["matched"] == 0 and find(min_cost=99)["matched"] == 0
+    assert find()["cost"] == pytest.approx(sum(c["cost_usd"] or 0 for c in find()["calls"]))
+    assert gw.usage.find(since=T0 + 1)["matched"] == 0

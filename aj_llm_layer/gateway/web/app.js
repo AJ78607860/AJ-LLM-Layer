@@ -1,9 +1,11 @@
 /* Signs the owner in, reads the figures, and draws the page. Read only: every request here is a GET. */
 'use strict';
 const REFRESH_MS = 60000;
-const VIEWS = ['platforms', 'platform', 'compare', 'calls', 'models', 'choose', 'brain', 'efficiency', 'keys', 'budgets'];
+const VIEWS = ['platforms', 'platform', 'compare', 'calls', 'models', 'choose', 'brain', 'efficiency', 'keys', 'budgets', 'companies'];
 const root = document.getElementById('app');
-let calls = null, wanted = 0;   /* the call log on screen: { app, limit, rows, days } */
+let calls = null, wanted = 0;   /* the call log on screen: { page, app, limit, rows, days, matched, cost } */
+const NO_FILTERS = { q: '', model: '', result: '', min_cost: '' };
+let period = 'today', filters = NO_FILTERS, saving = '', typing = 0;
 let adminKey = '', data = null, stale = false, timer = 0, family = '', asked = 0;
 
 /* ---------- a small template filler. It only ever sets text and attributes, never HTML, so nothing in the figures
@@ -27,6 +29,9 @@ function fill(from, to, scope) {
       else el.setAttribute(a.name, words(scope, a.value));
     }
     fill(n, el, scope);
+    /* form fields: what they hold, and what to do when it changes. A list needs its options first. */
+    if (n.dataset.value) el.value = look(scope, n.dataset.value);
+    for (const kind of ['input', 'change']) if (n.dataset[kind]) { const then = look(scope, n.dataset[kind]); el.addEventListener(kind, () => then(el.value)); }
     to.append(el);
   }
 }
@@ -61,16 +66,19 @@ const orb = new Orb({ logo: logoPicture, mark: markPicture, pick: (id) => go('pl
 
 function draw() {
   if (!data) return door('');
-  const { view, app } = place(), log = calls && calls.app === app ? calls : null;
-  const scope = viewModel(data, { view, app, family, calls: log, moreCalls: () => loadCalls(Math.min(1000, (calls ? calls.limit : 60) * 4)), light: theme() === 'light', stale, go,
+  const { view, app } = place(), log = calls && calls.app === app && calls.page === (view === 'calls') ? calls : null;
+  const scope = viewModel(data, { view, app, family, calls: log, moreCalls: () => loadCalls(Math.min(1000, (calls ? calls.limit : 60) * 4)), light: theme() === 'light', stale, go, filters, saving, setFilters, download,
+    setPeriod: (p) => { if (p !== period) { period = p; load(); } },
     setFamily: (f) => { family = f; draw(); }, flip: () => { setTheme(theme() === 'light' ? 'dark' : 'light'); draw(); }, signOut: () => { forget(); door(''); } });
   /* redrawing replaces the page, so put the reader back where they were */
-  const held = document.activeElement, mark = (e) => e.localName + '|' + (e.getAttribute('aria-label') || e.textContent.trim()), was = root.contains(held) ? mark(held) : '', y = scrollY;
+  const held = document.activeElement, id = root.contains(held) ? held.id : '', caret = id && held.localName === 'input' ? [held.selectionStart, held.selectionEnd] : null, mark = (e) => e.localName + '|' + (e.getAttribute('aria-label') || e.textContent.trim()), was = root.contains(held) ? mark(held) : '', y = scrollY;
   const next = document.createDocumentFragment();
   fill(document.getElementById('dashboard').content, next, scope);
   root.style.minHeight = root.offsetHeight + 'px'; root.replaceChildren(next); root.style.minHeight = '';
   scrollTo(0, y);
-  if (was) { const back = [...root.querySelectorAll('button')].find((e) => mark(e) === was); if (back) back.focus({ preventScroll: true }); }
+  const field = id && document.getElementById(id);
+  if (field) { field.focus({ preventScroll: true }); if (caret) field.setSelectionRange(...caret); }
+  else if (was) { const back = [...root.querySelectorAll('button')].find((e) => mark(e) === was); if (back) back.focus({ preventScroll: true }); }
   orb.set({ apps: scope.orbApps, now: scope.nowHour, view, open: app, light: theme() === 'light' });
   const shown = [...root.querySelectorAll('[data-ref=orb]')].find((c) => c.clientWidth) || null;
   blocks.attach(root.querySelector('[data-ref=blocks]'), theme() === 'light');
@@ -78,18 +86,43 @@ function draw() {
 }
 
 /* ---------- signing in and refreshing ---------- */
-/* the call log is only read when a page shows it */
+/* the only way this page asks for anything */
+const read = (path) => fetch('/v1/admin/usage/' + path, { headers: { Authorization: 'Bearer ' + adminKey }, cache: 'no-store', credentials: 'omit' });
+/* an open list would close if the page were redrawn under it */
+const choosing = () => { try { return !!root.querySelector('select:open'); } catch { return false; } };
+const asking = (limit, app, page) => { const q = new URLSearchParams({ limit }); if (app) q.set('app', app); if (page) { q.set('period', period); for (const k in filters) if (filters[k]) q.set(k, filters[k]); } return 'calls?' + q; };
+/* the call log is only read when a page shows it. Only its own page is filtered */
 async function loadCalls(limit) {
-  const { view, app } = place(), mine = ++wanted; if (!['platforms', 'platform', 'calls'].includes(view)) return;
-  const most = limit || (calls && calls.app === app ? calls.limit : 60);
+  const { view, app } = place(), page = view === 'calls', mine = ++wanted; if (!['platforms', 'platform', 'calls'].includes(view)) return;
+  const most = limit || (calls && calls.app === app && calls.page === page ? calls.limit : 60);
   try {
-    const r = await fetch('/v1/admin/usage/calls?limit=' + most + (app ? '&app=' + encodeURIComponent(app) : ''), { headers: { Authorization: 'Bearer ' + adminKey }, cache: 'no-store', credentials: 'omit' });
+    const r = await read(asking(most, app, page));
     if (!r.ok) return; const body = await r.json();
     if (mine !== wanted || !data) return;   /* moved on, or signed out, while waiting */
-    calls = { app, limit: most, rows: body.calls, days: body.days }; draw();
+    calls = { page, app, limit: most, rows: body.calls, days: body.days, matched: body.matched, cost: body.cost }; if (!choosing()) draw();
   } catch { /* the page keeps what it has, and tries again at the next refresh */ }
 }
-function forget() { adminKey = ''; data = null; calls = null; wanted++; blocks.stop(); asked++; clearTimeout(timer); orb.stop(); orb.t0 = null; }
+function setFilters(some) { filters = { ...filters, ...some }; clearTimeout(typing); typing = setTimeout(() => loadCalls(60), 'q' in some && some.q ? 300 : 0); }
+
+/* ---------- every matching call as a file Excel opens ---------- */
+const save = async (name, text) => { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([text], { type: 'text/csv;charset=utf-8' })); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 10000); };
+const COLUMNS = { 'Time (UTC)': (c) => new Date(c.at * 1000).toISOString().slice(0, 19).replace('T', ' '), Platform: (c) => nameOf(c.app), 'What for': (c) => c.purpose ? plain(c.purpose) : '', 'Kind of task': (c) => familyName(c.family), Company: (c) => c.provider ? provider(c.provider) : '', Model: (c) => c.model,
+  'Tokens in': (c) => c.tokens_in, 'Tokens out': (c) => c.tokens_out, 'Cost (USD)': (c) => c.cost_usd, 'Time taken (s)': (c) => c.latency_ms == null ? null : c.latency_ms / 1000, Result: (c) => c.ok ? 'Answered' : ended(c.error), 'By a fallback': (c) => c.fallback ? 'Yes' : 'No', Graded: (c) => c.correct == null ? '' : c.correct ? 'Right' : 'Wrong', 'Came from': (c) => c.source, Program: (c) => c.client, Address: (c) => c.address };
+/* a label that starts like a formula gets a quote mark in front, so Excel shows it and never runs it */
+const cell = (v) => v == null ? '' : typeof v === 'number' ? String(v) : '"' + String(v).replace(/^[=+\-@\t\r]/, "'$&").replace(/"/g, '""') + '"';
+const sheet = (rows) => '\ufeff' + [Object.keys(COLUMNS).map(cell), ...rows.map((c) => Object.values(COLUMNS).map((get) => cell(get(c))))].map((r) => r.join(',')).join('\r\n') + '\r\n';
+async function download() {
+  const say = (text) => { saving = text; if (data) draw(); }, { app } = place(), days = new Date(data.generated_at * 1000).toISOString().slice(0, 10);
+  say('Preparing…');
+  try {
+    const r = await read(asking(10000, app, true)); if (!r.ok) throw new Error('refused');
+    const { calls: rows, matched } = await r.json(); if (!data) return;
+    await save(`ai-calls-${app ? app.replace(/[^\w-]+/g, '-') + '-' : ''}${period}-${days}.csv`, sheet(rows));
+    say(matched > rows.length ? `Saved the newest ${num(rows.length)}` : 'Saved');
+  } catch { say('Couldn’t save. Try again'); }
+  setTimeout(() => say(''), 4000);
+}
+function forget() { adminKey = ''; data = null; calls = null; wanted++; filters = NO_FILTERS; period = 'today'; clearTimeout(typing); blocks.stop(); asked++; clearTimeout(timer); orb.stop(); orb.t0 = null; }
 function door(message) {
   const next = document.createDocumentFragment();
   fill(document.getElementById('sign-in').content, next, { message });
@@ -106,7 +139,7 @@ async function load() {
     /* a header can only carry plain ASCII, and no real key has anything else */
     if (!/^[\x21-\x7e]+$/.test(adminKey)) status = 401;
     else {
-      const r = await fetch('/v1/admin/usage/overview', { headers: { Authorization: 'Bearer ' + adminKey }, cache: 'no-store', credentials: 'omit' });
+      const r = await read('overview?period=' + period);
       status = r.status; if (r.ok) fresh = await r.json();
     }
   } catch { status = 0; }
@@ -115,7 +148,7 @@ async function load() {
   if (!fresh && !data) { adminKey = ''; return door('Couldn’t reach the gateway. Try again.'); }
   if (fresh) data = fresh;
   stale = !fresh;
-  draw(); loadCalls();
+  if (!choosing()) draw(); loadCalls();
   timer = setTimeout(load, REFRESH_MS);
 }
 addEventListener('hashchange', () => { if (data) { draw(); scrollTo(0, 0); loadCalls(); } });

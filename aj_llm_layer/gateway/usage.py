@@ -76,6 +76,14 @@ def call_log_seconds(env: dict[str, str]) -> int:
     return days * DAY
 
 
+LABELS = ("app", "purpose", "family", "provider", "model", "error", "source", "client", "address")
+
+
+def _words(text: str) -> str:
+    """So that "code review" finds `code_review`."""
+    return text.lower().replace("_", " ").replace("-", " ")
+
+
 def day_of(ts: float) -> str:
     return time.strftime("%Y-%m-%d", time.gmtime(ts))
 
@@ -351,9 +359,15 @@ class UsageLedger:
         months = list(months)
         return {m: _split(row, 4) for m, row in zip(months, self.store.read_many([f"use:month:{m}" for m in months]))}
 
-    def detail(self, date: str) -> dict:
-        """(app, "family" | "slot" | "sel") -> {name: calls}"""
-        return _split(self.store.read_many([f"use:detail:{date}"])[0], 2)
+    def detail(self, dates: Iterable[str]) -> dict:
+        """(app, "family" | "slot" | "sel") -> {name: calls}, over these days"""
+        out: dict[tuple, dict[str, float]] = {}
+        for day in self.store.read_many([f"use:detail:{d}" for d in dates]):
+            for key, row in _split(day, 2).items():
+                into = out.setdefault(key, {})
+                for name, n in row.items():
+                    into[name] = into.get(name, 0) + n
+        return out
 
     def failed_sign_ins(self, dates: Iterable[str]) -> dict[str, int]:
         self.flush()
@@ -382,6 +396,26 @@ class UsageLedger:
             if len(out) >= limit:
                 break
         return out[:limit]
+
+    def find(self, *, since: float, app: str | None = None, model: str | None = None, answered: bool | None = None,
+             min_cost: float = 0.0, text: str = "", limit: int = 100) -> dict:
+        """The calls since then that match, newest first, with how many match and what they cost altogether.
+        `text` looks in the call's own labels: what for, which model, and where it came from."""
+        now, words, found = self._clock(), _words(text).split(), []
+        since = max(since, now - self.keep_calls)
+        for back in range(self.keep_calls // DAY + 1):
+            date = day_of(now - back * DAY)
+            if date < day_of(since):
+                break
+            for i, raw in self.store.read_many([f"use:calls:{date}"])[0].items():
+                r = json.loads(raw)
+                if (r["at"] >= since and (app is None or r["app"] == app) and (model is None or r["model"] == model)
+                        and (answered is None or r["ok"] == answered) and (r["cost_usd"] or 0) >= min_cost):
+                    said = _words(" ".join(str(r.get(k) or "") for k in LABELS)) if words else ""
+                    if all(w in said for w in words):
+                        found.append({"id": i, **r})
+        found.sort(key=lambda r: -r["at"])
+        return {"calls": found[:limit], "matched": len(found), "cost": sum(r["cost_usd"] or 0 for r in found)}
 
 
 def answered(row: dict[str, float]) -> float:

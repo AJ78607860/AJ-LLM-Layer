@@ -41,11 +41,12 @@
   <header class="top">
     <div class="brand">
       <span class="logo"><img class="onD" src="/dashboard/ledgerslab-light.svg" alt="Ledgers Lab" width="152" height="26"><img class="onL" src="/dashboard/ledgerslab-ink.svg" alt="Ledgers Lab" width="152" height="26"><i class="lcore" aria-hidden="true"></i></span><strong data-s="font:600 20px Inter,sans-serif; letter-spacing:-.01em">LLM</strong>
-      <span class="sub1 dim" data-s="font-size:14px; white-space:nowrap">Owner only · read-only</span>
+      
     </div>
+    <div class="seg" role="group" aria-label="Figures for"><template data-each="periods" data-as="x"><button type="button" class="{{x.cls}}" aria-pressed="{{x.on}}" data-click="x.pick">{{x.name}}</button></template></div>
     <div class="status"><span class="live"></span><span>{{status.text}}</span><span class="{{status.moreCls}}">{{status.more}}</span></div>
     <div class="right">
-      <span class="mono dim wide" data-s="font-size:13px; white-space:nowrap">{{updated}}</span>
+      <span class="mono dim wide upd" data-s="font-size:14px; white-space:nowrap">{{updated}}</span>
       <button type="button" class="quiet" data-click="signOut">Sign out</button>
       <button type="button" data-click="flip" aria-label="{{flipLabel}}" data-s="width:44px; height:44px; border-radius:22px; border:1px solid var(--edge); background:var(--glass); display:inline-flex; align-items:center; justify-content:center"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="8"/><path d="M12 4v16A8 8 0 0 0 12 4z" fill="currentColor"/></svg></button>
     </div>
@@ -63,7 +64,7 @@
             <div class="meter" data-s="{{b.track}}"><i data-s="{{b.fill}}"></i><u data-s="left:{{b.now}}"></u></div>
           </div>
         </template>
-        <p class="dim" data-s="font-size:13px">{{budgetNote}}</p>
+        <p class="dim" data-s="font-size:14px">{{budgetNote}}</p>
       </section>
       <section class="panel keysP" data-a="keys" data-s="--c:#3BC9DB">
         <header class="ph"><span class="ic" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#0B0E1C" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="15" r="4"/><path d="M11 12l9-9M16 7l3 3"/></svg></span><h2>Keys</h2><button type="button" class="link" data-click="go.keys">Open</button></header>
@@ -77,13 +78,13 @@
         <p data-s="font-size:15px">{{plan.short}}</p>
       </section>
       <section class="panel" data-a="figures" data-s="--c:#5B93FF">
-        <header class="ph"><span class="ic" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#0B0E1C" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 14a8 8 0 1 1 16 0M12 14l4-5"/></svg></span><h2>Speed and cost today</h2></header>
+        <header class="ph"><span class="ic" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#0B0E1C" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 14a8 8 0 1 1 16 0M12 14l4-5"/></svg></span><h2>Speed and cost</h2><span class="dim" data-s="font-size:14px">{{SPAN}}</span></header>
         <div class="kpis"><template data-each="kpis" data-as="k"><div><span class="mono">{{k.v}}</span><span class="mid">{{k.l}}</span></div></template></div>
       </section>
       <section class="panel splitP grow" data-s="--c:#8878FF">
         <header class="ph"><span class="ic" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#0B0E1C" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3a9 9 0 1 0 9 9h-9z"/></svg></span><h2>Spend by platform</h2><button type="button" class="link" data-click="go.compare">Compare</button></header>
-        <div class="shares"><div class="dim"><span></span><span>today</span><span>this month</span></div>
-        <template data-each="split" data-as="x"><button type="button" data-click="x.pick"><span class="withlg"><i class="lg" data-s="{{x.lg}};width:20px;height:20px"></i><span class="cut">{{x.name}}</span></span><span class="mono">{{x.today}}</span><span class="mono mid">{{x.month}}</span><span class="meter"><i data-s="{{x.fill}}"></i></span></button></template></div>
+        <div class="shares"><div class="dim"><span></span><span>{{SPAN}}</span><span>{{head2}}</span></div>
+        <template data-each="split" data-as="x"><button type="button" data-click="x.pick"><span class="withlg"><i class="lg" data-s="{{x.lg}};width:20px;height:20px"></i><span class="cut">{{x.name}}</span></span><span class="mono">{{x.spend}}</span><span class="mono mid">{{x.second}}</span><span class="meter"><i data-s="{{x.fill}}"></i></span></button></template></div>
       </section>
     </div>
 
@@ -91,15 +92,15 @@
       <div class="orb">
         <canvas data-ref="orb" role="img" aria-label="{{orbLabel}}"></canvas>
         <template data-each="tags" data-as="t"><button type="button" class="vh" data-click="t.pick">{{t.name}}: {{t.sub}}</button></template>
-        <div class="mid0"><span class="mono" data-s="font-size:clamp(14px,4.6cqw,24px); font-weight:600; line-height:1.1">{{core.v}}</span><span data-s="font-size:13px; font-weight:500">{{core.l}}</span><span class="coreN">{{core.calls}}</span></div>
+        <div class="mid0"><span class="mono" data-s="font-size:clamp(14px,4.6cqw,24px); font-weight:600; line-height:1.1">{{core.v}}</span><span data-s="font-size:14px; font-weight:500">{{core.l}}</span><span class="coreN">{{core.calls}}</span></div>
       </div>
-      <p class="dim key"><span class="how">The ring shows who spent today’s money. Small shares are drawn wider so you can see them.</span><span><i data-s="{{dots.kept}}"></i>Private companies only<i data-s="{{dots.free}};margin-left:16px"></i>May use every company<button type="button" class="link" data-click="go.compare">Compare all</button></span></p>
+      <p class="dim key"><span class="how">The ring shows who spent the money {{SPAN}}. Small shares are drawn wider so you can see them.</span><span><i data-s="{{dots.kept}}"></i>Private companies only<i data-s="{{dots.free}};margin-left:16px"></i>May use every company<button type="button" class="link" data-click="go.compare">Compare all</button></span></p>
       <div class="stats" data-s="padding-top:8px">
         <template data-each="totals" data-as="s"><div><span class="big">{{s.v}}</span><span class="mid" data-s="font-size:14px">{{s.l}}</span></div></template>
       </div>
       <div class="cards">
         <template data-each="cards" data-as="c">
-          <button type="button" class="pcard" data-click="c.pick"><b data-s="display:flex; align-items:center; gap:7px; font-size:15px; font-weight:600; letter-spacing:-.01em; white-space:nowrap"><i class="lg" data-s="{{c.lg}};width:22px;height:22px"></i><span class="cut">{{c.name}}</span><i class="{{c.sq}}" data-s="margin-left:auto"></i></b><span class="mono" data-s="font-size:14px">{{c.line}}</span><span class="{{c.subCls}}" data-s="font-size:13px">{{c.sub}}</span></button>
+          <button type="button" class="pcard" data-click="c.pick"><b data-s="display:flex; align-items:center; gap:7px; font-size:15px; font-weight:600; letter-spacing:-.01em; white-space:nowrap"><i class="lg" data-s="{{c.lg}};width:22px;height:22px"></i><span class="cut">{{c.name}}</span><i class="{{c.sq}}" data-s="margin-left:auto"></i></b><span class="mono" data-s="font-size:14px">{{c.line}}</span><span class="{{c.subCls}}" data-s="font-size:14px">{{c.sub}}</span></button>
         </template>
       </div>
     </div>
@@ -115,21 +116,26 @@
         </template>
         <template data-if="calm"><p class="mid" data-s="font-size:15px">{{calmText}}</p></template>
       </section>
-      <section class="panel brainP" data-a="brain" data-s="--c:#DA77F2">
-        <header class="ph"><span class="ic" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#0B0E1C" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v4M12 17v4M3 12h4M17 12h4M6 6l2.5 2.5M15.5 15.5L18 18M6 18l2.5-2.5M15.5 8.5L18 6"/></svg></span><h2>Best value by task</h2><button type="button" class="link" data-click="go.brain">Open</button></header>
-        <template data-each="firsts" data-as="f">
-          <div data-s="display:flex; justify-content:space-between; gap:10px; padding:5px 0; border-top:1px dashed var(--line)"><span data-s="font-size:15px">{{f.family}}</span><span class="mono mid" data-s="font-size:13px; align-self:center"><i class="lg ai" data-s="{{f.ai}}"></i>{{f.model}}</span></div>
-        </template>
-        <template data-if="noFirsts"><p class="mid" data-s="font-size:15px">Nothing to compare yet. It needs graded answers.</p></template>
+      <section class="{{co.panel}}" data-s="--c:#3ECF8E">
+        <header class="ph"><span class="ic" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#0B0E1C" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="5" width="14" height="14" rx="3"/><path d="M9 2v3M15 2v3M9 19v3M15 19v3M2 9h3M2 15h3M19 9h3M19 15h3"/></svg></span><h2>AI companies</h2><span data-s="font-size:14px; font-weight:600; color:{{co.ink}}">{{co.count}}</span><button type="button" class="link" data-click="go.companies">Open</button></header>
+        <div class="chips"><template data-each="co.list" data-as="x"><span title="{{x.name}}: {{x.says}}"><i class="{{x.sq}}"></i><i class="lg ai" data-s="{{x.lg}}"></i>{{x.name}}</span></template></div>
+        <template data-if="co.none"><p class="mid" data-s="font-size:15px">No company keys are set.</p></template>
       </section>
-      <section class="panel" data-s="--c:#7C93FF">
+      <section class="panel brainP" data-a="brain" data-s="--c:#DA77F2">
+        <header class="ph"><span class="ic" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#0B0E1C" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v4M12 17v4M3 12h4M17 12h4M6 6l2.5 2.5M15.5 15.5L18 18M6 18l2.5-2.5M15.5 8.5L18 6"/></svg></span><h2>{{value.title}}</h2><button type="button" class="link" data-click="value.open">Open</button></header>
+        <template data-each="value.rows" data-as="f">
+          <div data-s="display:flex; justify-content:space-between; gap:10px; padding:5px 0; border-top:1px dashed var(--line)"><span class="cut" data-s="font-size:15px; white-space:nowrap"><i class="lg ai" data-s="{{f.lAi}}"></i>{{f.l}}</span><span class="mono mid" data-s="font-size:14px; align-self:center; white-space:nowrap"><i class="lg ai" data-s="{{f.ai}}"></i>{{f.r}}</span></div>
+        </template>
+        <template data-if="value.none"><p class="mid" data-s="font-size:15px">No calls {{SPAN}}.</p></template>
+      </section>
+      <section class="panel monthP" data-s="--c:#7C93FF">
         <header class="ph"><span class="ic" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#0B0E1C" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 17l6-6 4 4 8-9"/></svg></span><h2>Spend this month</h2><span class="mono" data-s="font-size:17px">{{all.month}}</span></header>
         <div role="img" aria-label="{{all.label}}" data-chart="all.chart" data-s="height:48px"></div>
       </section>
       <section class="panel grow feedP" data-s="--c:#38C6F0">
         <header class="ph"><span class="ic" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#0B0E1C" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01"/></svg></span><h2>Latest calls</h2><button type="button" class="link" data-click="record.openAll">Every call</button></header>
         <div class="feed"><template data-each="record.latest" data-as="c"><div class="row"><span class="{{c.sq}}"></span><i class="lg" data-s="{{c.lg}};width:22px;height:22px"></i><span class="fw"><b class="cut">{{c.app}}</b><span class="dim cut"><i class="lg ai" data-s="{{c.ai}}"></i>{{c.model}}</span></span><span class="fw end"><span class="mono">{{c.cost}}</span><span class="dim">{{c.time}}</span></span></div></template></div>
-        <template data-if="record.none"><p class="mid">No calls kept yet.</p></template>
+        <template data-if="record.none"><p class="mid">{{record.noneText}}</p></template>
         <template data-if="record.waiting"><p class="mid">Loading.</p></template>
       </section>
     </div>
@@ -142,19 +148,19 @@
     <div class="col L">
       <section class="{{p.spendPanel}}" data-a="spend" data-s="--c:#B197FC">
         <header class="ph"><span class="ic" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#0B0E1C" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="12" cy="6" rx="8" ry="3"/><path d="M4 6v12c0 1.7 3.6 3 8 3s8-1.3 8-3V6"/></svg></span><h2>Spend</h2><span class="{{p.trendCls}}" data-s="font-size:14px; font-weight:500">{{p.trend}}</span></header>
-        <div data-s="display:flex; gap:26px"><div data-s="display:flex; flex-direction:column; gap:2px"><span class="big">{{p.today}}</span><span class="mid">today</span></div><div data-s="display:flex; flex-direction:column; gap:2px"><span class="big">{{p.month}}</span><span class="mid">this month</span></div></div>
+        <div data-s="display:flex; gap:26px"><div data-s="display:flex; flex-direction:column; gap:2px"><span class="big">{{p.spend}}</span><span class="mid">{{SPAN}}</span></div><div data-s="display:flex; flex-direction:column; gap:2px"><span class="big">{{p.second}}</span><span class="mid">{{p.secondL}}</span></div></div>
         <div role="img" aria-label="{{p.chartLabel}}" data-chart="p.chart" data-s="height:104px"></div>
-        <div class="mono dim" data-s="display:flex; justify-content:space-between; font-size:13px"><span>{{p.from}}</span><span>{{p.to}}</span></div>
+        <div class="mono dim" data-s="display:flex; justify-content:space-between; font-size:14px"><span>{{p.from}}</span><span>{{p.to}}</span></div>
         <p class="{{p.budgetCls}}" data-s="font-size:14px">{{p.budgetLine}}</p>
       </section>
       <section class="panel" data-s="--c:#3BC9DB">
-        <header class="ph"><span class="ic" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#0B0E1C" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19V5a2 2 0 0 1 2-2h12v16H6a2 2 0 0 0-2 2zM8 7h6"/></svg></span><h2>Tokens today</h2></header>
+        <header class="ph"><span class="ic" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#0B0E1C" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19V5a2 2 0 0 1 2-2h12v16H6a2 2 0 0 0-2 2zM8 7h6"/></svg></span><h2>Tokens</h2><span class="dim" data-s="font-size:14px">{{SPAN}}</span></header>
         <div class="row"><span data-s="flex:1; font-size:15px">In</span><span class="mono" data-s="font-size:17px">{{p.tin}}</span></div>
         <div class="row"><span data-s="flex:1; font-size:15px">Out</span><span class="mono" data-s="font-size:17px">{{p.tout}}</span></div>
         <div class="row"><span data-s="flex:1; font-size:15px">Last call</span><span class="mono" data-s="font-size:15px">{{p.last}}</span></div>
       </section>
       <template data-if="p.busy"><section class="panel low2" data-s="--c:#DA77F2">
-        <header class="ph"><span class="ic" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#0B0E1C" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h16M4 12h10M4 18h6"/></svg></span><h2>What it asks for</h2><span class="dim" data-s="font-size:13px">calls today</span></header>
+        <header class="ph"><span class="ic" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#0B0E1C" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h16M4 12h10M4 18h6"/></svg></span><h2>What it asks for</h2><span class="dim" data-s="font-size:14px">calls {{SPAN}}</span></header>
         <template data-each="p.tasks" data-as="k">
           <div data-s="display:flex; flex-direction:column; gap:6px; padding:3px 0"><div data-s="display:flex; justify-content:space-between; font-size:15px"><span>{{k.name}}</span><span class="mono">{{k.n}}</span></div><div class="meter"><i data-s="{{k.fill}}"></i></div></div>
         </template>
@@ -171,33 +177,33 @@
       <div class="orb" data-s="max-width:560px; align-self:center">
         <canvas data-ref="orb" role="img" aria-label="{{orbLabel}}"></canvas>
         <template data-each="tags" data-as="t"><button type="button" class="vh" data-click="t.pick">{{t.name}}: {{t.sub}}</button></template>
-        <div class="mid0"><span class="mono" data-s="font-size:clamp(14px,4.6cqw,24px); font-weight:600; line-height:1.1">{{core.v}}</span><span data-s="font-size:13px; font-weight:500">{{core.l}}</span></div>
+        <div class="mid0"><span class="mono" data-s="font-size:clamp(14px,4.6cqw,24px); font-weight:600; line-height:1.1">{{core.v}}</span><span data-s="font-size:14px; font-weight:500">{{core.l}}</span></div>
       </div>
       <div class="stats six">
         <template data-each="p.stats" data-as="s"><div><span class="big" data-s="color:{{s.c}}">{{s.v}}</span><span class="mid" data-s="font-size:14px">{{s.l}}</span></div></template>
       </div>
       <section class="panel latest" data-s="--c:#7C93FF">
         <header class="ph"><span class="ic" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#0B0E1C" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01"/></svg></span><h2>Latest calls</h2><button type="button" class="link" data-click="record.openLog">Every call</button></header>
-        <template data-each="record.latest" data-as="c"><div class="row" data-s="align-items:flex-start"><span class="{{c.sq}}" data-s="margin-top:6px"></span><span data-s="flex:1; min-width:0; font-size:15px; overflow-wrap:anywhere"><span data-s="display:flex; flex-direction:column; gap:1px"><span>{{c.what}}</span><span class="dim" data-s="font-size:13px; font-weight:400"><i class="lg ai" data-s="{{c.ai}}"></i>{{c.model}}, from {{c.from}}</span></span></span><span data-s="text-align:right; white-space:nowrap"><span class="mono" data-s="display:block; font-size:15px">{{c.cost}}</span><span class="dim" data-s="font-size:13px">{{c.day}} {{c.time}}</span></span></div></template>
-        <template data-if="record.none"><p class="mid">No calls kept yet.</p></template>
+        <template data-each="record.latest" data-as="c"><div class="row" data-s="align-items:flex-start"><span class="{{c.sq}}" data-s="margin-top:6px"></span><span data-s="flex:1; min-width:0; font-size:15px; overflow-wrap:anywhere"><span data-s="display:flex; flex-direction:column; gap:1px"><span>{{c.what}}</span><span class="dim" data-s="font-size:14px; font-weight:400"><i class="lg ai" data-s="{{c.ai}}"></i>{{c.model}}, from {{c.from}}</span></span></span><span data-s="text-align:right; white-space:nowrap"><span class="mono" data-s="display:block; font-size:15px">{{c.cost}}</span><span class="dim" data-s="font-size:14px">{{c.day}} {{c.time}}</span></span></div></template>
+        <template data-if="record.none"><p class="mid">{{record.noneText}}</p></template>
         <template data-if="record.waiting"><p class="mid">Loading.</p></template>
       </section>
     </div>
 
     <div class="col R">
       <section class="panel" data-s="--c:#7C93FF">
-        <header class="ph"><span class="ic" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#0B0E1C" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v4M12 17v4M3 12h4M17 12h4M6 6l2.5 2.5M15.5 15.5L18 18M6 18l2.5-2.5M15.5 8.5L18 6"/></svg></span><h2>Models it uses</h2><span class="dim" data-s="font-size:13px">today</span></header>
+        <header class="ph"><span class="ic" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#0B0E1C" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v4M12 17v4M3 12h4M17 12h4M6 6l2.5 2.5M15.5 15.5L18 18M6 18l2.5-2.5M15.5 8.5L18 6"/></svg></span><h2>Models it uses</h2><span class="dim" data-s="font-size:14px">{{SPAN}}</span></header>
         <template data-each="p.models" data-as="m">
           <div data-s="display:flex; flex-direction:column; gap:7px; padding:8px 0 5px">
             <span class="mono" data-s="font-size:14px; font-weight:500"><i class="lg ai" data-s="{{m.ai}}"></i>{{m.id}}</span>
             <div class="meter" data-s="{{m.track}}"><i data-s="{{m.fill}}"></i></div>
-            <span class="mid" data-s="font-size:13px">{{m.text}}</span>
+            <span class="mid" data-s="font-size:14px">{{m.text}}</span>
           </div>
         </template>
         <template data-if="p.none"><p class="mid">{{p.noModels}}</p></template>
       </section>
       <section class="{{p.outPanel}}" data-a="out" data-s="--c:#DA77F2">
-        <header class="ph"><span class="ic" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#0B0E1C" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h4l3-8 4 16 3-8h4"/></svg></span><h2>How calls ended</h2><span class="dim" data-s="font-size:13px">today</span></header>
+        <header class="ph"><span class="ic" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#0B0E1C" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h4l3-8 4 16 3-8h4"/></svg></span><h2>How calls ended</h2><span class="dim" data-s="font-size:14px">{{SPAN}}</span></header>
         <template data-each="p.out" data-as="o">
           <div class="row"><span class="{{o.sq}}"></span><span data-s="flex:1; font-size:15px">{{o.l}}</span><span class="mono" data-s="font-size:15px">{{o.v}}</span></div>
         </template>
@@ -233,27 +239,41 @@
     <div class="col">
       <template data-if="is.compare">
         <section class="panel" data-s="--c:#7C93FF">
-          <header class="ph"><span class="ic" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#0B0E1C" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="6" rx="2"/><rect x="3" y="14" width="18" height="6" rx="2"/></svg></span><h2>Side by side</h2><span class="dim" data-s="font-size:13px">trend is against last month</span></header>
+          <header class="ph"><span class="ic" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#0B0E1C" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="6" rx="2"/><rect x="3" y="14" width="18" height="6" rx="2"/></svg></span><h2>Side by side</h2><span class="dim" data-s="font-size:14px">{{SPAN}}, and trend is against last month</span></header>
           <div class="scroll"><table class="t stack tight">
-            <thead><tr><th scope="col">Platform</th><th scope="col" data-s="text-align:left">Key</th><th scope="col">Calls</th><th scope="col">Tokens</th><th scope="col">Today</th><th scope="col">Month</th><th scope="col">Trend</th><th scope="col">Errors</th><th scope="col">Time p50</th><th scope="col">Time p95</th><th scope="col">Quality</th><th scope="col">Per right answer</th></tr></thead>
-            <tbody><template data-each="side" data-as="x"><tr><th scope="row"><button type="button" data-click="x.pick" data-s="border:0; background:none; padding:0; min-height:44px; display:inline-flex; align-items:center; gap:10px; font-size:16px; font-weight:600; color:var(--ink)"><i class="lg" data-s="{{x.lg}}"></i>{{x.name}}<i class="{{x.sq}}"></i></button></th><td data-l="Key" data-s="text-align:left; color:{{x.kInk}}">{{x.key}}</td><td data-l="Calls today" class="mono">{{x.calls}}</td><td data-l="Tokens today" class="mono">{{x.tokens}}</td><td data-l="Spend today" class="mono">{{x.today}}</td><td data-l="This month" class="mono" data-s="color:{{x.mInk}}">{{x.month}}</td><td data-l="On last month" class="mono">{{x.trend}}</td><td data-l="Errors" class="mono" data-s="color:{{x.eInk}}">{{x.err}}</td><td data-l="p50 latency" class="mono">{{x.p50}}</td><td data-l="p95 latency" class="mono">{{x.p95}}</td><td data-l="Right answers" class="mono">{{x.q}}</td><td data-l="Cost per right answer" class="mono">{{x.cpc}}</td></tr></template></tbody>
+            <thead><tr><th scope="col">Platform</th><th scope="col" data-s="text-align:left">Key</th><th scope="col">Calls</th><th scope="col">Tokens</th><th scope="col">Spend</th><th scope="col">Month</th><th scope="col">Trend</th><th scope="col">Errors</th><th scope="col">Time p50</th><th scope="col">Time p95</th><th scope="col">Quality</th><th scope="col">Per right answer</th></tr></thead>
+            <tbody><template data-each="side" data-as="x"><tr><th scope="row"><button type="button" data-click="x.pick" data-s="border:0; background:none; padding:0; min-height:44px; display:inline-flex; align-items:center; gap:10px; font-size:16px; font-weight:600; color:var(--ink)"><i class="lg" data-s="{{x.lg}}"></i>{{x.name}}<i class="{{x.sq}}"></i></button></th><td data-l="Key" data-s="text-align:left; color:{{x.kInk}}">{{x.key}}</td><td data-l="Calls {{SPAN}}" class="mono">{{x.calls}}</td><td data-l="Tokens {{SPAN}}" class="mono">{{x.tokens}}</td><td data-l="Spend {{SPAN}}" class="mono">{{x.spend}}</td><td data-l="This month" class="mono" data-s="color:{{x.mInk}}">{{x.month}}</td><td data-l="On last month" class="mono">{{x.trend}}</td><td data-l="Errors" class="mono" data-s="color:{{x.eInk}}">{{x.err}}</td><td data-l="p50 latency" class="mono">{{x.p50}}</td><td data-l="p95 latency" class="mono">{{x.p95}}</td><td data-l="Right answers" class="mono">{{x.q}}</td><td data-l="Cost per right answer" class="mono">{{x.cpc}}</td></tr></template></tbody>
           </table></div>
-          <p class="dim" data-s="font-size:13px; padding-top:4px">Quality is the share of graded answers that were right. p50 is a typical call, p95 the slowest 1 in 20. “Unknown” means fewer than {{set.samples}} graded. Amber is over budget or above 3% errors.</p>
+          <p class="dim" data-s="font-size:14px; padding-top:4px">Quality is the share of graded answers that were right. p50 is a typical call, p95 the slowest 1 in 20. “Unknown” means fewer than {{set.samples}} graded. Amber is over budget or above 3% errors.</p>
         </section>
       </template>
 
       <template data-if="is.calls">
         <section class="panel" data-s="--c:#7C93FF">
-          <header class="ph"><span class="ic" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#0B0E1C" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01"/></svg></span><h2>{{record.title}}</h2><span class="dim" data-s="font-size:13px">{{record.shown}}</span><template data-if="record.one"><button type="button" class="link" data-click="record.openAll">All platforms’ calls</button><button type="button" class="link" data-click="record.openApp">Open platform</button></template></header>
+          <header class="ph"><span class="ic" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#0B0E1C" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01"/></svg></span><h2>{{record.title}}</h2><span class="dim" data-s="font-size:14px">{{record.shown}}</span><template data-if="record.one"><button type="button" class="link" data-click="record.openAll">All platforms’ calls</button><button type="button" class="link" data-click="record.openApp">Open platform</button></template></header>
+          <div class="filters" role="search"><label class="find1"><span>Search</span><input id="f-q" type="search" maxlength="100" autocomplete="off" spellcheck="false" placeholder="A task, model or address" data-value="record.q" data-input="record.setQ"></label><label><span>Platform</span><select id="f-app" data-value="record.app" data-change="record.setApp"><template data-each="record.apps" data-as="o"><option value="{{o.v}}">{{o.t}}</option></template></select></label><label><span>Model</span><select id="f-model" data-value="record.model" data-change="record.setModel"><template data-each="record.models" data-as="o"><option value="{{o.v}}">{{o.t}}</option></template></select></label><label><span>Result</span><select id="f-result" data-value="record.result" data-change="record.setResult"><template data-each="record.results" data-as="o"><option value="{{o.v}}">{{o.t}}</option></template></select></label><label><span>Cost of the call</span><select id="f-cost" data-value="record.min_cost" data-change="record.setCost"><template data-each="record.costs" data-as="o"><option value="{{o.v}}">{{o.t}}</option></template></select></label><template data-if="record.filtered"><button type="button" class="link" data-click="record.clear">Clear filters</button></template><template data-if="record.some"><button type="button" class="save" data-click="record.download">{{record.saveText}}</button></template></div>
           <div class="scroll"><table class="{{record.table}}">
             <thead><tr><th scope="col">Time</th><th scope="col">Platform</th><th scope="col">What for</th><th scope="col">Model</th><th scope="col">Tokens in, out</th><th scope="col">Cost, time taken</th><th scope="col">Result</th><th scope="col">Came from</th></tr></thead>
-            <tbody><template data-each="record.rows" data-as="c"><tr><th scope="row"><span data-s="display:flex; flex-direction:column; gap:1px"><span><span class="mono" data-s="font-size:14px">{{c.time}}</span></span><span class="dim" data-s="font-size:13px; font-weight:400">{{c.day}}</span></span></th><td data-l="Platform"><span class="withlg" data-s="gap:8px"><i class="lg" data-s="{{c.lg}};width:20px;height:20px"></i>{{c.app}}</span></td><td data-l="What for"><span data-s="display:flex; flex-direction:column; gap:1px"><span>{{c.what}}</span><span class="dim" data-s="font-size:13px; font-weight:400">{{c.kind}}</span></span></td><td data-l="Model"><span data-s="display:flex; flex-direction:column; gap:1px"><span><span class="mono" data-s="font-size:14px"><i class="lg ai" data-s="{{c.ai}}"></i>{{c.model}}</span></span><span class="dim" data-s="font-size:13px; font-weight:400">{{c.how}}</span></span></td><td data-l="Tokens in, out" class="mono"><span data-s="display:flex; flex-direction:column; gap:1px"><span>{{c.tin}}</span><span class="dim" data-s="font-size:13px; font-weight:400">{{c.tout}}</span></span></td><td data-l="Cost, time taken" class="mono"><span data-s="display:flex; flex-direction:column; gap:1px"><span>{{c.cost}}</span><span class="dim" data-s="font-size:13px; font-weight:400">{{c.took}}</span></span></td><td data-l="Result"><span data-s="display:flex; flex-direction:column; gap:1px"><span><span data-s="display:inline-flex; align-items:center; gap:8px"><i class="{{c.sq}}"></i>{{c.result}}</span></span><span class="dim" data-s="font-size:13px; font-weight:400">{{c.grade}}</span></span></td><td data-l="Came from"><span data-s="display:flex; flex-direction:column; gap:1px"><span>{{c.from}}</span><span class="dim" data-s="font-size:13px; font-weight:400">{{c.where}}</span></span></td></tr></template></tbody>
+            <tbody><template data-each="record.rows" data-as="c"><tr><th scope="row"><span data-s="display:flex; flex-direction:column; gap:1px"><span><span class="mono" data-s="font-size:14px">{{c.time}}</span></span><span class="dim" data-s="font-size:14px; font-weight:400">{{c.day}}</span></span></th><td data-l="Platform"><span class="withlg" data-s="gap:8px"><i class="lg" data-s="{{c.lg}};width:20px;height:20px"></i>{{c.app}}</span></td><td data-l="What for"><span data-s="display:flex; flex-direction:column; gap:1px"><span>{{c.what}}</span><span class="dim" data-s="font-size:14px; font-weight:400">{{c.kind}}</span></span></td><td data-l="Model"><span data-s="display:flex; flex-direction:column; gap:1px"><span><span class="mono" data-s="font-size:14px"><i class="lg ai" data-s="{{c.ai}}"></i>{{c.model}}</span></span><span class="dim" data-s="font-size:14px; font-weight:400">{{c.how}}</span></span></td><td data-l="Tokens in, out" class="mono"><span data-s="display:flex; flex-direction:column; gap:1px"><span>{{c.tin}}</span><span class="dim" data-s="font-size:14px; font-weight:400">{{c.tout}}</span></span></td><td data-l="Cost, time taken" class="mono"><span data-s="display:flex; flex-direction:column; gap:1px"><span>{{c.cost}}</span><span class="dim" data-s="font-size:14px; font-weight:400">{{c.took}}</span></span></td><td data-l="Result"><span data-s="display:flex; flex-direction:column; gap:1px"><span><span data-s="display:inline-flex; align-items:center; gap:8px"><i class="{{c.sq}}"></i>{{c.result}}</span></span><span class="dim" data-s="font-size:14px; font-weight:400">{{c.grade}}</span></span></td><td data-l="Came from"><span data-s="display:flex; flex-direction:column; gap:1px"><span>{{c.from}}</span><span class="dim" data-s="font-size:14px; font-weight:400">{{c.where}}</span></span></td></tr></template></tbody>
           </table></div>
-          <template data-if="record.none"><p class="mid">No calls kept yet.</p></template>
+          <template data-if="record.none"><p class="mid">{{record.noneText}}</p></template>
           <template data-if="record.waiting"><p class="mid">Loading.</p></template>
           <template data-if="record.more"><button type="button" class="link" data-click="record.showMore" data-s="align-self:flex-start; padding-left:0; margin:0">Show more</button></template>
-          <p class="dim" data-s="font-size:13px; padding-top:4px">“Came from” is what the caller says it is, then its program and address. “Not recorded” means the call is older than this list.</p>
+          <p class="dim" data-s="font-size:14px; padding-top:4px">“Came from” is what the caller says it is, then its program and address. “Not recorded” means the call is older than this list.</p>
         </section>
+      </template>
+
+      <template data-if="is.companies">
+        <section class="panel" data-s="--c:#3ECF8E">
+          <header class="ph"><span class="ic" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#0B0E1C" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="5" width="14" height="14" rx="3"/><path d="M9 2v3M15 2v3M9 19v3M15 19v3M2 9h3M2 15h3M19 9h3M19 15h3"/></svg></span><h2>Status of each company</h2><span class="dim" data-s="font-size:14px">not working first</span><button type="button" class="link" data-click="go.models">Models</button></header>
+          <div class="scroll"><table class="t stack tight">
+            <thead><tr><th scope="col">Company</th><th scope="col" data-s="text-align:left">Status</th><th scope="col">Last checked</th><th scope="col">Check took</th><th scope="col">Calls</th><th scope="col">Errors</th><th scope="col">Spend</th><th scope="col">Personal data</th><th scope="col">Private code</th></tr></thead>
+            <tbody><template data-each="co.list" data-as="x"><tr><th scope="row"><span class="withlg"><i class="lg" data-s="{{x.lg}}"></i>{{x.name}}</span></th><td data-l="Status" class="says"><span data-s="display:flex; flex-direction:column; gap:2px"><span data-s="display:inline-flex; align-items:center; gap:9px; color:{{x.ink}}"><i class="{{x.sq}}"></i>{{x.says}}</span><span class="dim">{{x.todo}}</span></span></td><td data-l="Last checked" class="mono">{{x.at}}</td><td data-l="Check took" class="mono">{{x.reply}}</td><td data-l="Calls {{SPAN}}" class="mono">{{x.calls}}</td><td data-l="Errors" class="mono">{{x.err}}</td><td data-l="Spend {{SPAN}}" class="mono">{{x.spend}}</td><td data-l="Personal data">{{x.may}}</td><td data-l="Private code">{{x.code}}</td></tr></template></tbody>
+          </table></div>
+          <template data-if="co.none"><p class="mid" data-s="font-size:15px">No company keys are set.</p></template>
+          <p class="dim" data-s="font-size:14px; padding-top:4px">Calls, errors and spend are {{SPAN}}. “Personal data” and “Private code” say what a company is approved to be sent.</p>
+        </section>
+        <template data-if="co.hasNoKey"><section class="panel" data-s="--c:#7C93FF"><header class="ph"><h2>No key yet</h2></header><p class="mid" data-s="font-size:15px">{{co.noKey}}.</p></section></template>
       </template>
 
       <template data-if="is.models">
@@ -261,21 +281,21 @@
           <template data-each="tops" data-as="t"><section class="panel" data-s="--c:#7C93FF; gap:4px"><span class="mid">{{t.l}}</span><strong class="mono" data-s="font-size:19px; font-weight:600"><i class="lg ai" data-s="{{t.ai}}"></i>{{t.id}}</strong><span data-s="font-size:15px">{{t.d}}</span></section></template>
         </div>
         <section class="panel" data-s="--c:#7C93FF">
-          <header class="ph"><span class="ic" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#0B0E1C" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v4M12 17v4M3 12h4M17 12h4M6 6l2.5 2.5M15.5 15.5L18 18M6 18l2.5-2.5M15.5 8.5L18 6"/></svg></span><h2>Every model</h2><span class="dim" data-s="font-size:13px">most used first</span></header>
+          <header class="ph"><span class="ic" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#0B0E1C" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v4M12 17v4M3 12h4M17 12h4M6 6l2.5 2.5M15.5 15.5L18 18M6 18l2.5-2.5M15.5 8.5L18 6"/></svg></span><h2>Every model</h2><span class="dim" data-s="font-size:14px">{{SPAN}}, most used first</span><button type="button" class="link" data-click="go.companies">AI companies</button></header>
           <table class="t stack">
-            <thead><tr><th scope="col">Model</th><th scope="col" data-s="text-align:left">Share of calls</th><th scope="col" data-s="text-align:left">Share of spend</th><th scope="col">This month</th><th scope="col">Per call</th><th scope="col">Time p95</th><th scope="col">Quality</th></tr></thead>
-            <tbody><template data-each="models" data-as="m"><tr><th scope="row"><span data-s="display:flex; flex-direction:column; gap:2px"><span class="mono" data-s="font-size:15px"><i class="lg ai" data-s="{{m.ai}}"></i>{{m.id}}</span><span class="dim withlg" data-s="font-size:13px; font-weight:500; gap:7px"><i class="lg" data-s="{{m.lg}};width:18px;height:18px"></i>{{m.who}}</span></span></th>
+            <thead><tr><th scope="col">Model</th><th scope="col" data-s="text-align:left">Share of calls</th><th scope="col" data-s="text-align:left">Share of spend</th><th scope="col">Spend</th><th scope="col">Per call</th><th scope="col">Time p95</th><th scope="col">Quality</th></tr></thead>
+            <tbody><template data-each="models" data-as="m"><tr><th scope="row"><span data-s="display:flex; flex-direction:column; gap:2px"><span class="mono" data-s="font-size:15px"><i class="lg ai" data-s="{{m.ai}}"></i>{{m.id}}</span><span class="dim withlg" data-s="font-size:14px; font-weight:500; gap:7px"><i class="lg" data-s="{{m.lg}};width:18px;height:18px"></i>{{m.who}}</span></span></th>
               <td data-l="Share of calls" data-s="text-align:left"><span data-s="display:flex; align-items:center; gap:10px; width:100%"><span class="mono" data-s="flex:0 0 40px">{{m.cs}}</span><span class="meter" data-s="flex:0 1 100px; min-width:60px"><i data-s="{{m.cf}}"></i></span></span></td>
               <td data-l="Share of spend" data-s="text-align:left"><span data-s="display:flex; align-items:center; gap:10px; width:100%"><span class="mono" data-s="flex:0 0 40px">{{m.ss}}</span><span class="meter" data-s="flex:0 1 100px; min-width:60px"><i data-s="{{m.sf}}"></i></span></span></td>
-              <td data-l="This month" class="mono">{{m.month}}</td><td data-l="Per call" class="mono">{{m.each}}</td><td data-l="Time p95" class="mono">{{m.p95}}</td><td data-l="Quality" class="mono">{{m.q}}</td></tr></template></tbody>
+              <td data-l="Spend" class="mono">{{m.spend}}</td><td data-l="Per call" class="mono">{{m.each}}</td><td data-l="Time p95" class="mono">{{m.p95}}</td><td data-l="Quality" class="mono">{{m.q}}</td></tr></template></tbody>
           </table>
-          <p class="dim" data-s="font-size:13px; padding-top:4px">A model with a much bigger share of spend than of calls is where the money goes. Quality is the share of graded answers that were right.</p>
+          <p class="dim" data-s="font-size:14px; padding-top:4px">A model with a much bigger share of spend than of calls is where the money goes. Quality is the share of graded answers that were right.</p>
         </section>
       </template>
 
       <template data-if="is.choose">
         <section class="panel" data-s="--c:#DA77F2">
-          <header class="ph"><span class="ic" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#0B0E1C" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v4M12 17v4M3 12h4M17 12h4M6 6l2.5 2.5M15.5 15.5L18 18M6 18l2.5-2.5M15.5 8.5L18 6"/></svg></span><h2>Is it forced, or chosen?</h2><span class="dim" data-s="font-size:13px">calls today</span></header>
+          <header class="ph"><span class="ic" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#0B0E1C" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v4M12 17v4M3 12h4M17 12h4M6 6l2.5 2.5M15.5 15.5L18 18M6 18l2.5-2.5M15.5 8.5L18 6"/></svg></span><h2>Is it forced, or chosen?</h2><span class="dim" data-s="font-size:14px">calls {{SPAN}}</span></header>
           <div class="split" role="img" aria-label="{{how.label}}"><i data-s="{{how.a}}"></i><i data-s="{{how.b}}"></i><i data-s="{{how.c}}"></i></div>
           <div class="three">
             <template data-each="how.keys" data-as="k"><div data-s="display:flex; flex-direction:column; gap:2px"><span data-s="display:flex; align-items:center; gap:8px"><i data-s="{{k.dot}}"></i><span class="big">{{k.v}}</span></span><strong data-s="font-size:15px; font-weight:600">{{k.t}}</strong><span class="mid withlg" data-s="gap:7px"><i class="lg" data-s="{{k.lg}};width:18px;height:18px"></i>{{k.d}}</span></div></template>
@@ -287,7 +307,7 @@
         </section>
         <template data-if="dec"><section class="panel" data-s="--c:#3BC9DB">
           <header class="ph"><span class="ic" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#0B0E1C" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="M16 16l5 5"/></svg></span><h2>One decision, step by step</h2><template data-if="dec.more"><button type="button" class="link all" data-click="dec.flip">{{dec.moreText}}</button></template></header>
-          <p class="dim withlg" data-s="font-size:13px; gap:8px"><i class="lg" data-s="{{dec.lg}};width:20px;height:20px"></i>{{dec.line}}</p>
+          <p class="dim withlg" data-s="font-size:14px; gap:8px"><i class="lg" data-s="{{dec.lg}};width:20px;height:20px"></i>{{dec.line}}</p>
           <table class="t stack">
             <thead><tr><th scope="col">Model</th><th scope="col">Quality, lower bound</th><th scope="col">Per right answer</th><th scope="col">Time p95</th><th scope="col" data-s="text-align:left">Result</th></tr></thead>
             <tbody><template data-each="why" data-as="w"><tr><th scope="row" class="mono"><i class="lg ai" data-s="{{w.ai}}"></i>{{w.id}}</th><td data-l="Quality, lower bound" class="mono">{{w.lb}}</td><td data-l="Per right answer" class="mono">{{w.cpc}}</td><td data-l="Time p95" class="mono">{{w.p95}}</td><td data-l="Result" data-s="text-align:left; grid-column:1/-1"><span data-s="display:inline-flex; align-items:center; gap:9px; "><i class="{{w.sq}}"></i>{{w.t}}</span></td></tr></template></tbody>
@@ -300,33 +320,33 @@
           <template data-each="fams" data-as="f"><button type="button" class="{{f.cls}}" aria-pressed="{{f.on}}" data-click="f.pick">{{f.name}}</button></template>
         </div>
         <section class="panel" data-s="--c:#DA77F2">
-          <header class="ph"><span class="ic" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#0B0E1C" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v4M12 17v4M3 12h4M17 12h4M6 6l2.5 2.5M15.5 15.5L18 18M6 18l2.5-2.5M15.5 8.5L18 6"/></svg></span><h2>{{famName}}</h2><span class="dim" data-s="font-size:13px">best value first</span></header>
+          <header class="ph"><span class="ic" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#0B0E1C" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v4M12 17v4M3 12h4M17 12h4M6 6l2.5 2.5M15.5 15.5L18 18M6 18l2.5-2.5M15.5 8.5L18 6"/></svg></span><h2>{{famName}}</h2><span class="dim" data-s="font-size:14px">best value first</span></header>
           <div class="scroll"><table class="t stack">
             <thead><tr><th scope="col">Model</th><th scope="col" data-s="text-align:left">Quality, lower bound</th><th scope="col">Graded</th><th scope="col">Cost per right answer</th><th scope="col">p95</th><th scope="col">Failures</th><th scope="col">Picked</th></tr></thead>
             <tbody><template data-each="board" data-as="m"><tr>
-              <th scope="row"><span data-s="display:flex; flex-direction:column; gap:2px"><span class="mono" data-s="font-size:15px"><i class="lg ai" data-s="{{m.ai}}"></i>{{m.id}}</span><span class="{{m.noteCls}}" data-s="font-size:13px; font-weight:500">{{m.note}}</span></span></th>
+              <th scope="row"><span data-s="display:flex; flex-direction:column; gap:2px"><span class="mono" data-s="font-size:15px"><i class="lg ai" data-s="{{m.ai}}"></i>{{m.id}}</span><span class="{{m.noteCls}}" data-s="font-size:14px; font-weight:500">{{m.note}}</span></span></th>
               <td data-l="Quality, lower bound" data-s="text-align:left"><span data-s="display:flex; align-items:center; gap:12px; width:100%"><span class="mono" data-s="flex:0 0 46px; font-weight:600">{{m.lb}}</span><span class="meter" data-s="{{m.track}}"><i data-s="{{m.fill}}"></i><u data-s="left:{{set.bar}}"></u></span></span></td>
               <td data-l="Graded answers" class="mono">{{m.graded}}</td><td data-l="Cost per right answer" class="mono">{{m.cpc}}</td><td data-l="p95 latency" class="mono">{{m.p95}}</td><td data-l="Failures" class="mono">{{m.fail}}</td><td data-l="Picked by routing" class="mono">{{m.pick}}</td>
             </tr></template></tbody>
           </table></div>
-          <p class="dim" data-s="font-size:13px; padding-top:4px">The upright line is the {{set.bar}} bar. A model needs {{set.samples}} graded answers before its score counts. The brain’s own tests count until 30 real answers are graded.{{famNote}} “Unknown” means no evidence yet, not zero.</p>
+          <p class="dim" data-s="font-size:14px; padding-top:4px">The upright line is the {{set.bar}} bar. A model needs {{set.samples}} graded answers before its score counts. The brain’s own tests count until 30 real answers are graded.{{famNote}} “Unknown” means no evidence yet, not zero.</p>
         </section>
         <section class="panel" data-s="--c:#3ECF8E">
-          <header class="ph"><span class="ic" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#0B0E1C" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 17l6-6 4 4 8-9M15 6h6v6"/></svg></span><h2>What it has learned</h2><span class="dim" data-s="font-size:13px">cost per right answer, last six months</span></header>
+          <header class="ph"><span class="ic" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#0B0E1C" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 17l6-6 4 4 8-9M15 6h6v6"/></svg></span><h2>What it has learned</h2><span class="dim" data-s="font-size:14px">cost per right answer, last six months</span></header>
           <div class="two" data-s="align-items:center">
-            <div><div role="img" aria-label="{{learn.label}}" data-chart="learn.chart" data-s="height:90px"></div><div class="mono mid" data-s="display:flex; justify-content:space-between; font-size:13px; padding-top:6px"><span>{{learn.from}}</span><span>{{learn.to}}</span></div></div>
-            <div><template data-each="learn.items" data-as="e"><div class="row" data-s="align-items:flex-start"><span class="mono dim" data-s="flex:0 0 58px; font-size:13px; padding-top:2px">{{e.d}}</span><span data-s="font-size:15px">{{e.t}}</span></div></template></div>
+            <div><div role="img" aria-label="{{learn.label}}" data-chart="learn.chart" data-s="height:90px"></div><div class="mono mid" data-s="display:flex; justify-content:space-between; font-size:14px; padding-top:6px"><span>{{learn.from}}</span><span>{{learn.to}}</span></div></div>
+            <div><template data-each="learn.items" data-as="e"><div class="row" data-s="align-items:flex-start"><span class="mono dim" data-s="flex:0 0 58px; font-size:14px; padding-top:2px">{{e.d}}</span><span data-s="font-size:15px">{{e.t}}</span></div></template></div>
           </div>
         </section>
         <section class="panel" data-s="--c:#7C93FF">
-          <header class="ph"><span class="ic" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#0B0E1C" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 7v5l3 2M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0z"/></svg></span><h2>What it does by itself</h2><span class="dim" data-s="font-size:13px">in the background, so no call waits</span></header>
+          <header class="ph"><span class="ic" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#0B0E1C" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 7v5l3 2M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0z"/></svg></span><h2>What it does by itself</h2><span class="dim" data-s="font-size:14px">in the background, so no call waits</span></header>
           <template data-each="mind" data-as="o"><div class="row"><span data-s="flex:1; font-size:15px">{{o.l}}</span><span class="mono" data-s="font-size:15px">{{o.v}}</span></div></template>
         </section>
       </template>
 
       <template data-if="is.efficiency">
         <section class="panel" data-s="--c:#3ECF8E; padding:20px 22px">
-          <header class="ph"><span class="ic" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#0B0E1C" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 17l6-6 4 4 8-9M15 6h6v6"/></svg></span><h2>Cost-saving plan</h2><span class="dim" data-s="font-size:13px">for a full month</span><template data-if="moreSavings"><button type="button" class="link all" data-click="flipSavings">{{savingsText}}</button></template></header>
+          <header class="ph"><span class="ic" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#0B0E1C" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 17l6-6 4 4 8-9M15 6h6v6"/></svg></span><h2>Cost-saving plan</h2><span class="dim" data-s="font-size:14px">for a full month</span><template data-if="moreSavings"><button type="button" class="link all" data-click="flipSavings">{{savingsText}}</button></template></header>
           <div class="three"><div data-s="display:flex; flex-direction:column; gap:2px"><span class="big">{{plan.now}}</span><span class="mid">expected this month</span></div><div data-s="display:flex; flex-direction:column; gap:2px"><span class="big">{{plan.after}}</span><span class="mid">with the plan</span></div><div data-s="display:flex; flex-direction:column; gap:2px"><span class="big" data-s="color:var(--good)">{{plan.save}}</span><span class="mid">less each month, {{plan.pct}}</span></div></div>
           <template data-each="plan.steps" data-as="x"><div class="plan"><em>{{x.n}}</em><div data-s="flex:1"><strong class="withlg" data-s="font-size:16px; font-weight:600"><i class="lg" data-s="{{x.lg}}"></i><span>{{x.t}}</span></strong><span class="mid" data-s="font-size:15px">{{x.d}}</span></div><span class="mono" data-s="font-size:17px; font-weight:600; white-space:nowrap">{{x.v}}</span></div></template>
         </section>
@@ -335,7 +355,7 @@
             <div data-s="display:flex; flex-wrap:wrap; align-items:flex-start; gap:8px 24px"><h2 class="find" data-s="flex:1 1 300px; display:flex; gap:12px"><i class="lg" data-s="{{f.lg}};width:30px;height:30px"></i><span data-s="min-width:0">{{f.title}}</span></h2><div data-s="display:flex; flex-direction:column"><span class="big">{{f.save}}</span><span class="mid">less, this month so far</span></div></div>
             <table class="t stack">
               <thead><tr><th scope="col">Evidence</th><th scope="col">Quality, lower bound</th><th scope="col">Graded</th><th scope="col">Cost per right answer</th><th scope="col">p95</th><th scope="col">Cost this month</th></tr></thead>
-              <tbody><template data-each="f.rows" data-as="r"><tr><th scope="row"><span data-s="display:flex; flex-direction:column"><span class="mono" data-s="font-size:14px"><i class="lg ai" data-s="{{r.ai}}"></i>{{r.id}}</span><span class="dim" data-s="font-size:13px; font-weight:500">{{r.role}}</span></span></th><td data-l="Quality, lower bound" class="mono">{{r.lb}}</td><td data-l="Graded" class="mono">{{r.graded}}</td><td data-l="Cost per right answer" class="mono">{{r.cpc}}</td><td data-l="p95 latency" class="mono">{{r.p95}}</td><td data-l="Cost this month" class="mono">{{r.cost}}</td></tr></template></tbody>
+              <tbody><template data-each="f.rows" data-as="r"><tr><th scope="row"><span data-s="display:flex; flex-direction:column"><span class="mono" data-s="font-size:14px"><i class="lg ai" data-s="{{r.ai}}"></i>{{r.id}}</span><span class="dim" data-s="font-size:14px; font-weight:500">{{r.role}}</span></span></th><td data-l="Quality, lower bound" class="mono">{{r.lb}}</td><td data-l="Graded" class="mono">{{r.graded}}</td><td data-l="Cost per right answer" class="mono">{{r.cpc}}</td><td data-l="p95 latency" class="mono">{{r.p95}}</td><td data-l="Cost this month" class="mono">{{r.cost}}</td></tr></template></tbody>
             </table>
             <p class="mid" data-s="font-size:15px">{{f.why}}</p>
           </section>
@@ -348,10 +368,10 @@
 
       <template data-if="is.keys">
         <section class="panel" data-s="--c:#3BC9DB">
-          <header class="ph"><span class="ic" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#0B0E1C" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="15" r="4"/><path d="M11 12l9-9M16 7l3 3"/></svg></span><h2>App keys</h2><span class="dim" data-s="font-size:13px">keys are never shown</span></header>
+          <header class="ph"><span class="ic" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#0B0E1C" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="15" r="4"/><path d="M11 12l9-9M16 7l3 3"/></svg></span><h2>App keys</h2><span class="dim" data-s="font-size:14px">keys are never shown</span></header>
           <table class="t stack">
-            <thead><tr><th scope="col">Platform</th><th scope="col" data-s="text-align:left">Key</th><th scope="col">Last called</th><th scope="col">Calls today</th><th scope="col">Failed sign-ins, 7 days</th></tr></thead>
-            <tbody><template data-each="keyRows" data-as="k"><tr><th scope="row"><span class="withlg" data-s="gap:12px"><i class="lg" data-s="{{k.lg}};width:30px;height:30px"></i><span data-s="display:flex; flex-direction:column"><span data-s="font-size:16px">{{k.name}}</span><span class="mono dim" data-s="font-size:13px; font-weight:400">{{k.id}}</span></span></span></th><td data-l="Key" data-s="text-align:left"><span data-s="display:inline-flex; align-items:center; gap:9px"><i class="{{k.sq}}"></i>{{k.state}}</span></td><td data-l="Last called" class="mono">{{k.last}}</td><td data-l="Calls today" class="mono">{{k.calls}}</td><td data-l="Failed, 7 days" class="mono">{{k.failed}}</td></tr></template></tbody>
+            <thead><tr><th scope="col">Platform</th><th scope="col" data-s="text-align:left">Key</th><th scope="col">Last called</th><th scope="col">Calls {{SPAN}}</th><th scope="col">Failed sign-ins, 7 days</th></tr></thead>
+            <tbody><template data-each="keyRows" data-as="k"><tr><th scope="row"><span class="withlg" data-s="gap:12px"><i class="lg" data-s="{{k.lg}};width:30px;height:30px"></i><span data-s="display:flex; flex-direction:column"><span data-s="font-size:16px">{{k.name}}</span><span class="mono dim" data-s="font-size:14px; font-weight:400">{{k.id}}</span></span></span></th><td data-l="Key" data-s="text-align:left"><span data-s="display:inline-flex; align-items:center; gap:9px"><i class="{{k.sq}}"></i>{{k.state}}</span></td><td data-l="Last called" class="mono">{{k.last}}</td><td data-l="Calls {{SPAN}}" class="mono">{{k.calls}}</td><td data-l="Failed, 7 days" class="mono">{{k.failed}}</td></tr></template></tbody>
           </table>
         </section>
         <div class="two">
@@ -370,14 +390,14 @@
       <template data-if="is.budgets">
         <div class="two">
           <section class="panel" data-s="--c:#B197FC">
-            <header class="ph"><span class="ic" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#0B0E1C" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="6" rx="2"/><rect x="3" y="14" width="18" height="6" rx="2"/></svg></span><h2>Platforms</h2><span class="dim" data-s="font-size:13px">alert only</span></header>
+            <header class="ph"><span class="ic" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#0B0E1C" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="6" rx="2"/><rect x="3" y="14" width="18" height="6" rx="2"/></svg></span><h2>Platforms</h2><span class="dim" data-s="font-size:14px">alert only</span></header>
             <template data-each="appBudgets" data-as="b">
               <div data-s="display:flex; flex-direction:column; gap:8px; padding:7px 0"><div data-s="display:flex; justify-content:space-between; gap:10px"><span class="withlg" data-s="font-size:15px; font-weight:500"><i class="lg" data-s="{{b.lg}}"></i>{{b.name}}</span><span class="mono" data-s="font-size:14px; color:{{b.ink}}">{{b.text}}</span></div><div class="meter" data-s="{{b.track}}"><i data-s="{{b.fill}}"></i><u data-s="left:{{b.now}}"></u></div></div>
             </template>
           </section>
           <div class="col">
             <section class="panel" data-s="--c:#3BC9DB">
-              <header class="ph"><span class="ic" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#0B0E1C" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="6" rx="2"/><rect x="3" y="14" width="18" height="6" rx="2"/></svg></span><h2>Providers</h2><span class="dim" data-s="font-size:13px">calls stop at the limit</span></header>
+              <header class="ph"><span class="ic" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#0B0E1C" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="6" rx="2"/><rect x="3" y="14" width="18" height="6" rx="2"/></svg></span><h2>Providers</h2><span class="dim" data-s="font-size:14px">calls stop at the limit</span></header>
               <template data-if="noProv"><p class="mid" data-s="font-size:15px">No provider keys are set.</p></template>
               <template data-each="provBudgets" data-as="b">
                 <div data-s="display:flex; flex-direction:column; gap:8px; padding:7px 0"><div data-s="display:flex; justify-content:space-between; gap:10px"><span class="withlg" data-s="font-size:15px; font-weight:500"><i class="lg" data-s="{{b.lg}}"></i>{{b.name}}</span><span class="mono" data-s="font-size:14px; color:{{b.ink}}">{{b.text}}</span></div><div class="meter" data-s="{{b.track}}"><i data-s="{{b.fill}}"></i><u data-s="left:{{b.now}}"></u></div></div>
@@ -385,14 +405,14 @@
             </section>
             <section class="{{budgetPanel}}">
               <header class="ph"><span class="ic" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#0B0E1C" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l9 16H3z"/><path d="M12 10v4M12 17h.01"/></svg></span><h2>Alerts</h2></header>
-              <template data-each="alerts" data-as="a"><div class="row" data-s="align-items:flex-start"><span class="mono dim" data-s="font-size:13px; flex:0 0 50px; padding-top:1px">{{a.when}}</span><i class="lg" data-s="{{a.lg}};width:20px;height:20px"></i><span data-s="font-size:15px">{{a.t}}</span></div></template>
+              <template data-each="alerts" data-as="a"><div class="row" data-s="align-items:flex-start"><span class="mono dim" data-s="font-size:14px; flex:0 0 50px; padding-top:1px">{{a.when}}</span><i class="lg" data-s="{{a.lg}};width:20px;height:20px"></i><span data-s="font-size:15px">{{a.t}}</span></div></template>
             </section>
           </div>
         </div>
         <section class="panel" data-s="--c:#7C93FF">
-          <header class="ph"><span class="ic" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#0B0E1C" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 20V10M12 20V4M19 20v-7"/></svg></span><h2>Spend by month</h2><span class="dim" data-s="font-size:13px">13 months kept</span></header>
+          <header class="ph"><span class="ic" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#0B0E1C" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 20V10M12 20V4M19 20v-7"/></svg></span><h2>Spend by month</h2><span class="dim" data-s="font-size:14px">13 months kept</span></header>
           <div class="cols" data-s="height:128px; gap:8px">
-            <template data-each="months" data-as="m"><div data-s="height:100%; display:flex; flex-direction:column; justify-content:flex-end; gap:6px; align-items:stretch"><span class="mono mid wide" data-s="font-size:13px; text-align:center">{{m.v}}</span><div data-s="{{m.style}}" title="{{m.title}}"></div><span class="dim" data-s="font-size:13px; text-align:center">{{m.l}}</span></div></template>
+            <template data-each="months" data-as="m"><div data-s="height:100%; display:flex; flex-direction:column; justify-content:flex-end; gap:6px; align-items:stretch"><span class="mono mid wide" data-s="font-size:14px; text-align:center">{{m.v}}</span><div data-s="{{m.style}}" title="{{m.title}}"></div><span class="dim" data-s="font-size:14px; text-align:center">{{m.l}}</span></div></template>
           </div>
         </section>
       </template>
@@ -403,7 +423,7 @@
   <nav class="dock" aria-label="Sections">
     <template data-each="nav" data-as="n"><button type="button" class="{{n.cls}}" aria-pressed="{{n.on}}" data-click="n.go">{{n.name}}</button></template>
   </nav>
-  <p class="foot">{{foot}}</p>
+  <p class="foot">Owner only, read-only. {{foot}}</p>
 </div>
 </template>
 </body>

@@ -262,15 +262,19 @@ takes over mid-answer. An invalid request or bad key gets the usual JSON error b
 
 It is read-only. Nothing on it can change a key, a budget or routing.
 
-Quality and cost per right answer cover the last 30 days. The trend compares this month with the same days last month. On Models, shares of calls are today's and shares of spend are this month's. Savings and the example decision show a short list first; "Show all" opens the rest.
+Quality and cost per right answer cover the last 30 days. The trend compares this month with the same days last month. The switch at the top sets what calls, spend, tokens, speed and errors cover: today, the last 7 days or this month. Budgets, savings and "needs a look" don't change with it. Savings and the example decision show a short list first; "Show all" opens the rest.
 
 The figures come from three endpoints. Each needs the admin key; an app's key gets a 401.
 
 ```
-GET /v1/admin/usage/overview                    everything the dashboard shows
+GET /v1/admin/usage/overview?period=week        everything the dashboard shows (today, week or month)
 GET /v1/admin/usage/daily?days=397&app=calibre  daily totals per app and model
 GET /v1/admin/usage/calls?limit=100&app=calibre one row per call, last 30 days
 ```
+
+With a `period`, the calls endpoint returns only the calls in it, and how many match and what they cost. Narrow them with `app`, `model`, `result` (`answered` or `failed`), `min_cost` and `q`, which searches the labels: task, purpose, model, source, program and address. "Download for Excel" on the calls page saves up to 10,000 matching calls.
+
+**AI companies** shows each company with a key and whether its last hourly check was answered. One that fails is listed under "needs a look" until a check succeeds, and its calls go to other allowed companies.
 
 **What is recorded** (`usage.py`): app, provider, model, task family, tier, tokens in and out, cost, latency, how the call ended, why that model was chosen, and the grade once there is one. Each call's row also keeps the app's short `purpose` label and where the call came from: the `X-AJ-Source` header, the client program and the address. Never a prompt, an answer or a key.
 

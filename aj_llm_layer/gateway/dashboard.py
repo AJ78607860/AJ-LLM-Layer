@@ -14,13 +14,14 @@ from __future__ import annotations
 import os
 from datetime import datetime, timedelta, timezone
 from importlib import resources
+from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import JSONResponse, RedirectResponse, Response
 
 from .appkeys import parse_app_keys
 from .http import _enabled, get_gateway, require_admin
-from .insight import overview
+from .insight import overview, period_days
 from .usage import DAY, clean
 
 router = APIRouter()
@@ -34,6 +35,7 @@ _PAGE_HEADERS = {
                                "frame-ancestors 'none'",
     "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer", "X-Frame-Options": "DENY",
     "Cache-Control": "no-cache", "X-Robots-Tag": "noindex"}
+MOST_CALLS = 10_000     # rows in one answer, which is also the most a download holds
 _NO_STORE = {"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"}
 
 
@@ -72,9 +74,9 @@ def front_door():
 
 
 @router.get("/v1/admin/usage/overview", dependencies=[Depends(require_admin)])
-def usage_overview():
+def usage_overview(period: Literal["today", "week", "month"] = "today"):
     keys, skipped = parse_app_keys(os.getenv("AJ_LLM_GATEWAY_KEYS"))
-    return JSONResponse(overview(get_gateway(), apps=list(keys), skipped=skipped), headers=_NO_STORE)
+    return JSONResponse(overview(get_gateway(), apps=list(keys), skipped=skipped, period=period), headers=_NO_STORE)
 
 
 @router.get("/v1/admin/usage/daily", dependencies=[Depends(require_admin)])
@@ -96,7 +98,19 @@ def usage_daily(days: int = Query(default=31, ge=1, le=397), app: str | None = Q
 
 
 @router.get("/v1/admin/usage/calls", dependencies=[Depends(require_admin)])
-def usage_calls(limit: int = Query(default=100, ge=1, le=1000), app: str | None = Query(default=None, max_length=64)):
-    """The newest calls: who, from where, what for, which model, what it cost and how it went. Never what was said."""
-    return JSONResponse({"calls": get_gateway().usage.calls(app=app and clean(app), limit=limit),
-                         "days": get_gateway().usage.keep_calls // DAY}, headers=_NO_STORE)
+def usage_calls(limit: int = Query(default=100, ge=1, le=MOST_CALLS), app: str | None = Query(default=None, max_length=64),
+                period: Literal["today", "week", "month"] | None = None,
+                model: str | None = Query(default=None, max_length=200), result: Literal["answered", "failed"] | None = None,
+                min_cost: float = Query(default=0.0, ge=0, le=1000), q: str = Query(default="", max_length=100)):
+    """The newest calls: who, from where, what for, which model, what it cost and how it went. Never what was said.
+    With a period, only the calls in it that match the other filters, and how many match and cost altogether."""
+    gateway = get_gateway()
+    usage, app = gateway.usage, app and clean(app)
+    if period is None:
+        found = {"calls": usage.calls(app=app, limit=limit)}
+    else:
+        now = datetime.fromtimestamp(gateway.wall(), timezone.utc)
+        first = now.replace(hour=0, minute=0, second=0, microsecond=0) - timedelta(days=period_days(period, now) - 1)
+        found = usage.find(since=first.timestamp(), app=app, model=model, min_cost=min_cost, text=q, limit=limit,
+                           answered=None if result is None else result == "answered")
+    return JSONResponse({**found, "days": usage.keep_calls // DAY}, headers=_NO_STORE)

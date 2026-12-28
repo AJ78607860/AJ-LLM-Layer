@@ -18,6 +18,7 @@ from .brain_settings import BrainSettings
 from .usage import ANY_TOOL, NONE, UNMATCHED, answered, clean, own_delay, percentile
 
 ERROR_SHARE = .03        # a platform "needs a look" above this share of failed calls today...
+CHECK_LASTS = 3 * 3600   # seconds an hourly check still says whether a company is working
 ERROR_CALLS = 3          # ...and at least this many failures, so one unlucky call isn't an alarm
 MIN_FINDING_CALLS = 30   # calls this month before a saving is worth suggesting
 MIN_FINDING_SHARE = .05  # and it must be at least 5% cheaper
@@ -98,7 +99,9 @@ def _months_back(first: datetime, n: int) -> datetime:
 
 
 # -- the whole dashboard -------------------------------------------------------------
-def overview(gateway, *, apps: list[str], skipped: tuple[SkippedEntry, ...] = ()) -> dict:
+def overview(gateway, *, apps: list[str], skipped: tuple[SkippedEntry, ...] = (), period: str = "today") -> dict:
+    """`period` is what calls, spend, tokens, speed and errors cover: "today", "week" (the last 7 days) or "month"
+    (this month so far). Budgets, savings and quality keep their own spans, whichever is asked for."""
     usage, s = gateway.usage, gateway.selector.settings
     now = datetime.fromtimestamp(gateway.wall(), timezone.utc)
     today = now.replace(hour=0, minute=0, second=0, microsecond=0)
@@ -109,12 +112,13 @@ def overview(gateway, *, apps: list[str], skipped: tuple[SkippedEntry, ...] = ()
     days = usage.days(dates)
     month_names = [_months_back(first, n).strftime("%Y-%m") for n in range(12, -1, -1)]
     months = usage.months(month_names)
-    detail, facts = usage.detail(_iso(today)), usage.latest()
+    chosen = dates[-period_days(period, now):]
+    detail, facts = usage.detail(chosen), usage.latest()
     week = [_iso(today - timedelta(days=i)) for i in range(7)]
     failed = usage.failed_sign_ins(week)
     since = datetime.fromtimestamp(facts["since"], timezone.utc) if facts["since"] else None
 
-    this, month = days[_iso(today)], months[month_names[-1]]
+    this, month = _add_days(days[d] for d in chosen), months[month_names[-1]]
     in_month = [d for d in dates if d >= _iso(first)]
     recent = _add_days(days[d] for d in dates[-30:])
     ids = [clean(a) for a in apps]
@@ -127,7 +131,7 @@ def overview(gateway, *, apps: list[str], skipped: tuple[SkippedEntry, ...] = ()
                     "to_full_month": days_in_month / elapsed}
 
     platforms = [_platform(gateway, a, "active" if a in {clean(x) for x in apps} else "removed", this, month, days,
-                           in_month, recent, detail, facts, failed, before, since, now) for a in ids]
+                           in_month, recent, detail, facts, failed, before, since, now, days[_iso(today)]) for a in ids]
     tools = usage.tool_use(dates[-30:])
     for p in platforms:
         p["tools"] = _tools(gateway, tools.get(p["id"], {}), recent, p["id"])
@@ -144,14 +148,14 @@ def overview(gateway, *, apps: list[str], skipped: tuple[SkippedEntry, ...] = ()
         for r in rows:
             r["picked_share"] = picks.get(f, {}).get(r["model"], 0) / total if total else None
 
-    providers = _providers(gateway, days, in_month)
+    providers = _providers(gateway, days, in_month, this)
     findings, rejected = _findings(gateway, month, boards)
     out = {
-        "generated_at": int(now.timestamp()), "since": facts["since"], "storage": usage.store.describe(),
+        "generated_at": int(now.timestamp()), "period": period, "since": facts["since"], "storage": usage.store.describe(),
         "month": calendar_now, "totals": _totals(this, month),
         "settings": {"min_quality": s.min_quality, "min_samples": s.min_samples, "explore_rate": s.explore_rate,
                      "strategy": s.strategy, "selection": gateway.config.selection},
-        "platforms": platforms, "models": _models(gateway, days, in_month, boards, this), "providers": providers,
+        "platforms": platforms, "models": _models(gateway, boards, this), "providers": providers,
         "families": boards, "families_by_use": _families_by_use(month, boards),
         "brain": _brain(gateway), "how": _how(detail, month), "decision": _decision(gateway, facts["decisions"], boards),
         "learned": {"months": [{"month": m, "cost_per_correct": _month_cost_per_right(months[m], s.min_samples)}
@@ -171,6 +175,11 @@ def overview(gateway, *, apps: list[str], skipped: tuple[SkippedEntry, ...] = ()
     return out
 
 
+def period_days(period: str, now: datetime) -> int:
+    """How many days, counting today, a period covers."""
+    return {"today": 1, "week": 7, "month": now.day}[period]
+
+
 def _add_days(rows) -> dict[tuple, dict[str, float]]:
     out: dict[tuple, dict[str, float]] = {}
     for day in rows:
@@ -181,7 +190,7 @@ def _add_days(rows) -> dict[tuple, dict[str, float]]:
 
 def _totals(this, month) -> dict:
     day = _of(this)
-    return {"calls": int(day.get("calls", 0)), "failed": int(day.get("failed", 0)), "spend_today": day.get("cost", 0.0),
+    return {"calls": int(day.get("calls", 0)), "failed": int(day.get("failed", 0)), "spend": day.get("cost", 0.0),
             "p50_ms": _latency(day, .5), "p95_ms": _latency(day, .95), "tokens": int(day.get("in", 0) + day.get("out", 0)),
             "per_call": day.get("cost", 0.0) / answered(day) if answered(day) > 0 and not day.get("unpriced") else None,
             "spend_month": sum(v.get("cost", 0) for v in month.values()), "unpriced": int(day.get("unpriced", 0))}
@@ -196,7 +205,8 @@ def _key_notes() -> dict[str, str]:
         return {}
 
 
-def _platform(gateway, app, key, this, month, days, in_month, recent, detail, facts, failed, before, since, now) -> dict:
+def _platform(gateway, app, key, this, month, days, in_month, recent, detail, facts, failed, before, since, now,
+              today) -> dict:
     day = _of(this, app)
     calls, bad = int(day.get("calls", 0)), int(day.get("failed", 0))
     last30 = _of(recent, app)
@@ -213,14 +223,16 @@ def _platform(gateway, app, key, this, month, days, in_month, recent, detail, fa
     trouble = []
     if budget and total > budget:
         trouble.append("over_budget")
-    if bad >= ERROR_CALLS and bad / calls > ERROR_SHARE:
+    now_row = _of(today, app)     # trouble is about today, whatever period is on show
+    lately, wrong = now_row.get("calls", 0), now_row.get("failed", 0)
+    if wrong >= ERROR_CALLS and wrong / lately > ERROR_SHARE:
         trouble.append("errors")
     return {
         "id": app, "key": key, "private": gateway.config.pool(app, None) == "private", "note": _key_notes().get(app, ""), "calls": calls, "failed": bad, "fallback": int(day.get("fallback", 0)),
         "stopped": int(day.get("stopped", 0)),
-        "errors": {k[4:]: int(v) for k, v in sorted(day.items(), key=lambda kv: -kv[1]) if k.startswith("err:")},
+        "errors": _errors(day), "error_share_today": wrong / lately if lately else 0.0, "errors_today": _errors(now_row),
         "tokens_in": int(day.get("in", 0)), "tokens_out": int(day.get("out", 0)), "unpriced": int(day.get("unpriced", 0)),
-        "spend_today": day.get("cost", 0.0), "spend_month": total, "spend_days": spend,
+        "spend": day.get("cost", 0.0), "spend_month": total, "spend_days": spend,
         "trend": total / same - 1 if known and same > 0 else None, "budget": budget,
         "p50_ms": _latency(day, .5), "p95_ms": _latency(day, .95),
         "own_p50_ms": own_delay(day, .5), "own_p95_ms": own_delay(day, .95),
@@ -230,6 +242,10 @@ def _platform(gateway, app, key, this, month, days, in_month, recent, detail, fa
         "families": dict(sorted(((k, int(v)) for k, v in detail.get((app, "family"), {}).items()), key=lambda kv: -kv[1])),
         "slots": sorted(int(k) for k in detail.get((app, "slot"), {})),
         "models": sorted(models, key=lambda m: (-m["calls"], -m["spend"])), "trouble": trouble}
+
+
+def _errors(row: dict) -> dict[str, int]:
+    return {k[4:]: int(v) for k, v in sorted(row.items(), key=lambda kv: -kv[1]) if k.startswith("err:")}
 
 
 def _tools(gateway, used: dict, recent, app: str) -> dict | None:
@@ -272,38 +288,55 @@ def _brain(gateway) -> dict:
             "prices_changed": sum(1 for c in priced["changes"] if c["used"]) if priced else 0}
 
 
-def _models(gateway, days, in_month, boards, this) -> list[dict]:
-    total = _add_days(days[d] for d in in_month)
+def _models(gateway, boards, total) -> list[dict]:
     names = {m.id: m.provider for m in gateway.catalog.models}
     names.update({m: p for (_, p, m) in total if m != NONE and m not in names})
     out = []
     for model, provider in names.items():
         row = _of(total, model=model)
-        today = int(_of(this, model=model).get("calls", 0))
-        by = [(v.get("calls", 0), a) for (a, _, m), v in (this if today else total).items()
-              if m == model and v.get("calls")]
+        by = [(v.get("calls", 0), a) for (a, _, m), v in total.items() if m == model and v.get("calls")]
         evidence = [r for rows in boards.values() for r in rows if r["model"] == model]
         graded, right = sum(r["graded"] for r in evidence), sum(r["correct"] for r in evidence)
         calls, done = int(row.get("calls", 0)), answered(row)
-        out.append({"model": model, "provider": provider, "calls": calls, "calls_today": today, "spend": row.get("cost", 0.0),
+        out.append({"model": model, "provider": provider, "calls": calls, "spend": row.get("cost", 0.0),
                     "per_call": row.get("cost", 0.0) / done if done and not row.get("unpriced") else None,
                     "p95_ms": _latency(row, .95), "used_most_by": max(by)[1] if by else None, "graded": graded,
                     "quality": right / graded if graded >= gateway.selector.settings.min_samples else None})
-    return sorted(out, key=lambda m: (-m["calls_today"], -m["calls"], -m["spend"], m["model"]))
+    return sorted(out, key=lambda m: (-m["calls"], -m["spend"], m["model"]))
 
 
-def _providers(gateway, days, in_month) -> list[dict]:
-    out = []
+def _providers(gateway, days, in_month, this) -> list[dict]:
+    out, now = [], gateway.wall()
     checks, _ = gateway.usage.brain_facts()
     for p in gateway.config.providers:
-        h = gateway.health.status(p.name)
-        out.append({"id": p.name, "key_configured": bool(p.api_key) or p.name in gateway.selector.available,
+        h, key = gateway.health.status(p.name), bool(p.api_key) or p.name in gateway.selector.available
+        row = _merge(v for (_, q, _), v in this.items() if q == p.name)
+        out.append({"id": p.name, "key_configured": key,
                     "personal_data_approved": p.personal_data_approved, "code_approved": p.code_approved,
                     "spend_month": h["spend_this_month_usd"], "limit": gateway.config.spend_limits.get(p.name),
                     "benched": h["benched"], "check": checks.get(p.name),
+                    **_state(key, gateway.health.blocked(p.name), h["benched"], checks.get(p.name), now),
+                    "calls": int(row.get("calls", 0)), "failed": int(row.get("failed", 0)), "spend": row.get("cost", 0.0),
+                    "p50_ms": _latency(row, .5),
                     "spend_days": [sum(v.get("cost", 0) for (_, q, _), v in days[d].items() if q == p.name)
                                    for d in in_month]})
     return out
+
+
+def _state(key: bool, blocked: str | None, benched: dict | None, check: dict | None, now: float) -> dict:
+    """Whether a company is answering: "working", "failing" (with why), "limit", "unchecked" or "no_key".
+
+    The hourly check is what says a company is down for good: the rest after a failure is only minutes long.
+    """
+    if not key:
+        return {"state": "no_key", "why": None}
+    if blocked == "spend_limit_reached":
+        return {"state": "limit", "why": None}
+    if benched:
+        return {"state": "failing", "why": benched["reason"]}
+    if check and now - check["at"] <= CHECK_LASTS:
+        return {"state": "failing" if check["error"] else "working", "why": check["error"] or None}
+    return {"state": "unchecked", "why": None}
 
 
 def _families_by_use(month, boards) -> list[str]:
@@ -508,16 +541,17 @@ def _attention(o: dict) -> list[dict]:
     if not o["storage"]["ok"]:
         items.append({"kind": "storage_down"})
     for p in o["providers"]:
-        if p["benched"] and p["benched"]["reason"] in ("quota", "auth"):
-            items.append({"kind": "provider_" + p["benched"]["reason"], "provider": p["id"]})
+        if p["state"] == "failing":
+            known = p["why"] in ("quota", "auth")
+            items.append({"kind": "provider_" + (p["why"] if known else "down"), "provider": p["id"], "why": p["why"]})
         if p["limit"] and p["spend_month"] >= p["limit"]:
             items.append({"kind": "provider_limit", "provider": p["id"], "cap": p["limit"]})
     for p in o["platforms"]:
         if "over_budget" in p["trouble"]:
             items.append({"kind": "over_budget", "app": p["id"], "spend": p["spend_month"], "cap": p["budget"]})
         if "errors" in p["trouble"]:
-            items.append({"kind": "errors", "app": p["id"], "share": p["failed"] / p["calls"],
-                          "mostly": next(iter(p["errors"]), None)})
+            items.append({"kind": "errors", "app": p["id"], "share": p["error_share_today"],
+                          "mostly": next(iter(p["errors_today"]), None)})
     items += [{"kind": "skipped_key", **e} for e in o["keys"]["skipped"]]
     if o["storage"]["kind"] == "memory":
         items.append({"kind": "storage_memory"})

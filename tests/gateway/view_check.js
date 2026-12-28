@@ -20,6 +20,8 @@ function walk(block, scope, where) {
     if (typeof k === 'string') {
       out += k.replace(/\{\{(.+?)\}\}/g, (_, p) => { const v = look(scope, p); if (v === undefined) bad.push(`${where}: {{${p}}} is missing`); return v; });
       for (const [, p] of k.matchAll(/data-click="([^"]+)"/g)) if (typeof look(scope, p) !== 'function') bad.push(`${where}: click ${p} does nothing`);
+      for (const [, p] of k.matchAll(/data-(?:input|change)="([^"]+)"/g)) if (typeof look(scope, p) !== 'function') bad.push(`${where}: field ${p} does nothing`);
+      for (const [, p] of k.matchAll(/data-value="([^"]+)"/g)) if (look(scope, p) === undefined) bad.push(`${where}: value ${p} is missing`);
       for (const [, p] of k.matchAll(/data-chart="([^"]+)"/g)) { const c = look(scope, p); if (!c || !c.points.length || !c.points.every(Number.isFinite)) bad.push(`${where}: chart ${p}`); }
     } else if (k.kind === 'if') { const v = look(scope, k.path); if (v === undefined) bad.push(`${where}: if ${k.path} is missing`); if (v) out += walk(k, scope, where); }
     else { const list = look(scope, k.path); if (!Array.isArray(list)) bad.push(`${where}: each ${k.path} is not a list`); else for (const item of list) out += walk(k, { ...scope, [k.as]: item }, where); }
@@ -28,10 +30,10 @@ function walk(block, scope, where) {
 }
 const a = html.indexOf('<template id="dashboard">') + '<template id="dashboard">'.length;
 const tree = parse(html.slice(a, html.lastIndexOf('</template>')));
-const views = ['platforms', 'compare', 'calls', ...data.platforms.map((p) => 'calls/' + p.id), 'models', 'choose', 'brain', 'efficiency', 'keys', 'budgets', 'choose/all', 'efficiency/all', ...data.platforms.map((p) => 'platform/' + p.id)];
+const views = ['platforms', 'compare', 'calls', ...data.platforms.map((p) => 'calls/' + p.id), 'models', 'choose', 'brain', 'efficiency', 'keys', 'budgets', 'companies', 'choose/all', 'efficiency/all', ...data.platforms.map((p) => 'platform/' + p.id)];
 for (const light of [false, true]) for (const v of views) {
   const [view, app] = v.split('/');
-  const nothing = () => {}, page = walk(tree, viewModel(data, { view, app: app || '', family: '', light, stale: false, moreCalls: () => {}, calls: { limit: 200, days: 30, rows: (data.calls || []).filter((c) => !app || c.app === app) }, go: nothing, setFamily: nothing, flip: nothing, signOut: nothing }), v);
+  const nothing = () => {}, page = walk(tree, viewModel(data, { view, app: app || '', family: '', light, stale: false, moreCalls: () => {}, filters: { q: '', model: '', result: '', min_cost: '' }, saving: '', setFilters: nothing, download: nothing, setPeriod: nothing, calls: { limit: 200, days: 30, rows: (data.calls || []).filter((c) => !app || c.app === app) }, go: nothing, setFamily: nothing, flip: nothing, signOut: nothing }), v);
   const words = page.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
   for (const w of ['undefined', 'NaN', 'Infinity', '[object', 'null']) if (page.includes(w)) bad.push(`${v}: shows ${w}`);
   shown[v] = words;
