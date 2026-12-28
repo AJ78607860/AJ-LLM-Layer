@@ -6,6 +6,7 @@ owner's admin key, keeps it in memory only, and reads:
     GET /v1/admin/usage/overview   everything the dashboard shows
     GET /v1/admin/usage/daily      daily totals per app and model, up to 13 months back
     GET /v1/admin/usage/calls      one row per call, last 30 days
+    GET /v1/admin/usage/news       AI news, new models and public rankings, as last read by the brain
 
 All of it needs AJ_LLM_ADMIN_KEY. Nothing here writes: keys, budgets and routing are changed elsewhere, by hand.
 """
@@ -24,6 +25,7 @@ from fastapi.responses import JSONResponse, RedirectResponse, Response
 
 from .appkeys import parse_app_keys
 from .http import _enabled, get_gateway, require_admin
+from . import news
 from .insight import overview, period_days
 from .usage import DAY, clean
 
@@ -139,3 +141,9 @@ def usage_calls(limit: int = Query(default=100, ge=1, le=MOST_CALLS), app: str |
         found = usage.find(since=first.timestamp(), app=app, model=model, min_cost=min_cost, text=q, limit=limit,
                            answered=None if result is None else result == "answered")
     return JSONResponse({**found, "days": usage.keep_calls // DAY}, headers=_NO_STORE)
+
+
+@router.get("/v1/admin/usage/news", dependencies=[Depends(require_admin)])
+def usage_news():
+    """What the brain last read (news.py). This never fetches anything itself."""
+    return JSONResponse(news.page(get_gateway()), headers=_NO_STORE)

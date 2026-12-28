@@ -232,6 +232,13 @@
           <div data-s="display:flex; flex-direction:column; gap:2px; padding:4px 0"><span class="big">{{f.v}}</span><span class="mid">{{f.l}}</span></div>
         </template>
       </section>
+      <template data-if="is.news"><template data-if="news.ready"><section class="panel retire" data-s="--c:#FFC46B">
+        <header class="ph"><span class="ic" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#0B0E1C" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="8"/><path d="M12 8v4l3 2"/></svg></span><h2>Retiring soon</h2><span class="mono" data-s="font-size:17px">{{news.retiringCount}}</span></header>
+        <p class="mid" data-s="font-size:15px">Older models their makers are switching off.</p><p class="{{news.mineCls}}" data-s="font-size:15px">{{news.mine}}</p>
+        <template data-each="news.retiring" data-as="r"><div class="row"><i class="lg ai" data-s="{{r.ai}}">{{r.letter}}</i><a class="cut" href="{{r.url}}" target="_blank" rel="noopener noreferrer">{{r.title}}</a><span class="mono mid" data-s="margin-left:auto; font-size:14px; white-space:nowrap">{{r.day}}</span></div></template>
+        <template data-if="news.retiringMore"><button type="button" class="link" data-click="news.flipRetiring" data-s="align-self:flex-start; padding-left:0; margin:0">{{news.retiringText}}</button></template>
+        <p class="dim">Last days as listed by OpenRouter.</p>
+      </section></template></template>
     </div>
 
     <div class="col">
@@ -428,12 +435,51 @@
           </div>
         </section>
       </template>
+      <template data-if="is.news">
+        <template data-if="news.waiting"><section class="panel"><p class="mid">Loading.</p></section></template>
+        <template data-if="news.failed"><section class="panel"><p class="mid">Couldn’t read the news. It tries again in a minute.</p></section></template>
+        <template data-if="news.ready">
+        <section class="panel" data-s="--c:#7C93FF">
+          <header class="ph"><span class="ic" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#0B0E1C" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="6" rx="2"/><rect x="3" y="14" width="18" height="6" rx="2"/></svg></span><h2>Compare models</h2></header>
+          <div class="tabs" role="group" aria-label="Sort by"><template data-each="news.sorts" data-as="k"><button type="button" class="{{k.cls}}" aria-pressed="{{k.on}}" data-click="k.pick">{{k.name}}</button></template></div>
+          <template data-if="news.accounting"><p class="mid" data-s="font-size:15px">Scored on finance and accounting work: building spreadsheets, accounting knowledge, reading long reports and not making figures up. Other accounting tests to open: <template data-each="news.tests" data-as="x"><a class="test" href="{{x.url}}" target="_blank" rel="noopener noreferrer">{{x.name}} ({{x.what}})<svg class="out" width="11" height="11" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 10l8-8M4 2h6v6"/></svg></a></template></p></template>
+          <div class="scroll"><table class="t stack tight cmp">
+            <thead><tr><th scope="col">Model</th><th scope="col">Price in, out<a href="{{news.links.price}}" target="_blank" rel="noopener noreferrer">{{news.heads.price}}</a></th><th scope="col">Quality<a href="{{news.links.quality}}" target="_blank" rel="noopener noreferrer">{{news.heads.quality}}</a></th><th scope="col">Accounting<a href="{{news.links.accounting}}" target="_blank" rel="noopener noreferrer">{{news.heads.quality}}</a></th><th scope="col">People’s votes<a href="{{news.links.votes}}" target="_blank" rel="noopener noreferrer">{{news.heads.votes}}</a></th><th scope="col">Used in a week<a href="{{news.links.tokens}}" target="_blank" rel="noopener noreferrer">{{news.heads.tokens}}</a></th><th scope="col">First word after<a href="{{news.links.price}}" target="_blank" rel="noopener noreferrer">{{news.heads.first}}</a></th></tr></thead>
+            <tbody><template data-each="news.compare" data-as="m"><tr><th scope="row"><span class="withlg"><i class="lg ai" data-s="{{m.ai}}">{{m.letter}}</i><span data-s="display:flex; flex-direction:column; gap:1px"><a href="{{m.url}}" target="_blank" rel="noopener noreferrer">{{m.title}}</a><template data-if="m.good"><span class="mid">{{m.good}}</span></template><span class="dim">{{m.use}}</span></span></span></th><td data-l="Price in, out ({{news.heads.price}})" class="mono">{{m.price}}</td><td data-l="Quality ({{news.heads.quality}})" class="mono"><span class="score">{{m.quality}}<span class="meter"><i data-s="{{m.bar}}"></i></span></span></td><td data-l="Accounting ({{news.heads.quality}})" class="mono"><span class="score">{{m.accounting}}<span class="meter"><i data-s="{{m.abar}}"></i></span></span></td><td data-l="People’s votes ({{news.heads.votes}})" class="mono">{{m.votes}}</td><td data-l="Used in a week ({{news.heads.tokens}})" class="mono">{{m.tokens}}</td><td data-l="First word after ({{news.heads.first}})" class="mono">{{m.first}}</td></tr></template></tbody>
+          </table></div>
+          <template data-if="news.noModels"><p class="mid">No model figures yet. They are read once an hour.</p></template>
+          <template data-if="news.moreModels"><button type="button" class="link" data-click="news.allModels" data-s="align-self:flex-start; padding-left:0; margin:0">{{news.moreModelsText}}</button></template>
+          <p class="dim" data-s="font-size:14px; padding-top:4px">Prices are US dollars per million tokens. “1st in accounting” is a model’s best place among those Artificial Analysis scored for accounting, coding, law, health and engineering. Quality is the Artificial Analysis Intelligence Index, read through OpenRouter. Arena scores are for each model’s best setting. “First word after” is the typical wait at the model’s fastest seller over half an hour, from OpenRouter. “–” means that site gives no figure we can show.</p>
+        </section>
+        <section class="panel" data-s="--c:#FF8FB1">
+          <header class="ph"><span class="ic" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#0B0E1C" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12l5 5L19 7"/></svg></span><h2>Best for each job</h2><span class="dim" data-s="font-size:14px">top three</span></header>
+          <div class="jobs"><template data-each="news.jobs" data-as="j"><div class="job"><b>{{j.name}}</b><span class="dim">{{j.what}}</span>
+            <template data-each="j.top" data-as="t"><div class="row"><i class="lg ai" data-s="{{t.ai}}">{{t.letter}}</i><a class="cut" href="{{t.url}}" target="_blank" rel="noopener noreferrer">{{t.title}}</a><span class="mono" data-s="margin-left:auto">{{t.value}}</span></div></template>
+            <a class="from" href="{{j.url}}" target="_blank" rel="noopener noreferrer">{{j.src}}<svg class="out" width="11" height="11" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 10l8-8M4 2h6v6"/></svg></a></div></template></div>
+        </section>
+        <section class="panel" data-s="--c:#3ECF8E">
+          <header class="ph"><span class="ic" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#0B0E1C" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 20V10M12 20V4M19 20v-7"/></svg></span><h2>Who leads now</h2><span class="dim" data-s="font-size:14px">choose one to open its site</span></header>
+          <div class="sites"><template data-each="news.sites" data-as="x"><a href="{{x.url}}" target="_blank" rel="noopener noreferrer"><b>{{x.name}}<svg class="out" width="11" height="11" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 10l8-8M4 2h6v6"/></svg></b><span class="dim">{{x.what}}</span><template data-if="x.leader"><span class="lead"><i class="lg ai" data-s="{{x.ai}}">{{x.letter}}</i>{{x.leader}}</span><span class="big">{{x.value}}</span></template><span class="dim">{{x.note}}</span></a></template></div>
+        </section>
+        <section class="panel" data-s="--c:#38C6F0">
+          <header class="ph"><span class="ic" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#0B0E1C" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5h13v14H6a2 2 0 0 1-2-2zM17 9h3v8a2 2 0 0 1-2 2M8 9h5M8 13h5"/></svg></span><h2>What’s new</h2><span class="dim" data-s="font-size:14px">{{news.shown}}</span></header>
+          <div class="newsbar"><div class="tabs" role="group" aria-label="Show"><template data-each="news.kinds" data-as="k"><button type="button" class="{{k.cls}}" aria-pressed="{{k.on}}" data-click="k.pick">{{k.name}}</button></template></div>
+          <div class="filters"><label><span>Company</span><select id="n-company" data-value="news.company" data-change="news.setCompany"><template data-each="news.companies" data-as="o"><option value="{{o.v}}">{{o.t}}</option></template></select></label></div></div>
+          <div class="stories brief"><template data-each="news.days" data-as="d"><h3>{{d.name}}</h3><template data-each="d.items" data-as="n"><article>
+            <i class="lg" data-s="{{n.lg}}">{{n.letter}}</i><div><a class="story" href="{{n.url}}" target="_blank" rel="noopener noreferrer">{{n.title}}</a><template data-if="n.fresh"><span class="tag new">New</span></template></div><span class="dim src">{{n.source}}</span></article></template></template></div>
+          <template data-if="news.none"><p class="mid">Nothing here yet.</p></template>
+          <template data-if="news.more"><button type="button" class="link" data-click="news.showMore" data-s="align-self:flex-start; padding-left:0; margin:0">{{news.moreText}}</button></template>
+        </section>
+        </template>
+      </template>
+
     </div>
   </main>
   </template>
 
+  <template data-if="note.show"><div class="note" role="status"><button type="button" class="open" data-click="note.open"><b>{{note.title}}</b><span class="mid cut">{{note.text}}</span></button><button type="button" class="link" data-click="note.open">Open News</button><button type="button" class="quiet" data-click="note.close">Close</button></div></template>
   <nav class="dock" aria-label="Sections">
-    <template data-each="nav" data-as="n"><button type="button" class="{{n.cls}}" aria-pressed="{{n.on}}" data-click="n.go">{{n.name}}</button></template>
+    <template data-each="nav" data-as="n"><button type="button" class="{{n.cls}}" aria-pressed="{{n.on}}" data-click="n.go">{{n.name}}<template data-if="n.count"><span class="unread" title="{{n.count}} unread">{{n.count}}</span></template></button></template>
   </nav>
   <p class="foot">Owner only, read-only. {{foot}}</p>
 </div>

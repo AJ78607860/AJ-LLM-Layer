@@ -1,13 +1,29 @@
 /* Signs the owner in, reads the figures, and draws the page. Read only: every request here is a GET. */
 'use strict';
 const REFRESH_MS = 60000;
-const VIEWS = ['platforms', 'platform', 'compare', 'calls', 'models', 'choose', 'brain', 'efficiency', 'keys', 'budgets', 'companies'];
+const VIEWS = ['platforms', 'platform', 'compare', 'calls', 'models', 'choose', 'brain', 'efficiency', 'keys', 'budgets', 'companies', 'news'];
 const root = document.getElementById('app');
 let calls = null, wanted = 0;   /* the call log on screen: { page, app, limit, rows, days, matched, cost } */
 const NO_FILTERS = { q: '', model: '', result: '', min_cost: '' };
 const NO_SHELF = { q: '', provider: '', status: '', private: '', sort: '' };
 let shelf = null, shelfFor = NO_SHELF, shelfAsked = 0;   /* the full model list, read only when the Models page is open */
 let period = 'today', filters = NO_FILTERS, saving = '', typing = 0;
+/* News is read after the page is drawn, and only now and then. What has been read is remembered in this browser */
+const NEWS_UI = { kind: '', company: '', all: false, sort: 'quality', models: false, retiring: false };
+let news = null, newsAt = 0, newsFailed = false, newsUi = NEWS_UI, before = 0, noteOpen = true;   /* the note shows once for each sign-in */
+const seen = () => { try { return Number(localStorage.getItem('newsSeen')) || 0; } catch { return 0; } };
+const isNew = (i, since) => i.found > (since || news.generated_at - 7 * 86400);
+const unread = (since) => news ? news.items.filter((i) => isNew(i, since)).length : 0;
+function openNews(staying) { if (!news) return; noteOpen = false; if (!staying) before = seen();   /* what was new stays marked for the whole visit */
+  try { localStorage.setItem('newsSeen', news.generated_at); } catch { /* private window */ } }
+async function loadNews() {
+  if (Date.now() - newsAt < 600000) return; newsAt = Date.now();
+  let next = null; try { const r = await read('news'); if (r.ok) next = await r.json(); } catch { /* the page says it couldn't be read */ }
+  if (!data) return;
+  const had = !!news; newsFailed = !next; if (next) news = next; else newsAt = 0;
+  if (next && place().view === 'news') openNews(had);
+  if (!choosing()) draw();
+}
 let adminKey = '', data = null, stale = false, timer = 0, family = '', asked = 0;
 
 /* ---------- a small template filler. It only ever sets text and attributes, never HTML, so nothing in the figures
@@ -69,7 +85,7 @@ const orb = new Orb({ logo: logoPicture, mark: markPicture, pick: (id) => go('pl
 function draw() {
   if (!data) return door('');
   const { view, app } = place(), log = calls && calls.app === app && calls.page === (view === 'calls') ? calls : null;
-  const scope = viewModel(data, { view, app, family, calls: log, moreCalls: () => loadCalls(Math.min(1000, (calls ? calls.limit : 60) * 4)), light: theme() === 'light', stale, go, filters, saving, setFilters, download, shelf, shelfFor, setShelf, moreShelf: () => loadShelf(Math.min(2000, (shelf && shelf.limit || 60) * 4)),
+  const scope = viewModel(data, { view, app, family, calls: log, moreCalls: () => loadCalls(Math.min(1000, (calls ? calls.limit : 60) * 4)), light: theme() === 'light', stale, go, filters, saving, setFilters, download, shelf, shelfFor, setShelf, moreShelf: () => loadShelf(Math.min(2000, (shelf && shelf.limit || 60) * 4)), news, newsFailed, newsUi, setNews: (some) => { newsUi = { ...newsUi, ...some }; draw(); }, unread: (i) => isNew(i, before), unreadThen: unread(before), unreadNow: unread(seen()), isUnread: (i) => isNew(i, seen()), noteOpen, closeNote: () => { noteOpen = false; draw(); },
     setPeriod: (p) => { if (p !== period) { period = p; load(); } },
     setFamily: (f) => { family = f; draw(); }, flip: () => { setTheme(theme() === 'light' ? 'dark' : 'light'); draw(); }, signOut: () => { forget(); door(''); } });
   /* redrawing replaces the page, so put the reader back where they were */
@@ -148,7 +164,7 @@ async function download() {
   } catch { say('Couldn’t save. Try again'); }
   setTimeout(() => say(''), 4000);
 }
-function forget() { adminKey = ''; data = null; calls = null; wanted++; filters = NO_FILTERS; shelf = null; shelfFor = NO_SHELF; shelfAsked++; period = 'today'; clearTimeout(typing); blocks.stop(); asked++; clearTimeout(timer); orb.stop(); orb.t0 = null; }
+function forget() { adminKey = ''; news = null; newsAt = 0; newsFailed = false; newsUi = NEWS_UI; before = 0; noteOpen = true; data = null; calls = null; wanted++; filters = NO_FILTERS; shelf = null; shelfFor = NO_SHELF; shelfAsked++; period = 'today'; clearTimeout(typing); blocks.stop(); asked++; clearTimeout(timer); orb.stop(); orb.t0 = null; }
 function door(message) {
   const next = document.createDocumentFragment();
   fill(document.getElementById('sign-in').content, next, { message });
@@ -176,10 +192,10 @@ async function load() {
   if (fresh && fresh.build && fresh.build !== document.querySelector('meta[name=build]').content) { forget(); return location.reload(); }
   if (fresh) data = fresh;
   stale = !fresh;
-  if (!choosing()) draw(); loadCalls(); if (!shelf || shelf.failed) loadShelf();
+  if (!choosing()) draw(); loadCalls(); loadNews(); if (!shelf || shelf.failed) loadShelf();
   timer = setTimeout(load, REFRESH_MS);
 }
-addEventListener('hashchange', () => { if (data) { draw(); scrollTo(0, 0); loadCalls(); loadShelf(); } });
+addEventListener('hashchange', () => { if (data) { if (place().view === 'news') openNews(); draw(); scrollTo(0, 0); loadCalls(); loadShelf(); } });
 document.addEventListener('visibilitychange', () => { if (data && !document.hidden && Date.now() / 1000 - data.generated_at > REFRESH_MS / 1000) load(); });
 addEventListener('resize', () => { fit(); if (data && orb.cv && !orb.cv.clientWidth) draw(); });
 if (document.fonts) document.fonts.load('600 17px Inter');
