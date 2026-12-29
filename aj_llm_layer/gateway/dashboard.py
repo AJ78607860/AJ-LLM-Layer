@@ -51,7 +51,7 @@ def _shipped() -> tuple[dict[str, bytes], str]:
     files = _read()
     mark = hashlib.sha256(b"".join(files[k] for k in sorted(files))).hexdigest()[:12]
     page = files["index.html"].decode().replace('content="this build"', f'content="{mark}"')
-    files["index.html"] = re.sub(r'(/dashboard/(?:app|blocks|orb|view)\.(?:css|js))"', rf'\1?v={mark}"', page).encode()
+    files["index.html"] = re.sub(r'(/dashboard/(?:app|blocks|live|orb|view)\.(?:css|js))"', rf'\1?v={mark}"', page).encode()
     return files, mark
 
 

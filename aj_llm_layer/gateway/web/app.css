@@ -200,3 +200,18 @@ body{margin:0}
 .job .lg,.sites .lg,.cmp .lg,.retire .lg,.stories .lg{font-style:normal}
 @container (min-width:900.02px) and (max-width:1900px){.cmp thead a,.cmp thead span,.cmp tbody th .mid{white-space:normal}.cmp thead th{white-space:normal}.cmp .meter{display:none}.cmp tbody th{min-width:230px}}
 @container (max-width:900px){.note{left:16px;right:16px;top:auto;bottom:56px;width:auto;transform:none}.stories.brief article{flex-wrap:wrap}.stories.brief .src{padding-left:36px;flex-basis:100%;margin-top:-6px}}
+
+/* The Live page */
+.arena{display:block;width:100%;height:clamp(460px,calc(100vh - 250px),860px)}
+.livep{align-items:stretch}.livep .L{transform:perspective(2400px) rotateY(5deg)}.livep .R{transform:perspective(2400px) rotateY(-5deg)}
+.lnow{display:flex;flex-direction:column;gap:7px}.lname{flex:1;white-space:nowrap}.lname b{font-weight:600;margin-right:9px}.lnow.none{display:none}.livep [data-ref=live-say]:empty{display:none}
+.lcall{display:flex;flex-direction:column;gap:3px;padding:8px 12px;border-radius:11px;border:1px solid color-mix(in srgb,var(--c) 45%,transparent);background:color-mix(in srgb,var(--c) 9%,transparent);animation:lin .35s ease-out}
+.ltop,.llow{display:flex;align-items:center;gap:10px;min-width:0;font-size:15px}.llow{justify-content:space-between;font-size:14px}.llow>.dim{white-space:nowrap}.lt{font-size:16px;font-weight:600}.lm{min-width:0;white-space:nowrap}.lcall p{font-size:14px}
+.ldone{flex:1 1 0;min-height:220px;overflow:hidden}.ldone .feed{flex:1 1 0;min-height:0;flex-wrap:wrap;overflow:hidden}.row.fresh{animation:lin .5s ease-out}
+.lbars{display:flex;flex-direction:column;gap:13px;padding-top:2px}.lbar1{display:flex;flex-direction:column;gap:7px}.lbar1 .meter i{transition:width .5s}
+@keyframes lin{from{opacity:0;transform:translateY(-8px)}}
+@container (max-width:1260px) and (min-width:900.02px){.livep{grid-template-columns:260px minmax(0,1fr) 280px;gap:14px}}
+@container (max-width:900px){.arena{height:640px}.livep .L,.livep .R{transform:none}.livep .R{order:0}.ldone{flex:none}.ldone .feed{flex:none;flex-wrap:nowrap}}
+@media (prefers-reduced-motion:reduce){.lcall,.row.fresh{animation:none}.lbar1 .meter i{transition:none}}
+/* eight sections don't fit one row of a phone */
+@container (max-width:520px){.dock{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));border-radius:20px;gap:2px}.aj .dock button{font-size:14px}.dock .unread{top:0;right:2px}}

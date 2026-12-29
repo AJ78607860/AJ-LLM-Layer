@@ -19,7 +19,7 @@ class Blocks {
   /* where the page has something to read, so nothing is drawn there; and the circle, where they are only faint */
   look() {
     const o = this.cv.getBoundingClientRect(), at = (e) => { const r = e.getBoundingClientRect(); return [r.left - o.left, r.top - o.top, r.width, r.height]; }, all = (q) => [...document.querySelectorAll(q)].map(at).filter((r) => r[2] && r[3]);
-    this.busy = all('.panel, .top > *, .dock, .foot, .key, .tabs, .stats, .pcard, .L > .h1, .L > p, .stage .C > p, .stage .C > div:not(.orb):not(.cards)'); this.faint = all('.orb');
+    this.busy = all('.panel, .top > *, .dock, .foot, .key, .tabs, .stats, .pcard, .L > .h1, .L > p, .stage .C > p, .stage .C > div:not(.orb):not(.cards)'); this.faint = all('.orb, .arena');
   }
   /* more room, more chains; the ones already running carry on */
   people(w, h) {
