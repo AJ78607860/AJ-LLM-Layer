@@ -24,7 +24,7 @@ from .test_router import Fake
 
 WEB = resources.files("aj_llm_layer.gateway").joinpath("web")
 READS = ("/v1/admin/usage/overview", "/v1/admin/usage/daily", "/v1/admin/usage/calls",
-         "/v1/admin/usage/news")
+         "/v1/admin/usage/live", "/v1/admin/usage/news")
 APP_KEY = KEYS.split(",")[0].split(":")[1]
 
 
@@ -677,7 +677,7 @@ def test_a_deploy_never_leaves_old_scripts_with_a_new_page(client):
     page = client.get("/dashboard").text
     build = re.search(r'<meta name="build" content="([0-9a-f]{12})">', page)[1]
     linked = re.findall(r'(?:src|href)="(/dashboard/[a-z]+\.(?:css|js)[^"]*)"', page)
-    assert len(linked) == 5 and all(link.endswith("?v=" + build) for link in linked)
+    assert len(linked) == 6 and all(link.endswith("?v=" + build) for link in linked)
     assert all(client.get(link).status_code == 200 for link in linked)
     assert client.get(READS[0], headers=bearer(ADMIN)).json()["build"] == build
 

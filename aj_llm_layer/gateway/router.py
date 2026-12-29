@@ -35,6 +35,7 @@ from .errors import FALLBACK_KINDS, RETRY_KINDS, ErrorKind, GatewayError, Provid
 from .evidence import EvidenceLedger
 from .health import MemoryStore, ProviderHealth, build_store
 from .insight import snapshot, standing
+from .live import LiveCalls
 from .market import Market
 from .providers import AnthropicProvider, CompatibleProvider, OpenAIProvider, Provider, XAIProvider
 from .selector import Candidate, Selector, SelectorSettings
@@ -64,6 +65,7 @@ class Run:
     started: float | None = None
     waited: float = 0.0                 # seconds spent waiting for providers; the rest of a call is the Layer's own
     tools: tuple = ()                   # (name, definition) of each tool the app sent
+    live: str = ""                      # its id on the Live page (live.py)
 
 
 class Gateway:
@@ -92,6 +94,7 @@ class Gateway:
                                                clock=wall)
         self.usage = usage or UsageLedger(self.health.store, clock=wall,
                                             keep_calls=call_log_seconds(dict(os.environ) if from_env else {}))
+        self.live = LiveCalls(clock=wall)
         self.ledger.on_grade = self._graded
         self.wall = wall
         self._clock = clock
@@ -172,7 +175,7 @@ class Gateway:
         request, understanding = self.resolve(request, app)
         candidates, attempts, _ = self._candidates(request, app)
         run = Run(app, request, candidates, tuple(attempts), understanding["tier_source"] == "app", clock=self._clock,
-                  started=started, tools=tuple((t.name, (t.description, t.parameters)) for t in request.tools))
+                  started=started, tools=tuple((t.name, (t.description, t.parameters)) for t in request.tools), live=self.now_live(app, request))
         with self._always_counted(run, attempts, started):
             return self._complete(run, attempts, understanding, started)
 
@@ -199,6 +202,7 @@ class Gateway:
                 attempts.append(Attempt(provider=name, model=model, outcome=f"skipped:{blocked}"))
                 continue
             provider = self._providers[name]
+            self.live.trying(run.live, name, self.label(name, model), attempts)
             for attempt_no in (1, 2):
                 t0 = self._clock()
                 try:
@@ -297,7 +301,7 @@ class Gateway:
         request, understanding = self.resolve(request, app)
         candidates, attempts, _ = self._candidates(request, app)
         run = Run(app, request, candidates, tuple(attempts), understanding["tier_source"] == "app", clock=self._clock,
-                  started=started, tools=tuple((t.name, (t.description, t.parameters)) for t in request.tools))
+                  started=started, tools=tuple((t.name, (t.description, t.parameters)) for t in request.tools), live=self.now_live(app, request))
         with self._always_counted(run, attempts, started):
             yield from self._stream(run, attempts, understanding, started)
 
@@ -320,6 +324,7 @@ class Gateway:
             if not hasattr(provider, "stream"):
                 attempts.append(Attempt(provider=name, model=model, outcome="skipped:no_streaming"))
                 continue
+            self.live.trying(run.live, name, self.label(name, model), attempts)
             for attempt_no in (1, 2):
                 t0 = self._clock()
                 sent = False                  # has the caller seen any of this answer yet?
@@ -464,6 +469,9 @@ class Gateway:
             info["catalog_models"] = [m.id for m in self.catalog.models if m.provider == name]
         return status
 
+    def now_live(self, app: str, request: CompletionRequest) -> str:
+        return self.live.start(app=app, purpose=request.purpose, family=request.task_family)
+
     @contextmanager
     def _always_counted(self, run: Run, attempts: list[Attempt], started: float):
         """A call that ends without reaching `_finish` still counts: the app hung up mid-stream, or a bug."""
@@ -494,6 +502,7 @@ class Gateway:
             if error and tried:
                 provider, model = tried[-1].provider, tried[-1].model
             model = self.label(provider, model) if model else model
+            self.live.end(run.live, provider=provider, model=model, error=error, fallback=fallback, latency_ms=latency_ms)
             if not selection and run.candidates:
                 selection = run.candidates[0].selection
             request = run.request

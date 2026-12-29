@@ -132,7 +132,8 @@ class ResponsesService:
             sticky = [c for c in candidates if (c.provider, c.model) == (previous.provider, previous.model)]
             candidates = sticky + [c for c in candidates if c not in sticky]
         run = Run(app, request, candidates, tuple(attempts), understanding["tier_source"] == "app", started=began,
-                  tools=tuple((_tool_name(t), t) for t in tools if isinstance(t, dict)))
+                  tools=tuple((_tool_name(t), t) for t in tools if isinstance(t, dict)),
+                  live=self.gw.now_live(app, request))
 
         started = time.monotonic()
         try:
@@ -164,6 +165,7 @@ class ResponsesService:
                 continue
             build, path, parse = _BUILD[name]
             payload = build(model, instructions, convo, body)
+            self.gw.live.trying(run.live, name, self.gw.label(name, model), attempts)
             for attempt_no in (1, 2):
                 t0 = time.monotonic()
                 try:

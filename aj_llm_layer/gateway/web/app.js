@@ -1,7 +1,7 @@
 /* Signs the owner in, reads the figures, and draws the page. Read only: every request here is a GET. */
 'use strict';
 const REFRESH_MS = 60000;
-const VIEWS = ['platforms', 'platform', 'compare', 'calls', 'models', 'choose', 'brain', 'efficiency', 'keys', 'budgets', 'companies', 'news'];
+const VIEWS = ['platforms', 'live', 'platform', 'compare', 'calls', 'models', 'choose', 'brain', 'efficiency', 'keys', 'budgets', 'companies', 'news'];
 const root = document.getElementById('app');
 let calls = null, wanted = 0;   /* the call log on screen: { page, app, limit, rows, days, matched, cost } */
 const NO_FILTERS = { q: '', model: '', result: '', min_cost: '' };
@@ -80,6 +80,7 @@ function setTheme(t) { document.documentElement.dataset.theme = t; try { localSt
   document.documentElement.dataset.theme = saved === 'light' || saved === 'dark' ? saved : matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark'; }
 
 const blocks = new Blocks();
+const live = new Live();
 const orb = new Orb({ logo: logoPicture, mark: markPicture, pick: (id) => go('platform', id) });
 
 function draw() {
@@ -98,9 +99,12 @@ function draw() {
   if (field) { field.focus({ preventScroll: true }); if (caret) field.setSelectionRange(...caret); }
   else if (was) { const back = [...root.querySelectorAll('button')].find((e) => mark(e) === was); if (back) back.focus({ preventScroll: true }); }
   fit();
+
   orb.set({ apps: scope.orbApps, now: scope.nowHour, view, open: app, light: theme() === 'light' });
   const shown = [...root.querySelectorAll('[data-ref=orb]')].find((c) => c.clientWidth) || null;
-  blocks.attach(root.querySelector('[data-ref=blocks]'), theme() === 'light');
+  live.set({ apps: scope.orbApps, usual: data.models.filter((m) => m.calls), light: theme() === 'light' });
+  live.attach(root.querySelector('[data-ref=live-page]'));
+  blocks.attach(view === 'live' ? null : root.querySelector('[data-ref=blocks]'), theme() === 'light');
   orb.attach(shown, root.querySelector('[data-ref=lines]'));
 }
 
@@ -146,6 +150,14 @@ async function loadShelf(limit) {
 }
 function setShelf(some) { shelfFor = { ...shelfFor, ...some }; clearTimeout(typing); typing = setTimeout(() => loadShelf(), some.q ? 300 : 0); }
 
+/* the Live page asks once a second, and only while it is open and in sight */
+let liveTimer = 0;
+async function loadLive() {
+  clearTimeout(liveTimer); if (!data || place().view !== 'live') return;
+  if (!document.hidden) try { const r = await read('live'); if (r.ok) { const snap = await r.json(); if (!data) return; live.update(snap); } else live.miss(); } catch { live.miss(); }
+  if (data && place().view === 'live') { clearTimeout(liveTimer); liveTimer = setTimeout(loadLive, 1000); }
+}
+
 /* ---------- every matching call as a file Excel opens ---------- */
 const save = async (name, text) => { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([text], { type: 'text/csv;charset=utf-8' })); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 10000); };
 const COLUMNS = { 'Time (UTC)': (c) => new Date(c.at * 1000).toISOString().slice(0, 19).replace('T', ' '), Platform: (c) => nameOf(c.app), 'What for': (c) => c.purpose ? plain(c.purpose) : '', 'Kind of task': (c) => familyName(c.family), Company: (c) => c.provider ? provider(c.provider) : '', Model: (c) => c.model,
@@ -164,7 +176,7 @@ async function download() {
   } catch { say('Couldn’t save. Try again'); }
   setTimeout(() => say(''), 4000);
 }
-function forget() { adminKey = ''; news = null; newsAt = 0; newsFailed = false; newsUi = NEWS_UI; before = 0; noteOpen = true; data = null; calls = null; wanted++; filters = NO_FILTERS; shelf = null; shelfFor = NO_SHELF; shelfAsked++; period = 'today'; clearTimeout(typing); blocks.stop(); asked++; clearTimeout(timer); orb.stop(); orb.t0 = null; }
+function forget() { adminKey = ''; news = null; newsAt = 0; newsFailed = false; newsUi = NEWS_UI; before = 0; noteOpen = true; data = null; calls = null; wanted++; filters = NO_FILTERS; shelf = null; shelfFor = NO_SHELF; shelfAsked++; period = 'today'; clearTimeout(typing); blocks.stop(); live.clear(); clearTimeout(liveTimer); asked++; clearTimeout(timer); orb.stop(); orb.t0 = null; }
 function door(message) {
   const next = document.createDocumentFragment();
   fill(document.getElementById('sign-in').content, next, { message });
@@ -192,10 +204,10 @@ async function load() {
   if (fresh && fresh.build && fresh.build !== document.querySelector('meta[name=build]').content) { forget(); return location.reload(); }
   if (fresh) data = fresh;
   stale = !fresh;
-  if (!choosing()) draw(); loadCalls(); loadNews(); if (!shelf || shelf.failed) loadShelf();
+  if (!choosing()) draw(); loadCalls(); loadNews(); loadLive(); if (!shelf || shelf.failed) loadShelf();
   timer = setTimeout(load, REFRESH_MS);
 }
-addEventListener('hashchange', () => { if (data) { if (place().view === 'news') openNews(); draw(); scrollTo(0, 0); loadCalls(); loadShelf(); } });
+addEventListener('hashchange', () => { if (data) { if (place().view === 'news') openNews(); draw(); scrollTo(0, 0); loadCalls(); loadShelf(); loadLive(); } });
 document.addEventListener('visibilitychange', () => { if (data && !document.hidden && Date.now() / 1000 - data.generated_at > REFRESH_MS / 1000) load(); });
 addEventListener('resize', () => { fit(); if (data && orb.cv && !orb.cv.clientWidth) draw(); });
 if (document.fonts) document.fonts.load('600 17px Inter');

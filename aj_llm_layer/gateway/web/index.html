@@ -11,6 +11,7 @@
 <script src="/dashboard/blocks.js" defer></script>
 <script src="/dashboard/orb.js" defer></script>
 <script src="/dashboard/view.js" defer></script>
+<script src="/dashboard/live.js" defer></script>
 <script src="/dashboard/app.js" defer></script>
 </head>
 <body>
@@ -41,8 +42,8 @@
 
   <header class="top">
     <div class="brand"><button type="button" class="home1" aria-label="Ledgers Lab LLM, go to the home screen" data-click="goHome"><span class="logo"><img class="onD" src="/dashboard/ledgerslab-light.svg" alt="Ledgers Lab" width="152" height="26"><img class="onL" src="/dashboard/ledgerslab-ink.svg" alt="Ledgers Lab" width="152" height="26"><i class="lcore" aria-hidden="true"></i></span><strong data-s="font:600 20px Inter,sans-serif; letter-spacing:-.01em">LLM</strong></button></div>
-    <div class="seg" role="group" aria-label="Figures for"><template data-each="periods" data-as="x"><button type="button" class="{{x.cls}}" aria-pressed="{{x.on}}" data-click="x.pick">{{x.name}}</button></template></div>
-    <div class="status"><span class="live"></span><span>{{status.text}}</span><span class="{{status.moreCls}}">{{status.more}}</span></div>
+    <template data-if="notLive"><div class="seg" role="group" aria-label="Figures for"><template data-each="periods" data-as="x"><button type="button" class="{{x.cls}}" aria-pressed="{{x.on}}" data-click="x.pick">{{x.name}}</button></template></div>
+    <div class="status"><span class="live"></span><span>{{status.text}}</span><span class="{{status.moreCls}}">{{status.more}}</span></div></template>
     <div class="right">
       <span class="mono dim wide upd" data-s="font-size:14px; white-space:nowrap">{{updated}}</span>
       <button type="button" class="quiet" data-click="signOut">Sign out</button>
@@ -217,6 +218,21 @@
         <p data-s="font-size:15px">{{p.tip}}</p>
       </section></template>
     </div>
+  </main>
+  </template>
+
+  <template data-if="is.live">
+  <main class="livep" data-ref="live-page">
+    <section class="panel lside" data-s="--c:#7C93FF">
+      <h2>Happening now</h2>
+      <div data-ref="live-now"></div>
+      <p class="mid" data-ref="live-say">Connecting.</p>
+      <header class="ph"><h2>Just finished</h2><button type="button" class="link" data-click="record.openAll">Every call</button></header>
+      <div class="lfill" data-ref="live-done"></div>
+      <h2>Busiest models</h2>
+      <div data-ref="live-models"></div>
+    </section>
+    <canvas class="arena" data-ref="live" role="img" aria-label="Platforms on the left, AI models on the right and the LLM Layer between them. Light runs along a line for each job being done. The same jobs are listed under Happening now."></canvas>
   </main>
   </template>
 

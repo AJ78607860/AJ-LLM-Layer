@@ -6,6 +6,7 @@ owner's admin key, keeps it in memory only, and reads:
     GET /v1/admin/usage/overview   everything the dashboard shows
     GET /v1/admin/usage/daily      daily totals per app and model, up to 13 months back
     GET /v1/admin/usage/calls      one row per call, last 30 days
+    GET /v1/admin/usage/live       the calls being answered now, and those that ended in the last five minutes
     GET /v1/admin/usage/news       AI news, new models and public rankings, as last read by the brain
 
 All of it needs AJ_LLM_ADMIN_KEY. Nothing here writes: keys, budgets and routing are changed elsewhere, by hand.
@@ -51,7 +52,7 @@ def _shipped() -> tuple[dict[str, bytes], str]:
     files = _read()
     mark = hashlib.sha256(b"".join(files[k] for k in sorted(files))).hexdigest()[:12]
     page = files["index.html"].decode().replace('content="this build"', f'content="{mark}"')
-    files["index.html"] = re.sub(r'(/dashboard/(?:app|blocks|orb|view)\.(?:css|js))"', rf'\1?v={mark}"', page).encode()
+    files["index.html"] = re.sub(r'(/dashboard/(?:app|blocks|live|orb|view)\.(?:css|js))"', rf'\1?v={mark}"', page).encode()
     return files, mark
 
 
@@ -141,6 +142,13 @@ def usage_calls(limit: int = Query(default=100, ge=1, le=MOST_CALLS), app: str |
         found = usage.find(since=first.timestamp(), app=app, model=model, min_cost=min_cost, text=q, limit=limit,
                            answered=None if result is None else result == "answered")
     return JSONResponse({**found, "days": usage.keep_calls // DAY}, headers=_NO_STORE)
+
+
+@router.get("/v1/admin/usage/live", dependencies=[Depends(require_admin)])
+def usage_live():
+    """What this process is answering now (live.py). Read from memory, so the page can ask every second."""
+    gateway = get_gateway()
+    return JSONResponse(gateway.live.snapshot(gateway.usage), headers=_NO_STORE)
 
 
 @router.get("/v1/admin/usage/news", dependencies=[Depends(require_admin)])
