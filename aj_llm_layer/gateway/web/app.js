@@ -104,7 +104,7 @@ function draw() {
   const shown = [...root.querySelectorAll('[data-ref=orb]')].find((c) => c.clientWidth) || null;
   live.set({ apps: scope.orbApps, usual: data.models.filter((m) => m.calls), light: theme() === 'light' });
   live.attach(root.querySelector('[data-ref=live-page]'));
-  blocks.attach(root.querySelector('[data-ref=blocks]'), theme() === 'light');
+  blocks.attach(view === 'live' ? null : root.querySelector('[data-ref=blocks]'), theme() === 'light');
   orb.attach(shown, root.querySelector('[data-ref=lines]'));
 }
 

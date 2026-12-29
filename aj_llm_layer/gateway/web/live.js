@@ -3,7 +3,7 @@
    fires at the Layer until it has its answer, which then runs back to the platform.
    `Live` only needs snapshots: { now, active: [call], done: [call] }, newest first. It works out what has changed. */
 'use strict';
-const LIVE_MODELS = 7, LIVE_PLATFORMS = 7, LIVE_ROWS = 5, WINDOW = 300;      /* most shown on each side, and in the list; seconds that "last 5 minutes" covers */
+const LIVE_MODELS = 5, LIVE_PLATFORMS = 5, LIVE_ROWS = 5, WINDOW = 300;      /* most shown on each side, and in the list; seconds that "last 5 minutes" covers */
 const make = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
 const styled = (tag, cls, css) => { const e = make(tag, cls); e.style.cssText = css; return e; };
 const seatOf = (c) => c.model ? c.provider + '|' + c.model : '';
@@ -20,7 +20,7 @@ class Live {
   stop() { cancelAnimationFrame(this.raf); this.raf = 0; if (this.ro) this.ro.disconnect(); this.ro = null; this.root = null; }
   attach(root) {
     this.stop(); this.rows.clear(); this.root = root; if (!root) return;
-    const ref = (n) => root.querySelector(`[data-ref=${n}]`); this.el = { cv: ref('live'), now: ref('live-now'), done: ref('live-done'), models: ref('live-models'), say: ref('live-say') };
+    const ref = (n) => root.querySelector(`[data-ref=${n}]`); this.el = { cv: ref('live'), now: ref('live-now'), done: ref('live-done'), say: ref('live-say'), models: ref('live-models') };
     this.still = matchMedia('(prefers-reduced-motion: reduce)'); this.ctx = this.el.cv.getContext('2d');
     this.ro = new ResizeObserver(() => this.size()); this.ro.observe(this.el.cv); this.size(); this.seat(); this.words();
     let last = 0, tick = 0;
@@ -59,11 +59,11 @@ class Live {
   }
   size() { const cv = this.el.cv, dpr = Math.min(2, devicePixelRatio || 1), w = cv.clientWidth, h = cv.clientHeight; if (!w || !h) return; if (cv.width !== Math.round(w * dpr) || cv.height !== Math.round(h * dpr)) { cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr); } this.W = w; this.H = h; this.dpr = dpr; this.place(); }
   place() {
-    if (!this.W || !this.shown) return; const { W, H } = this, tall = W < 560, most = tall ? 6 : 7, at = {}, cx = W / 2, cy = H / 2; this.tall = tall; this.gap = 118; this.R = tall ? 50 : Math.min(84, H * .125, W * .11);
+    if (!this.W || !this.shown) return; const { W, H } = this, tall = W < 560, most = tall ? 6 : LIVE_MODELS, at = {}, cx = W / 2, cy = H / 2; this.tall = tall; this.gap = 150; this.R = tall ? 54 : Math.min(92, H * .15, W * .11);
     const side = (list, id, dir) => { const n = list.length;
       if (tall) { const per = 3; list.forEach((x, i) => { const row = Math.floor(i / per), inRow = Math.min(per, n - row * per), y = dir < 0 ? 34 + row * 92 : H - 60 - row * 98; at[id(x)] = [W * (i % per + .5) / inRow, y]; }); return; }
       /* evenly spaced from top to bottom, along a curve that bows out round the Layer */
-      const gap = Math.min(118, (H - 126) / Math.max(1, n - 1)), rx = W / 2 - Math.min(88, W * .12); if (n > 1) this.gap = Math.min(this.gap, gap);
+      const gap = Math.min(150, (H - 126) / Math.max(1, n - 1)), rx = Math.min(W / 2 - Math.min(88, W * .12), H * .72); if (n > 1) this.gap = Math.min(this.gap, gap);
       list.forEach((x, i) => { const y = (i - (n - 1) / 2) * gap; at[id(x)] = [cx + dir * rx * Math.sqrt(1 - Math.pow(y / (H * .72), 2)), cy - 10 + y]; }); };
     side(this.shown.slice(0, most), (a) => 'a:' + a.id, -1); side(this.seats.slice(0, most), (m) => 'm:' + m.key, 1); this.to = at; this.c = [cx, tall ? cy - 6 : cy];
     for (const k in at) if (!this.at[k]) this.at[k] = [...at[k]];
@@ -89,24 +89,21 @@ class Live {
       if (u <= 1) { const p = on(a, m, b, u), h = g.createRadialGradient(p[0], p[1], 0, p[0], p[1], big * 5); h.addColorStop(0, rgba(col, .55)); h.addColorStop(1, rgba(col, 0)); g.fillStyle = h; g.fillRect(p[0] - big * 5, p[1] - big * 5, big * 10, big * 10); g.fillStyle = light ? rgba(col, 1) : '#fff'; g.beginPath(); g.arc(p[0], p[1], big * .62, 0, 7); g.fill(); } };
     const ripple = (p, r, u, col) => { if (u <= 0 || u >= 1) return; g.strokeStyle = rgba(col, .9 * (1 - u)); g.lineWidth = 3 * (1 - u) + .5; g.beginPath(); g.arc(p[0], p[1], r * (1 + .75 * u), 0, 7); g.stroke(); };
 
-    /* one minute round the Layer: a mark for each second, longer when more answers came in it, amber if one failed */
-    const RR = R + 26, clockNow = this.time(), marks = {}; if (this.snap) for (const c of this.snap.done) { const ago = Math.floor(clockNow - c.at); if (ago >= 0 && ago < 60) { const m = marks[ago] = marks[ago] || [0, 0]; m[0]++; if (!c.ok && c.error !== 'stopped') m[1]++; } }
-    for (let q = 0; q < 60; q++) { const a = -Math.PI / 2 - q / 60 * 6.2832, m = marks[q], l = m ? 7 + 5 * Math.min(3, m[0]) : 4, col = m ? (m[1] ? WARN : GOOD) : [123, 147, 255], x = Math.cos(a), y = Math.sin(a); g.strokeStyle = rgba(col, m ? 1 - q / 90 : light ? .3 : .22); g.lineWidth = m ? 2.6 : 1.4; g.beginPath(); g.moveTo(CX + x * RR, CY + y * RR); g.lineTo(CX + x * (RR + l), CY + y * (RR + l)); g.stroke(); }
-
     /* the beams, under everyone */
     let flash = 0; const lanes = {}, hits = [];
     for (const [id, f] of this.flights) {
-      const a = pos('a:' + f.c.app), mk = 'm:' + f.key, col = tintOf[f.c.app] || [124, 147, 255], seated = f.key && this.at[mk] && this.to[mk], lane = lanes[f.c.app + mk] = (lanes[f.c.app + mk] || 0) + 1, n = (lane % 2 ? 1 : -1) * Math.floor(lane / 2) * .1;
-      const am = bend(a, [CX, CY], .1 + n), age = now - f.born, sent = now - f.sent, over = f.end ? now - f.end : -1, fade = over > 0 ? 1 - ease(over / .9) : 1, wide = lane > 4 ? 0 : 1;
+      const a = pos('a:' + f.c.app), mk = 'm:' + f.key, col = tintOf[f.c.app] || [124, 147, 255], seated = f.key && this.at[mk] && this.to[mk], lane = lanes[f.c.app + mk] = (lanes[f.c.app + mk] || 0) + 1;
+      if (lane > 1 && !f.end) continue;
+      const am = bend(a, [CX, CY], .1), age = now - f.born, sent = now - f.sent, over = f.end ? now - f.end : -1, fade = over > 0 ? 1 - ease(over / .9) : 1, wide = lane < 2;
       if (wide) { g.strokeStyle = rgba(col, .38 * ease(age / .5) * fade); g.lineWidth = 1.5; g.beginPath(); g.moveTo(...a); g.quadraticCurveTo(...am, CX, CY); g.stroke(); }
       if (!quiet) comet(a, am, [CX, CY], age / .5, col, 4.2);
       if (!seated) { if (f.end && !quiet) comet([CX, CY], am, a, (over - .1) / .6, f.ok ? GOOD : WARN, 4.6); continue; }
-      const p = pos(mk), pm = bend(p, [CX, CY], -.09 - n);
+      const p = pos(mk), pm = bend(p, [CX, CY], -.09);
       if (sent > 0 || quiet) { const s = quiet ? 1 : ease(sent / .4);
-        if (wide) { const gr = g.createLinearGradient(...p, CX, CY); gr.addColorStop(0, rgba(col, .95 * s * fade)); gr.addColorStop(1, rgba(col, .25 * s * fade)); g.strokeStyle = rgba(col, .16 * s * fade); g.lineWidth = 11; g.beginPath(); g.moveTo(...p); g.quadraticCurveTo(...pm, CX, CY); g.stroke(); g.strokeStyle = gr; g.lineWidth = 2.4; g.stroke(); }
+        if (wide) { const gr = g.createLinearGradient(...p, CX, CY); gr.addColorStop(0, rgba(col, .95 * s * fade)); gr.addColorStop(1, rgba(col, .25 * s * fade)); g.beginPath(); g.moveTo(...p); g.quadraticCurveTo(...pm, CX, CY); g.stroke(); g.strokeStyle = gr; g.lineWidth = 2; g.stroke(); }
         if (!quiet) { comet([CX, CY], pm, p, sent / .4, col, 4.2);
-          if (over < 0 && sent > .4) { const { u, h } = beat(mk, 1.15); comet(p, pm, [CX, CY], (u - .12) / .3, col, 5); const hit = u - .42; if (hit > 0 && hit < .3) { const e = Math.atan2(pm[1] - CY, pm[0] - CX); hits.push([e, hit / .3, col]); flash = Math.max(flash, 1 - hit / .3); }
-            for (let q = 0; q < 5; q++) { const d = on(p, pm, [CX, CY], (T * .55 + q / 5 + h % 7 / 7) % 1); g.fillStyle = rgba(col, .8); g.fillRect(d[0] - 1.6, d[1] - 1.6, 3.2, 3.2); } } } }
+          if (over < 0 && sent > .4) { const { u } = beat(mk, 1.15); comet(p, pm, [CX, CY], (u - .12) / .3, col, 5); const hit = u - .42; if (hit > 0 && hit < .3) { const e = Math.atan2(pm[1] - CY, pm[0] - CX); hits.push([e, hit / .3, col]); flash = Math.max(flash, 1 - hit / .3); }
+} } }
       if (over > 0 && !quiet) { const c2 = f.ok ? GOOD : f.stopped ? [140, 150, 180] : WARN; comet(p, pm, [CX, CY], over / .42, c2, 5.6); comet([CX, CY], [am[0], am[1]], a, (over - .42) / .5, c2, 5.6); ripple(a, 26, (over - .88) / .7, c2); ripple(p, 28, over / .7, c2); }
     }
     /* a model that failed: its beam breaks up and the call goes to the next one */
@@ -118,20 +115,20 @@ class Live {
     const ball = g.createRadialGradient(CX - r * .35, CY - r * .45, r * .05, CX, CY, r); ball.addColorStop(0, '#6F8BFF'); ball.addColorStop(.55, '#3F5FEA'); ball.addColorStop(1, '#2A3FB8'); g.fillStyle = ball; g.beginPath(); g.arc(CX, CY, r, 0, 7); g.fill(); g.strokeStyle = 'rgba(205,218,255,.9)'; g.lineWidth = 1.6; g.stroke();
     g.strokeStyle = 'rgba(123,147,255,.6)'; g.lineWidth = 2; for (const [sp, more] of [[.5, 9], [-.35, 15]]) for (const q of [0, 2.1, 4.2]) { g.beginPath(); g.arc(CX, CY, r + more, T * sp * (some ? 2 : 1) + q, T * sp * (some ? 2 : 1) + q + 1.1); g.stroke(); }
     for (const [a, u, col] of hits) { g.strokeStyle = rgba(light ? col : [255, 255, 255], 1 - u); g.lineWidth = 4 * (1 - u) + 1; g.beginPath(); g.arc(CX, CY, r + 4 + 16 * u, a - .32 - .3 * u, a + .32 + .3 * u); g.stroke(); }
-    g.fillStyle = '#fff'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.font = `600 ${Math.round(R * .56)}px "JetBrains Mono", monospace`; g.fillText(this.snap ? String(some) : '–', CX, CY - R * .12); g.font = `500 ${Math.max(13, Math.round(R * .18))}px Inter, system-ui, sans-serif`; g.fillText(!this.snap ? 'connecting' : some === 1 ? 'call now' : 'calls now', CX, CY + R * .34);
+    g.fillStyle = '#fff'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.font = `600 ${Math.round(R * .56)}px "JetBrains Mono", monospace`; g.fillText(this.snap ? String(some) : '–', CX, CY - R * .12); g.font = `500 ${Math.max(13, Math.round(R * .18))}px Inter, system-ui, sans-serif`; g.fillText(!this.snap ? 'connecting' : some === 1 ? 'job now' : 'jobs now', CX, CY + R * .34);
 
     /* the platforms, then the models */
-    const label = (x, y, name, sub, lit, col) => { const max = this.tall ? W / 3 - 8 : Math.min(170, W * .24); g.textAlign = 'center'; g.textBaseline = 'middle'; const put = (s, font, y0, c) => { g.font = font; let v = s; while (v.length > 4 && g.measureText(v).width > max) v = v.slice(0, -2).trimEnd() + '…'; const half = g.measureText(v).width / 2 + 5, x0 = Math.max(half, Math.min(W - half, x)); g.fillStyle = light ? 'rgba(240,243,253,.82)' : 'rgba(8,11,28,.72)'; g.beginPath(); g.roundRect(x0 - half, y0 - 9, half * 2, 18, 5); g.fill(); g.fillStyle = c; g.fillText(v, x0, y0); };
-      put(name, `600 ${this.tall ? 13 : 14}px Inter, system-ui, sans-serif`, y, lit ? ink : ink2); if (sub) put(sub, `500 13px Inter, system-ui, sans-serif`, y + 17, lit ? (light ? rgba(col.map((v) => v * .8), 1) : rgba(col.map((v) => v + (255 - v) * .35), 1)) : ink2); };
-    for (const a of this.shown) { const k = 'a:' + a.id; if (!this.to[k]) continue; const [x, y] = pos(k), l = ease(this.lean[k] || 0), s = (this.tall ? 17 : Math.min(20, this.gap * .215)) * (1 + .1 * l), col = tintOf[a.id], n = calls[a.id] || 0; g.globalAlpha = .62 + .38 * l;
-      if (l > .02) { const h = g.createRadialGradient(x, y, s, x, y, s * 2.5); h.addColorStop(0, rgba(col, .4 * l)); h.addColorStop(1, rgba(col, 0)); g.fillStyle = h; g.beginPath(); g.arc(x, y, s * 2.5, 0, 7); g.fill(); }
+    const label = (x, y, name, sub, lit, col) => { if (!lit) return; const max = this.tall ? W / 3 - 8 : Math.min(210, W * .24); g.textAlign = 'center'; g.textBaseline = 'middle'; const put = (s, font, y0, c) => { g.font = font; let v = s; while (v.length > 4 && g.measureText(v).width > max) v = v.slice(0, -2).trimEnd() + '…'; const half = g.measureText(v).width / 2 + 5, x0 = Math.max(half, Math.min(W - half, x)); g.fillStyle = light ? 'rgba(240,243,253,.82)' : 'rgba(8,11,28,.72)'; g.beginPath(); g.roundRect(x0 - half, y0 - 9, half * 2, 18, 5); g.fill(); g.fillStyle = c; g.fillText(v, x0, y0); };
+      put(name, `600 ${this.tall ? 13 : 16}px Inter, system-ui, sans-serif`, y, lit ? ink : ink2); if (sub) put(sub, `500 ${this.tall ? 13 : 14}px Inter, system-ui, sans-serif`, y + 19, lit ? (light ? rgba(col.map((v) => v * .8), 1) : rgba(col.map((v) => v + (255 - v) * .35), 1)) : ink2); };
+    for (const a of this.shown) { const k = 'a:' + a.id; if (!this.to[k]) continue; const [x, y] = pos(k), l = ease(this.lean[k] || 0), s = (this.tall ? 17 : Math.min(26, this.gap * .215)) * (.62 + .38 * l), col = tintOf[a.id], n = calls[a.id] || 0; g.globalAlpha = .45 + .55 * l;
+      if (l > .02) { const h = g.createRadialGradient(x, y, s, x, y, s * 2); h.addColorStop(0, rgba(col, .22 * l)); h.addColorStop(1, rgba(col, 0)); g.fillStyle = h; g.beginPath(); g.arc(x, y, s * 2, 0, 7); g.fill(); }
       const pic = logoPicture(a.id, light); g.save(); g.beginPath(); g.roundRect(x - s, y - s, s * 2, s * 2, s * .46); g.fillStyle = light ? '#fff' : '#0E1226'; g.fill(); g.save(); g.clip(); if (pic) { const z = pic.bare ? s * .74 : s; g.drawImage(pic, x - z, y - z, z * 2, z * 2); } g.restore(); g.strokeStyle = rgba(col, .5 + .5 * l); g.lineWidth = 1.6 + 1.2 * l; if (!pic) g.setLineDash([3, 3]); g.stroke(); g.restore();
       if (n > 1) { g.globalAlpha = 1; g.fillStyle = light ? rgba(col, 1) : '#fff'; g.beginPath(); g.arc(x + s, y - s, 10, 0, 7); g.fill(); g.fillStyle = light ? '#fff' : '#0B0E1C'; g.font = '600 13px Inter, system-ui, sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(String(n), x + s, y - s + .5); }
-      const mine = n && [...this.flights.values()].filter((f) => f.c.app === a.id && !f.end); label(x, y + s + 14, a.name, mine && mine.length ? jobOf(mine[mine.length - 1].c) : '', l > .4, col); g.globalAlpha = 1; }
-    for (const m of this.seats) { const k = 'm:' + m.key; if (!this.to[k]) continue; const [x, y] = pos(k), l = ease(this.lean[k] || 0), s = (this.tall ? 18 : Math.min(22, this.gap * .225)) * (1 + .12 * l), jobs = work[m.key] || [], col = (jobs.length && tintOf[jobs[jobs.length - 1].c.app]) || [124, 147, 255]; g.globalAlpha = .62 + .38 * l;
-      if (l > .02) { const h = g.createRadialGradient(x, y, s, x, y, s * 2.7); h.addColorStop(0, rgba(col, .5 * l)); h.addColorStop(1, rgba(col, 0)); g.fillStyle = h; g.beginPath(); g.arc(x, y, s * 2.7, 0, 7); g.fill(); g.strokeStyle = rgba(col, .9 * l); g.lineWidth = 2; for (let q = 0; q < 3; q++) { g.beginPath(); g.arc(x, y, s + 7, T * 2.4 + q * 2.094, T * 2.4 + q * 2.094 + 1.25); g.stroke(); } }
+      label(x, y + s + 16, a.name, '', l > .4, col); g.globalAlpha = 1; }
+    for (const m of this.seats) { const k = 'm:' + m.key; if (!this.to[k]) continue; const [x, y] = pos(k), l = ease(this.lean[k] || 0), s = (this.tall ? 18 : Math.min(29, this.gap * .225)) * (.6 + .4 * l), jobs = work[m.key] || [], col = (jobs.length && tintOf[jobs[jobs.length - 1].c.app]) || [124, 147, 255]; g.globalAlpha = .45 + .55 * l;
+      if (l > .02) { const h = g.createRadialGradient(x, y, s, x, y, s * 1.8); h.addColorStop(0, rgba(col, .28 * l)); h.addColorStop(1, rgba(col, 0)); g.fillStyle = h; g.beginPath(); g.arc(x, y, s * 1.8, 0, 7); g.fill(); g.strokeStyle = rgba(col, .9 * l); g.lineWidth = 2; for (let q = 0; q < 3; q++) { g.beginPath(); g.arc(x, y, s + 7, T * 2.4 + q * 2.094, T * 2.4 + q * 2.094 + 1.25); g.stroke(); } }
       g.fillStyle = '#fff'; g.beginPath(); g.arc(x, y, s, 0, 7); g.fill(); g.strokeStyle = rgba(l > .3 ? col : [124, 147, 255], .45 + .55 * l); g.lineWidth = 1.8 + l; g.stroke(); const pic = markPicture(m.model), z = s * .6; if (pic) g.drawImage(pic, x - z, y - z, z * 2, z * 2);
-      label(x, y + s + 16, m.name, m.via, l > .4, l > .4 ? col : [124, 147, 255]); g.globalAlpha = 1; }
+      label(x, y + s + 18, m.name, jobs.length > 1 ? count(jobs.length, 'job') : jobs.length ? jobOf(jobs[0].c) : '', l > .4, l > .4 ? col : [124, 147, 255]); g.globalAlpha = 1; }
   }
 
   /* ---------- the lists beside it. Text only, never markup ---------- */
@@ -140,21 +137,19 @@ class Live {
   words() {
     const { el, snap: s, light } = this; if (!s) return; const now = s.now, recent = s.done.filter((c) => now - c.at <= WINDOW);
     const with_ = (c) => { const m = make('span', 'mono cut lm'); m.append(styled('i', 'lg ai', markCss(makerOf(c.model))), c.model ? shortModel(c.model) : 'Choosing a model'); return m; };
-    /* happening now: a row stays put while its call runs */
-    const live = new Set(s.active.map((c) => c.id)); for (const [id, r] of this.rows) if (!live.has(id)) { r.row.remove(); this.rows.delete(id); }
+    /* each job is one row: what it is and how long it has taken, then who asked and which model is on it */
+    const entry = (c, right) => { const row = make('div', 'ljob'), top = make('div', 'ltop'), low = make('div', 'llow'), m = with_(c); top.append(make('b', 'cut', jobOf(c)), right); low.append(styled('i', 'lg', logoCss(c.app, light)), make('span', 'mid', nameOf(c.app)), m); row.append(top, low); return row; };
+    const live = new Set(s.active.map((c) => c.id)); for (const [id, x] of this.rows) if (!live.has(id)) { x.row.remove(); this.rows.delete(id); }
     for (const c of [...s.active].sort((a, b) => a.since - b.since).slice(0, LIVE_ROWS)) { const sign = seatOf(c) + '|' + (c.tried || []).length, had = this.rows.get(c.id); if (had && had.sign === sign) { had.c = c; continue; }
-      const row = make('div', 'lcall'), top = make('div', 'ltop'), low = make('div', 'llow'), t = make('span', 'mono lt'), name = make('span', 'lname cut'); name.append(make('b', '', nameOf(c.app)), make('span', 'mid', jobOf(c))); top.append(styled('i', 'lg', logoCss(c.app, light)), name, t); low.append(with_(c), make('span', 'dim', c.model ? viaOf(c) : '')); row.append(top, low);
-      const was = (c.tried || []).slice(-1)[0]; if (was) row.append(make('p', 'amber', `Took over from ${shortModel(was.model)}: ${ended(was.outcome)}`));
-      const tint = (this.apps.find((a) => a.id === c.app) || {}).tint || '#7C93FF'; row.style.setProperty('--c', tint); if (had) had.row.replaceWith(row); else el.now.append(row); this.rows.set(c.id, { row, t, c, sign }); }
-    el.now.classList.toggle('none', !s.active.length); this.timers();
-    const lastOne = s.done[0]; el.say.textContent = s.active.length > LIVE_ROWS ? `and ${num(s.active.length - LIVE_ROWS)} more` : s.active.length ? '' : lastOne ? `No calls right now. The last was ${nameOf(lastOne.app)}, at ${clock(lastOne.at)}.` : 'No calls right now. The next one shows here as it starts.';
+      const t = make('span', 'mono lt'), row = entry(c, t), was = (c.tried || []).slice(-1)[0]; if (was) row.append(make('p', 'amber', `Took over from ${shortModel(was.model)}: ${ended(was.outcome)}`));
+      if (had) had.row.replaceWith(row); else el.now.append(row); this.rows.set(c.id, { row, t, c, sign }); }
+    this.timers(); const last = s.done[0], extra = s.active.length - LIVE_ROWS;
+    el.say.textContent = extra > 0 ? `and ${num(extra)} more` : s.active.length ? '' : last ? `Nothing right now. The last job was at ${clock(last.at)}.` : 'Nothing right now. The next job shows here as it starts.';
     /* just finished */
-    el.done.replaceChildren(...s.done.slice(0, 12).map((c) => { const row = make('div', 'row' + (now - c.at < 2 ? ' fresh' : '')), end = make('span', 'fw end'); end.append(make('span', 'mono', secs(c.latency_ms)), make('span', c.ok || c.error === 'stopped' ? 'dim' : 'amber', c.ok ? (c.cost_usd == null ? 'Cost unknown' : small(c.cost_usd)) : c.error === 'stopped' ? 'Stopped' : ended(c.error).replace(/^./, (x) => x.toUpperCase()))); const mid = make('span', 'fw'), dim = make('span', 'dim cut'); dim.append(styled('i', 'lg ai', markCss(makerOf(c.model))), shortModel(c.model || 'No model')); mid.append(make('b', 'cut', nameOf(c.app)), dim); row.append(make('span', c.ok ? 'sq' : c.error === 'stopped' ? 'sq o' : 'sq w'), styled('i', 'lg', logoCss(c.app, light) + ';width:22px;height:22px'), mid, end); return row; }));
-    if (!s.done.length) el.done.append(make('p', 'mid', 'No calls in the last 5 minutes.'));
-    /* the last five minutes */
-    const good = recent.filter((c) => c.ok), times = good.map((c) => c.latency_ms).sort((a, b) => a - b), cost = recent.reduce((p, c) => p + (c.cost_usd || 0), 0), put = (k, v) => { const e = this.root.querySelector(`[data-live=${k}]`); if (e) e.textContent = v; };
-    put('calls', num(recent.length)); put('typical', times.length ? secs(times[times.length >> 1]) : '–'); put('spend', cost ? small(cost) : '$0'); put('failed', num(recent.filter((c) => !c.ok && c.error !== 'stopped').length)); put('fallback', num(recent.filter((c) => c.fallback).length)); put('models', num(new Set(recent.map(seatOf).filter(Boolean)).size));
-    const by = new Map(); for (const c of recent) if (c.model) { const k = seatOf(c), x = by.get(k) || { c, n: 0 }; x.n++; by.set(k, x); } const top = [...by.values()].sort((a, b) => b.n - a.n).slice(0, 5), most = top.length ? top[0].n : 1;
-    el.models.replaceChildren(...top.map(({ c, n }) => { const d = make('div', 'lbar1'), line = make('div', 'llow'), bar = make('div', 'meter'); line.append(with_(c), make('span', 'mono', num(n))); bar.append(styled('i', '', `width:${(n / most * 100).toFixed(1)}%;background:var(--grad)`)); d.append(line, bar); return d; })); if (!top.length) el.models.append(make('p', 'mid', 'None in the last 5 minutes.'));
+    el.done.replaceChildren(...s.done.slice(0, 12).map((c) => entry(c, c.ok ? make('span', 'mono mid', secs(c.latency_ms)) : make('span', c.error === 'stopped' ? 'dim' : 'amber', c.error === 'stopped' ? 'Stopped' : ended(c.error).replace(/^./, (x) => x.toUpperCase())))));
+    if (!s.done.length) el.done.append(make('p', 'mid', 'Nothing in the last 5 minutes.'));
+    /* the busiest models of the last five minutes */
+    const by = new Map(); for (const c of recent) if (c.model) { const k = seatOf(c), x = by.get(k) || { c, n: 0 }; x.n++; by.set(k, x); } const top = [...by.values()].sort((a, b) => b.n - a.n).slice(0, 3);
+    el.models.replaceChildren(...top.map(({ c, n }) => { const d = make('div', 'lbusy'); d.append(with_(c), make('span', 'mono mid', count(n, 'job'))); return d; })); if (!top.length) el.models.append(make('p', 'mid', 'None in the last 5 minutes.'));
   }
 }

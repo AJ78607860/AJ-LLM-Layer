@@ -42,8 +42,8 @@
 
   <header class="top">
     <div class="brand"><button type="button" class="home1" aria-label="Ledgers Lab LLM, go to the home screen" data-click="goHome"><span class="logo"><img class="onD" src="/dashboard/ledgerslab-light.svg" alt="Ledgers Lab" width="152" height="26"><img class="onL" src="/dashboard/ledgerslab-ink.svg" alt="Ledgers Lab" width="152" height="26"><i class="lcore" aria-hidden="true"></i></span><strong data-s="font:600 20px Inter,sans-serif; letter-spacing:-.01em">LLM</strong></button></div>
-    <div class="seg" role="group" aria-label="Figures for"><template data-each="periods" data-as="x"><button type="button" class="{{x.cls}}" aria-pressed="{{x.on}}" data-click="x.pick">{{x.name}}</button></template></div>
-    <div class="status"><span class="live"></span><span>{{status.text}}</span><span class="{{status.moreCls}}">{{status.more}}</span></div>
+    <template data-if="notLive"><div class="seg" role="group" aria-label="Figures for"><template data-each="periods" data-as="x"><button type="button" class="{{x.cls}}" aria-pressed="{{x.on}}" data-click="x.pick">{{x.name}}</button></template></div>
+    <div class="status"><span class="live"></span><span>{{status.text}}</span><span class="{{status.moreCls}}">{{status.more}}</span></div></template>
     <div class="right">
       <span class="mono dim wide upd" data-s="font-size:14px; white-space:nowrap">{{updated}}</span>
       <button type="button" class="quiet" data-click="signOut">Sign out</button>
@@ -222,32 +222,17 @@
   </template>
 
   <template data-if="is.live">
-  <main class="stage livep" data-ref="live-page">
-    <div class="col L">
-      <section class="panel" data-s="--c:#5B93FF">
-        <header class="ph"><span class="ic" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#0B0E1C" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 14a8 8 0 1 1 16 0M12 14l4-5"/></svg></span><h2>Last 5 minutes</h2></header>
-        <div class="kpis"><div><span class="mono" data-live="calls">–</span><span class="mid">calls</span></div><div><span class="mono" data-live="typical">–</span><span class="mid">typical answer</span></div><div><span class="mono" data-live="spend">–</span><span class="mid">spent</span></div><div><span class="mono" data-live="models">–</span><span class="mid">models used</span></div><div><span class="mono" data-live="fallback">–</span><span class="mid">by a fallback</span></div><div><span class="mono" data-live="failed">–</span><span class="mid">failed</span></div></div>
-      </section>
-      <section class="panel" data-s="--c:#DA77F2">
-        <header class="ph"><span class="ic" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#0B0E1C" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v4M12 17v4M3 12h4M17 12h4M6 6l2.5 2.5M15.5 15.5L18 18M6 18l2.5-2.5M15.5 8.5L18 6"/></svg></span><h2>Busiest models</h2><span class="dim" data-s="font-size:14px">calls, 5 minutes</span></header>
-        <div class="lbars" data-ref="live-models"></div>
-      </section>
-    </div>
-    <div class="col C">
-      <canvas class="arena" data-ref="live" role="img" aria-label="Platforms on the left, AI models on the right and the LLM Layer between them. Light runs along a line for each call being answered. The same calls are listed under Happening now."></canvas>
-      <p class="dim key"><span>Platforms on one side, models on the other. Each mark round the centre is a second of the last minute: green for answers, amber for a failure.</span></p>
-    </div>
-    <div class="col R">
-      <section class="panel" data-s="--c:#3ECF8E">
-        <header class="ph"><span class="ic" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#0B0E1C" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M13 3L5 14h6l-1 7 8-11h-6z"/></svg></span><h2>Happening now</h2><span class="live" aria-hidden="true"></span></header>
-        <div class="lnow" data-ref="live-now"></div>
-        <p class="mid" data-ref="live-say" data-s="font-size:15px">Connecting.</p>
-      </section>
-      <section class="panel ldone" data-s="--c:#38C6F0">
-        <header class="ph"><span class="ic" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#0B0E1C" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01"/></svg></span><h2>Just finished</h2><button type="button" class="link" data-click="record.openAll">Every call</button></header>
-        <div class="feed" data-ref="live-done"></div>
-      </section>
-    </div>
+  <main class="livep" data-ref="live-page">
+    <section class="panel lside" data-s="--c:#7C93FF">
+      <h2>Happening now</h2>
+      <div data-ref="live-now"></div>
+      <p class="mid" data-ref="live-say">Connecting.</p>
+      <header class="ph"><h2>Just finished</h2><button type="button" class="link" data-click="record.openAll">Every call</button></header>
+      <div class="lfill" data-ref="live-done"></div>
+      <h2>Busiest models</h2>
+      <div data-ref="live-models"></div>
+    </section>
+    <canvas class="arena" data-ref="live" role="img" aria-label="Platforms on the left, AI models on the right and the LLM Layer between them. Light runs along a line for each job being done. The same jobs are listed under Happening now."></canvas>
   </main>
   </template>
 
