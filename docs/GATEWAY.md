@@ -255,6 +255,7 @@ takes over mid-answer. An invalid request or bad key gets the usual JSON error b
 
 `GET /dashboard` opens a page for the owner. `/login` opens the same page, and `/` leads there, on whichever domain the service answers. It asks for `AJ_LLM_ADMIN_KEY`, keeps it in the tab's memory only (a reload forgets it) and shows:
 
+- **Live:** the jobs being done now, which platform asked and which model is answering, what just finished and the busiest models of the last five minutes. It is read from the memory of the process that answers, every second while the page is open, so a gateway run as several processes shows one process's calls at a time. Calls that don't go through the Layer aren't on it, nor are the brain's own checks.
 - **Platforms:** calls, spend, tokens, errors, p50 and p95 latency, quality, cost per right answer and models used, for each app.
 - **Models:** which are used most and which cost most.
 - **Brain:** how many calls were chosen on evidence, were trying an untested model, or were forced; one real decision explained; the leaderboard per task family; and what changed as grades came in.
@@ -289,6 +290,7 @@ GET /v1/admin/usage/overview?period=week        everything the dashboard shows (
 GET /v1/admin/usage/daily?days=397&app=calibre  daily totals per app and model
 GET /v1/admin/usage/market?status=picked          every model on the market, OpenRouter first, and who sells it
 GET /v1/admin/usage/calls?limit=100&app=calibre one row per call, last 30 days
+GET /v1/admin/usage/live                         the calls being answered now, and the last five minutes
 GET /v1/admin/usage/news                         what the News page shows, as last read
 ```
 

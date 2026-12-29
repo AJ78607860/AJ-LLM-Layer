@@ -1,9 +1,9 @@
 /* The Live page: the calls being answered this moment. The platforms stand on one side, the AI models on the other and
    the LLM Layer beats between them. A call runs from its platform to the Layer and on to a model; the model moves in and
    fires at the Layer until it has its answer, which then runs back to the platform.
-   `Live` only needs snapshots: { now, active: [call], done: [call] }, newest first. It works out what has changed. */
+   `Live` only needs snapshots: { now, active: [call], done: [call], busiest: [{ provider, model, calls }] }, done newest first. It works out what has changed. */
 'use strict';
-const LIVE_MODELS = 5, LIVE_PLATFORMS = 5, LIVE_ROWS = 5, WINDOW = 300;      /* most shown on each side, and in the list; seconds that "last 5 minutes" covers */
+const LIVE_MODELS = 5, LIVE_PLATFORMS = 5, LIVE_ROWS = 5;      /* most shown on each side, and in the list */
 const make = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
 const styled = (tag, cls, css) => { const e = make(tag, cls); e.style.cssText = css; return e; };
 const seatOf = (c) => c.model ? c.provider + '|' + c.model : '';
@@ -35,12 +35,14 @@ class Live {
     for (const c of snap.active) { const f = this.flights.get(c.id), key = seatOf(c);
       if (!f) this.flights.set(c.id, { c, key, born: first ? t - 2 : t, sent: first ? t - 2 : t + .45, end: 0 });
       else { if (f.key && key !== f.key) { this.cuts.push({ key: f.key, app: c.app, at: t }); f.sent = t + .35; } f.c = c; f.key = key; } }
-    for (const [id, f] of this.flights) if (!f.end && !here.has(id)) { const c = ended.get(id); if (c) this.finish(f, c, t); else f.end = t; }
+    for (const [id, f] of this.flights) if (!f.end && !here.has(id)) { const c = ended.get(id); if (c) this.finish(f, c, t); else { f.end = t; f.stopped = true; } }
     /* a call so quick that no snapshot caught it in progress still gets its run across the screen */
     if (!first) for (const c of snap.done) if (!this.flights.has(c.id) && !(this.known || new Set()).has(c.id) && snap.now - c.at < 5) { const f = { c, key: seatOf(c), born: t, sent: t + .45, end: 0 }; this.flights.set(c.id, f); this.finish(f, c, t + .9); }
     this.known = new Set(snap.done.map((c) => c.id));
     if (this.root) { this.seat(); this.words(); }
   }
+  /* the gateway didn't answer: say so, and let nothing look as if it's still moving on */
+  miss() { this.lost = true; if (this.root) this.el.say.textContent = 'Can’t reach the gateway. Trying again.'; }
   finish(f, c, at) { f.c = c; f.end = at; f.ok = c.ok; f.stopped = c.error === 'stopped'; f.key = seatOf(c) || f.key; }
 
   /* ---------- who stands where. A model keeps its place while it's shown, so nothing jumps about ---------- */
@@ -97,7 +99,7 @@ class Live {
       const am = bend(a, [CX, CY], .1), age = now - f.born, sent = now - f.sent, over = f.end ? now - f.end : -1, fade = over > 0 ? 1 - ease(over / .9) : 1, wide = lane < 2;
       if (wide) { g.strokeStyle = rgba(col, .38 * ease(age / .5) * fade); g.lineWidth = 1.5; g.beginPath(); g.moveTo(...a); g.quadraticCurveTo(...am, CX, CY); g.stroke(); }
       if (!quiet) comet(a, am, [CX, CY], age / .5, col, 4.2);
-      if (!seated) { if (f.end && !quiet) comet([CX, CY], am, a, (over - .1) / .6, f.ok ? GOOD : WARN, 4.6); continue; }
+      if (!seated) { if (f.end && !quiet) comet([CX, CY], am, a, (over - .1) / .6, f.ok ? GOOD : f.stopped ? [140, 150, 180] : WARN, 4.6); continue; }
       const p = pos(mk), pm = bend(p, [CX, CY], -.09);
       if (sent > 0 || quiet) { const s = quiet ? 1 : ease(sent / .4);
         if (wide) { const gr = g.createLinearGradient(...p, CX, CY); gr.addColorStop(0, rgba(col, .95 * s * fade)); gr.addColorStop(1, rgba(col, .25 * s * fade)); g.beginPath(); g.moveTo(...p); g.quadraticCurveTo(...pm, CX, CY); g.stroke(); g.strokeStyle = gr; g.lineWidth = 2; g.stroke(); }
@@ -133,9 +135,9 @@ class Live {
 
   /* ---------- the lists beside it. Text only, never markup ---------- */
   time() { return Date.now() / 1000 + this.skew; }
-  timers() { const now = this.time(); for (const { t, c } of this.rows.values()) t.textContent = Math.max(0, now - c.since).toFixed(1) + ' s'; }
+  timers() { if (this.lost) return; const now = this.time(); for (const { t, c } of this.rows.values()) t.textContent = Math.max(0, now - c.since).toFixed(1) + ' s'; }
   words() {
-    const { el, snap: s, light } = this; if (!s) return; const now = s.now, recent = s.done.filter((c) => now - c.at <= WINDOW);
+    const { el, snap: s, light } = this; if (!s) return;
     const with_ = (c) => { const m = make('span', 'mono cut lm'); m.append(styled('i', 'lg ai', markCss(makerOf(c.model))), c.model ? shortModel(c.model) : 'Choosing a model'); return m; };
     /* each job is one row: what it is and how long it has taken, then who asked and which model is on it */
     const entry = (c, right) => { const row = make('div', 'ljob'), top = make('div', 'ltop'), low = make('div', 'llow'), m = with_(c); top.append(make('b', 'cut', jobOf(c)), right); low.append(styled('i', 'lg', logoCss(c.app, light)), make('span', 'mid', nameOf(c.app)), m); row.append(top, low); return row; };
@@ -149,7 +151,6 @@ class Live {
     el.done.replaceChildren(...s.done.slice(0, 12).map((c) => entry(c, c.ok ? make('span', 'mono mid', secs(c.latency_ms)) : make('span', c.error === 'stopped' ? 'dim' : 'amber', c.error === 'stopped' ? 'Stopped' : ended(c.error).replace(/^./, (x) => x.toUpperCase())))));
     if (!s.done.length) el.done.append(make('p', 'mid', 'Nothing in the last 5 minutes.'));
     /* the busiest models of the last five minutes */
-    const by = new Map(); for (const c of recent) if (c.model) { const k = seatOf(c), x = by.get(k) || { c, n: 0 }; x.n++; by.set(k, x); } const top = [...by.values()].sort((a, b) => b.n - a.n).slice(0, 3);
-    el.models.replaceChildren(...top.map(({ c, n }) => { const d = make('div', 'lbusy'); d.append(with_(c), make('span', 'mono mid', count(n, 'job'))); return d; })); if (!top.length) el.models.append(make('p', 'mid', 'None in the last 5 minutes.'));
+    el.models.replaceChildren(...s.busiest.map((m) => { const d = make('div', 'lbusy'); d.append(with_(m), make('span', 'mono mid', count(m.calls, 'job'))); return d; })); if (!s.busiest.length) el.models.append(make('p', 'mid', 'None in the last 5 minutes.'));
   }
 }

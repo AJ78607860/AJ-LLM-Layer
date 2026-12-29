@@ -154,7 +154,7 @@ function setShelf(some) { shelfFor = { ...shelfFor, ...some }; clearTimeout(typi
 let liveTimer = 0;
 async function loadLive() {
   clearTimeout(liveTimer); if (!data || place().view !== 'live') return;
-  if (!document.hidden) try { const r = await read('live'); if (r.ok) { const snap = await r.json(); if (!data) return; live.update(snap); } } catch { /* the next second tries again */ }
+  if (!document.hidden) try { const r = await read('live'); if (r.ok) { const snap = await r.json(); if (!data) return; live.update(snap); } else live.miss(); } catch { live.miss(); }
   if (data && place().view === 'live') { clearTimeout(liveTimer); liveTimer = setTimeout(loadLive, 1000); }
 }
 

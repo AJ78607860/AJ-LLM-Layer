@@ -24,7 +24,7 @@ from .test_router import Fake
 
 WEB = resources.files("aj_llm_layer.gateway").joinpath("web")
 READS = ("/v1/admin/usage/overview", "/v1/admin/usage/daily", "/v1/admin/usage/calls",
-         "/v1/admin/usage/news")
+         "/v1/admin/usage/live", "/v1/admin/usage/news")
 APP_KEY = KEYS.split(",")[0].split(":")[1]
 
 
