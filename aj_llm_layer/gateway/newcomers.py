@@ -52,7 +52,7 @@ def shelved(catalog: Catalog, listed: dict, now: float, disabled: set[str] = fro
     joined = [CatalogModel(id=i.model, provider=SELLER, tier=tier, input=i.input, output=i.output,
                            cached=i.input if i.cached is None else i.cached, context_limit=i.context,
                            output_limit=i.most_output or min(OUTPUT, i.context), joined=True,
-                           private_host=i.private_host is True) for i, tier in good[:MOST]]
+                           private_host=i.private_host is True, open=i.open) for i, tier in good[:MOST]]
     if {m.id: m for m in joined} == before:
         return catalog, []
     after = {m.id for m in joined}

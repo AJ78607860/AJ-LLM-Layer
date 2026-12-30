@@ -57,7 +57,7 @@
       "note": "Peak price; off-peak is half."
     },
     {
-      "id": "deepseek-v4-pro", "provider": "deepseek", "tier": "standard",
+      "id": "deepseek-v4-pro", "provider": "deepseek", "tier": "standard", "open": true,
       "input": 1.32, "cached": 0.044, "output": 3.96,
       "context_limit": 1000000, "output_limit": 64000,
       "price_source": "https://api-docs.deepseek.com/quick_start/pricing", "price_checked": "2026-12-28", "price_verified": true,
@@ -83,19 +83,19 @@
       "price_source": "aj_llm_layer/gateway/market.json", "price_checked": "2026-12-28", "price_verified": false
     },
     {
-      "id": "kimi-k3.1-pro", "provider": "moonshot", "tier": "smart",
+      "id": "kimi-k3.1-pro", "provider": "moonshot", "tier": "smart", "open": true,
       "input": 2.00, "cached": 2, "output": 10.00,
       "context_limit": 1048576, "output_limit": 64000,
       "price_source": "aj_llm_layer/gateway/market.json", "price_checked": "2026-12-28", "price_verified": false
     },
     {
-      "id": "glm-5.3-flash", "provider": "zai", "tier": "fast",
+      "id": "glm-5.3-flash", "provider": "zai", "tier": "fast", "open": true,
       "input": 0.15, "cached": 0.15, "output": 0.50,
       "context_limit": 1000000, "output_limit": 64000,
       "price_source": "aj_llm_layer/gateway/market.json", "price_checked": "2026-12-28", "price_verified": false
     },
     {
-      "id": "glm-5.4", "provider": "zai", "tier": "smart",
+      "id": "glm-5.4", "provider": "zai", "tier": "smart", "open": true,
       "input": 1.40, "cached": 1.4, "output": 4.40,
       "context_limit": 1000000, "output_limit": 64000,
       "price_source": "aj_llm_layer/gateway/market.json", "price_checked": "2026-12-28", "price_verified": false
@@ -131,13 +131,13 @@
       "price_source": "aj_llm_layer/gateway/market.json", "price_checked": "2026-12-28", "price_verified": false
     },
     {
-      "id": "MiniMax-M3.1-Flash", "provider": "minimax", "tier": "fast",
+      "id": "MiniMax-M3.1-Flash", "provider": "minimax", "tier": "fast", "open": true,
       "input": 0.15, "cached": 0.15, "output": 0.60,
       "context_limit": 1000000, "output_limit": 64000,
       "price_source": "aj_llm_layer/gateway/market.json", "price_checked": "2026-12-28", "price_verified": false
     },
     {
-      "id": "MiniMax-M3", "provider": "minimax", "tier": "standard",
+      "id": "MiniMax-M3", "provider": "minimax", "tier": "standard", "open": true,
       "input": 0.30, "cached": 0.3, "output": 1.20,
       "long_context": {"above_input_tokens": 512000, "input": 0.60, "output": 2.40},
       "context_limit": 1000000, "output_limit": 64000,
@@ -150,31 +150,31 @@
       "price_source": "https://openrouter.ai/api/v1/models", "price_checked": "2026-12-28", "price_verified": true
     },
     {
-      "id": "tencent/hy4-flash", "provider": "openrouter", "tier": "fast",
+      "id": "tencent/hy4-flash", "provider": "openrouter", "tier": "fast", "open": true,
       "input": 0.035, "cached": 0.0015, "output": 0.1405,
       "context_limit": 1048576, "output_limit": 64000,
       "price_source": "https://openrouter.ai/api/v1/models", "price_checked": "2026-12-28", "price_verified": true
     },
     {
-      "id": "nvidia/nemotron-3.5-lightning", "provider": "openrouter", "tier": "fast",
+      "id": "nvidia/nemotron-3.5-lightning", "provider": "openrouter", "tier": "fast", "open": true,
       "input": 0.05, "cached": 0.01, "output": 0.16,
       "context_limit": 262144, "output_limit": 64000,
       "price_source": "https://openrouter.ai/api/v1/models", "price_checked": "2026-12-28", "price_verified": true
     },
     {
-      "id": "xiaomi/mimo-v2.6-flash", "provider": "openrouter", "tier": "fast",
+      "id": "xiaomi/mimo-v2.6-flash", "provider": "openrouter", "tier": "fast", "open": true,
       "input": 0.14, "cached": 0.0028, "output": 0.28,
       "context_limit": 1048576, "output_limit": 64000,
       "price_source": "https://openrouter.ai/api/v1/models", "price_checked": "2026-12-28", "price_verified": true
     },
     {
-      "id": "mistralai/mistral-small-2603", "provider": "openrouter", "tier": "fast",
+      "id": "mistralai/mistral-small-2603", "provider": "openrouter", "tier": "fast", "open": true,
       "input": 0.15, "cached": 0.015, "output": 0.6,
       "context_limit": 262144, "output_limit": 64000,
       "price_source": "https://openrouter.ai/api/v1/models", "price_checked": "2026-12-28", "price_verified": true
     },
     {
-      "id": "minimax/minimax-m3.1-flash", "provider": "openrouter", "tier": "fast",
+      "id": "minimax/minimax-m3.1-flash", "provider": "openrouter", "tier": "fast", "open": true,
       "input": 0.15, "cached": 0.015, "output": 0.6,
       "context_limit": 1048576, "output_limit": 64000,
       "price_source": "https://openrouter.ai/api/v1/models", "price_checked": "2026-12-28", "price_verified": true
@@ -192,37 +192,37 @@
       "price_source": "https://openrouter.ai/api/v1/models", "price_checked": "2026-12-28", "price_verified": true
     },
     {
-      "id": "nvidia/nemotron-3-ultra-550b-a55b", "provider": "openrouter", "tier": "standard",
+      "id": "nvidia/nemotron-3-ultra-550b-a55b", "provider": "openrouter", "tier": "standard", "open": true,
       "input": 0.3, "cached": 0.06, "output": 1.2,
       "context_limit": 262144, "output_limit": 64000,
       "price_source": "https://openrouter.ai/api/v1/models", "price_checked": "2026-12-28", "price_verified": true
     },
     {
-      "id": "cohere/command-a-plus", "provider": "openrouter", "tier": "standard",
+      "id": "cohere/command-a-plus", "provider": "openrouter", "tier": "standard", "open": true,
       "input": 0.3, "cached": 0.15, "output": 1.5,
       "context_limit": 192000, "output_limit": 64000,
       "price_source": "https://openrouter.ai/api/v1/models", "price_checked": "2026-12-28", "price_verified": true
     },
     {
-      "id": "minimax/minimax-m3", "provider": "openrouter", "tier": "standard",
+      "id": "minimax/minimax-m3", "provider": "openrouter", "tier": "standard", "open": true,
       "input": 0.3, "cached": 0.06, "output": 1.2,
       "context_limit": 1048576, "output_limit": 64000,
       "price_source": "https://openrouter.ai/api/v1/models", "price_checked": "2026-12-28", "price_verified": true
     },
     {
-      "id": "tencent/hy4", "provider": "openrouter", "tier": "standard",
+      "id": "tencent/hy4", "provider": "openrouter", "tier": "standard", "open": true,
       "input": 0.417, "cached": 0.021, "output": 1.2505,
       "context_limit": 1048576, "output_limit": 64000,
       "price_source": "https://openrouter.ai/api/v1/models", "price_checked": "2026-12-28", "price_verified": true
     },
     {
-      "id": "xiaomi/mimo-v2.6-pro", "provider": "openrouter", "tier": "standard",
+      "id": "xiaomi/mimo-v2.6-pro", "provider": "openrouter", "tier": "standard", "open": true,
       "input": 0.435, "cached": 0.0036, "output": 0.87,
       "context_limit": 1048576, "output_limit": 64000,
       "price_source": "https://openrouter.ai/api/v1/models", "price_checked": "2026-12-28", "price_verified": true
     },
     {
-      "id": "stepfun/step-5", "provider": "openrouter", "tier": "standard",
+      "id": "stepfun/step-5", "provider": "openrouter", "tier": "standard", "open": true,
       "input": 1.0, "cached": 0.1, "output": 2.7,
       "context_limit": 1048576, "output_limit": 64000,
       "price_source": "https://openrouter.ai/api/v1/models", "price_checked": "2026-12-28", "price_verified": true
@@ -240,7 +240,7 @@
       "price_source": "https://openrouter.ai/api/v1/models", "price_checked": "2026-12-28", "price_verified": true
     },
     {
-      "id": "mistralai/mistral-large-4-0", "provider": "openrouter", "tier": "smart",
+      "id": "mistralai/mistral-large-4-0", "provider": "openrouter", "tier": "smart", "open": true,
       "input": 0.7, "cached": 0.07, "output": 2.1,
       "context_limit": 1048576, "output_limit": 64000,
       "price_source": "https://openrouter.ai/api/v1/models", "price_checked": "2026-12-28", "price_verified": true

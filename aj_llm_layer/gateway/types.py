@@ -16,7 +16,8 @@ DataClass = Literal["personal", "non_personal", "code"]
 # How hard the model thinks before it answers. None: the provider's default. Providers map it to their own
 # control (Anthropic output_config.effort with adaptive thinking; OpenAI reasoning_effort).
 # Which models may answer. "private": only companies rated private. "all": every company the app's own rule allows.
-ModelPool = Literal["private", "all"]
+# "open": of those the app's rule allows, only models whose weights are published.
+ModelPool = Literal["private", "all", "open"]
 Effort = Literal["low", "medium", "high", "xhigh", "max"]
 
 MAX_TOOLS = 64
@@ -115,8 +116,14 @@ class CompletionRequest(_Strict):
     tools: tuple[ToolDef, ...] = Field(default=(), max_length=MAX_TOOLS)
     tool_choice: Literal["auto", "none"] = "auto"
     effort: Effort | None = None
-    # The user's choice, passed on by the app. None: the app's own rule (AJ_LLM_APP_MODELS), which "all" can't widen.
+    # The user's choice, passed on by the app. None: the app's own rule (AJ_LLM_APP_MODELS), which no choice can widen.
     model_pool: ModelPool | None = None
+    # Set by the gateway when the choice is "open", because it then settles `model_pool` to the app's "all" or "private".
+    open_only: bool = False
+
+    @property
+    def wants_open(self) -> bool:
+        return self.open_only or self.model_pool == "open"
 
     @model_validator(mode="after")
     def _pinned_model(self):

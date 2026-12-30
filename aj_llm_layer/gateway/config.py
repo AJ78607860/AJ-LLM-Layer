@@ -56,6 +56,7 @@ PRIVATE_RATINGS = frozenset({"private", "routed"})
 AUTO_PROVIDERS = ("openai", "anthropic")
 ONLY_WHEN_NAMED = "only_when_named"
 NOT_PRIVATE = "not_private"
+NOT_OPEN = "not_open"          # the call asked for published weights, and this model has none we know of
 # Which models an app may use: "private" (only companies rated private), "all", or "compare" (all, taking turns
 # until each model has enough calls to judge). An app not listed is on "private". Owner's choices, 28 Dec 2026.
 APP_RULES = ("private", "all", "compare")

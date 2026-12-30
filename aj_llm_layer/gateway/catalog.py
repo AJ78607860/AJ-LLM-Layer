@@ -36,6 +36,7 @@ class CatalogModel:
     price_checked: str = ""
     joined: bool = False         # added by the daily read of a gateway's list (newcomers.py), not from catalog.json
     private_host: bool = True    # False: no host that keeps nothing sells it, so only a non-personal call on all models may use it
+    open: bool = False           # its weights are published. An alias such as `-latest` stays False: what it points to can change
 
     def cost(self, input_tokens: int, output_tokens: int, cached_tokens: int = 0) -> float:
         inp, cac, out = self.input, self.cached, self.output
@@ -81,7 +82,7 @@ def _parse(data: dict, disabled: set[str]) -> Catalog:
             long_cached=float(long.get("cached", long.get("input"))) if long else None,
             long_output=float(long["output"]) if long else None,
             price_verified=bool(raw.get("price_verified", False)),
-            price_checked=str(raw.get("price_checked", ""))))
+            price_checked=str(raw.get("price_checked", "")), open=raw.get("open") is True))
     if len({m.id for m in models}) != len(models):
         raise ValueError("duplicate model id in catalog")
     return Catalog(version=str(data.get("version", "unversioned")), models=tuple(models))

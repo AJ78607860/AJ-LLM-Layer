@@ -39,7 +39,7 @@ from ..routing.engine import route
 from ..routing.policies import Policy
 from ..routing.tasks import FAMILIES
 from .catalog import TIER_RANK, Catalog, CatalogModel
-from .config import NOT_PRIVATE, ONLY_WHEN_NAMED, ProviderConfig
+from .config import NOT_OPEN, NOT_PRIVATE, ONLY_WHEN_NAMED, ProviderConfig
 from .evidence import EvidenceLedger
 from .health import ProviderHealth
 from .types import Attempt, CompletionRequest
@@ -115,6 +115,8 @@ class Selector:
             return refused
         if not m.private_host and not (request.model_pool == "all" and request.data_class == "non_personal"):
             return NOT_PRIVATE
+        if request.wants_open and not m.open:
+            return NOT_OPEN
         if m.provider not in self.available:
             return "no_api_key"
         blocked = self.health.blocked(m.provider)
@@ -141,7 +143,7 @@ class Selector:
             if TIER_RANK[m.tier] < TIER_RANK[request.tier]:
                 continue
             reason = self._gate(m, request, input_tokens)
-            if reason == ONLY_WHEN_NAMED or (reason == NOT_PRIVATE and wanted is None):
+            if reason == ONLY_WHEN_NAMED or (reason in (NOT_PRIVATE, NOT_OPEN) and wanted is None):
                 continue                  # not on offer for this request, so not worth reporting as skipped
             if reason:
                 skipped.append(Attempt(provider=m.provider, model=m.id, outcome=f"skipped:{reason}"))
