@@ -430,7 +430,7 @@
             <thead><tr><th scope="col">Company</th><th scope="col">Balance left</th><th scope="col">Limit</th><th scope="col">Spent this month</th><th scope="col">Through the Layer</th></tr></thead>
             <tbody><template data-each="balances" data-as="x"><tr><th scope="row"><span class="withlg"><i class="lg" data-s="{{x.lg}}"></i>{{x.name}}</span></th><template data-each="x.cells" data-as="c"><td data-l="{{c.l}}"><span class="cell"><span class="{{c.cls}}" data-s="color:{{c.ink}}">{{c.v}}</span><span class="dim">{{c.sub}}</span></span></td></template></tr></template></tbody>
           </table></div>
-          <p class="dim" data-s="font-size:14px; padding-top:4px">Balance, limit and spend are the company’s own figures. “Through the Layer” is what we counted here this month, so it leaves out calls that go to a company directly. Amber means nothing is left, or under a tenth of the limit.</p>
+          <p class="dim" data-s="font-size:14px; padding-top:4px">Balance, limit and spend are the company’s own figures. “Through the Layer” is what we counted here this month, so it leaves out calls that go to a company directly. Amber means the balance has run out, or under a tenth of the limit is left where the company says how much that is.</p>
           <template data-if="balanceKeys.some"><p class="mid" data-s="font-size:14px; overflow-wrap:anywhere">{{balanceKeys.text}}</p></template>
         </section>
         <div class="two">

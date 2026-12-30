@@ -34,6 +34,8 @@ log = logging.getLogger("aj.llm_layer.gateway.balances")
 KEEP = 40 * DAY
 FIGURES = ("balance", "limit", "spend")
 OPENROUTER, OPENAI, ANTHROPIC = "https://openrouter.ai/api/v1", "https://api.openai.com/v1", "https://api.anthropic.com/v1"
+OLD = 1800                # seconds after which a figure nobody has refreshed is shown with its time
+EVERY = {"daily": "day", "day": "day", "weekly": "week", "week": "week", "monthly": "month", "month": "month"}
 MOST_PROJECTS = 20       # OpenAI projects searched for our key
 
 
@@ -73,15 +75,20 @@ def usd(value, **more) -> dict:
     return {"amount": amount(value), "currency": "USD", **more}
 
 
+def every(period) -> str:
+    """How often a limit starts again: "day", "week", "month", or "" for never. Anything else is an error, not a guess."""
+    return "" if period is None else EVERY[period]
+
+
 # -- one reader for each question. Each returns the figures it found -------------------------------------------------------
 def _openrouter_key(ask: Ask, base: str, key: str) -> dict:
     d = ask(f"{base}/key")["data"]
     out = {"spend": usd(d["usage_monthly"], of="key")}
     budget = d.get("effective_budget") or {}
     if d["limit"] is not None:
-        out["limit"] = usd(d["limit"], left=amount(d["limit_remaining"]), every=d.get("limit_reset"), of="key")
+        out["limit"] = usd(d["limit"], left=amount(d["limit_remaining"]), every=every(d.get("limit_reset")), of="key")
     elif budget.get("limit_usd") is not None:       # none on the key itself, but one set above it holds it back
-        out["limit"] = usd(budget["limit_usd"], left=amount(budget["remaining_usd"]), every=budget.get("reset_interval"), of="account")
+        out["limit"] = usd(budget["limit_usd"], left=amount(budget["remaining_usd"]), every=every(budget.get("reset_interval")), of="account")
     else:
         out["limit"] = {"none": True}
     return out
@@ -109,15 +116,19 @@ def _openai_costs(ask: Ask, base: str, key: str) -> dict:
 def _openai_limit(ask: Ask, base: str, key: str) -> dict:
     """The monthly limit on our own key if it has one, otherwise the whole account's."""
     def cents(limit: dict, of: str) -> dict:
-        return {"limit": usd(amount(limit["threshold_amount"]) / 100, every=limit.get("interval"), of=of)}
-    found = []
-    for project in ask(f"{OPENAI}/organization/projects", limit=MOST_PROJECTS)["data"]:
+        return {"limit": usd(amount(limit["threshold_amount"]) / 100, every=every(limit.get("interval")), of=of)}
+    projects = ask(f"{OPENAI}/organization/projects", limit=MOST_PROJECTS)
+    found, more = [], bool(projects.get("has_more"))
+    for project in projects["data"]:
         if not re.fullmatch(r"[\w-]+", project["id"]):
             continue
-        keys = ask(f"{OPENAI}/organization/projects/{project['id']}/api_keys", limit=100)["data"]
-        found += [k for k in keys if _same_key(k.get("redacted_value"), key)]
+        keys = ask(f"{OPENAI}/organization/projects/{project['id']}/api_keys", limit=100)
+        more = more or bool(keys.get("has_more"))
+        found += [k for k in keys["data"] if _same_key(k.get("redacted_value"), key)]
     if len(found) == 1 and found[0].get("spend_limit"):
         return cents(found[0]["spend_limit"], "key")
+    if more and not found:                           # our key may have a tighter limit that wasn't seen
+        raise ValueError("too many keys")
     limit = ask(f"{OPENAI}/organization/spend_limit", missing_ok=True)
     return cents(limit, "account") if limit.get("threshold_amount") is not None else {"limit": {"none": True}}
 
@@ -153,7 +164,7 @@ def _moonshot(ask: Ask, base: str, key: str) -> dict:
 def _portkey(ask: Ask, base: str, key: str) -> dict:
     form = "%Y-%m-%dT%H:%M:%SZ"
     d = ask(f"{base}/analytics/graphs/cost", time_of_generation_min=ask.month.strftime(form), time_of_generation_max=ask.now.strftime(form))
-    return {"spend": usd(amount(d["summary"]["total"]) / 100, of="account")}
+    return {"spend": usd(amount(d["summary"]["total"]) / 100, of="seen")}
 
 
 def _bearer(key: str) -> dict[str, str]:
@@ -235,5 +246,6 @@ def accounts(gateway) -> dict[str, dict[str, dict]]:
         old_month = name == "spend" and "at" in found and datetime.fromtimestamp(found["at"], timezone.utc).strftime("%Y-%m") != month
         if "at" not in found or old_month:               # last month's spend says nothing about this month's
             return {"state": found["error"] or "waiting"}
-        return {**found, "state": "none" if found.get("none") else "known"}
+        old = gateway.wall() - found["at"] > OLD
+        return {**found, "error": found["error"] or ("failed" if old else ""), "state": "none" if found.get("none") else "known"}
     return {p.name: {name: figure(p.name, name) for name in FIGURES} for p in gateway.config.providers if p.api_key}

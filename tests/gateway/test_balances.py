@@ -70,7 +70,7 @@ def test_every_company_gives_what_it_shares(setup):
     got = {c: {n: short(f) for n, f in row.items()} for c, row in balances.accounts(gw).items()}
     no = {"state": "not_shared"}
     assert got["openrouter"] == {"balance": {"state": "known", "amount": pytest.approx(212.4)},
-                                 "limit": {"state": "known", "amount": 500, "left": 38.25, "every": "monthly", "of": "key"},
+                                 "limit": {"state": "known", "amount": 500, "left": 38.25, "every": "month", "of": "key"},
                                  "spend": {"state": "known", "amount": 461.75, "of": "key"}}
     assert got["openai"] == {"balance": no, "limit": {"state": "known", "amount": 400, "every": "month", "of": "key"},
                              "spend": {"state": "known", "amount": 3.5, "of": "account"}}
@@ -150,8 +150,31 @@ def test_limits_that_are_not_on_the_key(setup):
     sites.answers["api.openai.com/v1/organization/spend_limit"] = 404
     balances.refresh(gw, client)
     got = balances.accounts(gw)
-    assert short(got["openrouter"]["limit"]) == {"state": "known", "amount": 50, "left": 5, "every": "weekly", "of": "account"}
+    assert short(got["openrouter"]["limit"]) == {"state": "known", "amount": 50, "left": 5, "every": "week", "of": "account"}
     assert got["openai"]["limit"]["state"] == "none"
+
+
+def test_a_figure_nobody_refreshes_is_marked_old(setup):
+    gw, _, client, clock = setup()
+    balances.refresh(gw, client)
+    assert balances.accounts(gw)["openrouter"]["balance"]["error"] == ""
+    clock[0] += 3600
+    assert balances.accounts(gw)["openrouter"]["balance"]["error"] == "failed"
+
+
+@pytest.mark.parametrize("period", [float("nan"), "\ud800", {}, "fortnightly"])
+def test_an_unknown_period_is_not_kept(setup, period):
+    gw, sites, client, _ = setup()
+    d = sites.answers["openrouter.ai/api/v1/key"]["data"]
+    with pytest.raises((KeyError, TypeError)):
+        balances._openrouter_key(lambda url: {"data": {**d, "limit_reset": period}}, "", "")
+
+
+def test_a_key_that_may_be_on_an_unread_page_never_gets_the_accounts_limit(setup):
+    gw, sites, client, _ = setup()
+    sites.answers["api.openai.com/v1/organization/projects/proj_1/api_keys"] = {"data": [], "has_more": True}
+    balances.refresh(gw, client)
+    assert balances.accounts(gw)["openai"]["limit"] == {"state": "failed"}
 
 
 @pytest.mark.parametrize("redacted, same", [("sk-proj-****wxyz", True), ("sk-...wxyz", True), ("sk-proj-****wxya", False), ("sk-proj-****", False), ("", False), (None, False)])

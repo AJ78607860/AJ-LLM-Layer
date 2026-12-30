@@ -238,13 +238,13 @@ function viewModel(d, ui) {
   /* what each company says about our account. A figure it doesn't give says why, and is never shown as zero */
   const cash = (f, v = f.amount) => (v < 0 ? '−' : '') + (f.currency === 'USD' ? money(Math.abs(v)) : f.currency + ' ' + money(Math.abs(v)).replace('$', ''));
   const NOT = { not_shared: 'Not available', needs_key: 'Needs a key', refused: 'Key refused', failed: 'Couldn’t read', waiting: 'Not read yet', none: 'None found' };
-  const EVERY = { monthly: 'a month', month: 'a month', weekly: 'a week', week: 'a week', daily: 'a day', day: 'a day' };
+  const EVERY = { month: 'a month', week: 'a week', day: 'a day' };
   const fact = (l, f, about) => { const known = f.state === 'known', low = known && (f.left != null ? f.left <= f.amount * .1 : l === 'Balance left' && f.amount <= 0);
     return { l, v: known ? cash(f) : NOT[f.state], cls: known ? 'mono' : 'dim', ink: low ? 'var(--warn)' : known ? 'inherit' : 'var(--ink3)', sub: known ? [about(f), f.error && 'not refreshed since ' + when(f.at).replace('Today ', '')].filter(Boolean).join(', ') : '' }; };
-  const whose = (f) => f.of === 'key' ? 'this key' : 'whole account';
+  const whose = (f) => ({ key: 'this key', seen: 'all this key can see' })[f.of] || 'whole account';
   const balances = d.providers.filter((x) => x.account).sort((x, y) => y.spend_month - x.spend_month || (x.id < y.id ? -1 : 1)).map((x) => ({ name: provider(x.id), lg: markCss(x.id), cells: [
     fact('Balance left', x.account.balance, (f) => (f.also || []).map((b) => 'and ' + cash(b)).join(' ')),
-    fact('Limit', x.account.limit, (f) => [f.left != null && cash(f, f.left) + ' left', whose(f) + ', ' + (EVERY[f.every] || (f.every ? plain(f.every).toLowerCase() : 'in total'))].filter(Boolean).join(', ')),
+    fact('Limit', x.account.limit, (f) => [f.left != null && cash(f, f.left) + ' left', whose(f) + ', ' + (EVERY[f.every] || 'in total')].filter(Boolean).join(', ')),
     fact('Spent this month', x.account.spend, whose), { l: 'Through the Layer', v: spent(x.spend_month), cls: 'mono', ink: 'inherit', sub: '' }] }));
   const wanting = [...new Set(d.providers.flatMap((x) => Object.values(x.account || {})).filter((f) => f.state === 'needs_key').map((f) => f.key))];
   const balanceKeys = { some: wanting.length > 0, text: `To fill in “Needs a key”, add ${wanting.join(', ')} to the gateway’s settings. They only read these figures and are never used for a call.` };
