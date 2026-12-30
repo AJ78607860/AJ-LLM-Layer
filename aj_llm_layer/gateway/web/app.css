@@ -108,7 +108,7 @@ body{margin:0}
 .cols>div{flex:1;min-width:0}
 @container (max-width:1500px){.shares>div,.aj .shares button{grid-template-columns:minmax(0,1fr) 50px 68px;column-gap:4px}.home .splitP .shares .dim{letter-spacing:-.02em}}
 @container (max-width:1260px){.upd{display:none}.aj .dock button{padding:0 13px}}
-.bal .cell{display:inline-flex;flex-direction:column;align-items:flex-end;gap:2px}.bal .cell .dim+.dim,.bal .cell .mono+.dim{font-size:13px}.bal .cell :empty{display:none}
+.bal .cell{display:inline-flex;max-width:210px;white-space:normal;flex-direction:column;align-items:flex-end;gap:2px}.bal .cell .dim+.dim,.bal .cell .mono+.dim{font-size:13px}.bal .cell :empty{display:none}
 .t .says{text-align:left;white-space:normal;min-width:230px}
 @container (max-width:900px){
 .t.stack .says{grid-column:1/-1;min-width:0}.sub .ph>.dim{flex:0 1 50%;text-align:right}

@@ -310,7 +310,7 @@ With a `period`, the calls endpoint returns only the calls in it, and how many m
 | Portkey | not shared | not shared | yes, if the key may read analytics |
 | Every other company | not read | not read | not read: only what the Layer counted |
 
-The three extra keys can manage an account, so give each the least it needs: read-only where the company offers it. The Layer only reads with them, sends each to its own company alone, and never uses them for a call. If a company fails to answer, its last figures stay, with their time.
+The three extra keys can manage an account, so give each the least it needs. OpenRouter's can be limited to Billing, read only ([create it here](https://openrouter.ai/settings/management-keys)). [OpenAI's](https://platform.openai.com/settings/organization/admin-keys) and [Anthropic's](https://platform.claude.com/keys/admin-keys) are full admin keys, and Anthropic's needs an organisation, not an individual account. The Layer only reads with them, sends each to its own company alone, and never uses them for a call. If a company fails to answer, its last figures stay, with their time.
 
 **What is recorded** (`usage.py`): app, provider, model, task family, tier, tokens in and out, cost, latency, how the call ended, why that model was chosen, and the grade once there is one. Each call's row also keeps the app's short `purpose` label and where the call came from: the `X-AJ-Source` header, the client program and the address. Never a prompt, an answer or a key.
 
