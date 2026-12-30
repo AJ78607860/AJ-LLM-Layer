@@ -142,8 +142,19 @@ def demo_gateway(*, calm: bool = False, now: float = NOW, extra: dict | None = N
         gateway.usage.checked(name, "a-model", "", 640)
     gateway.usage.note_prices([])
     fill_news(gateway)
+    fill_balances(gateway, now)
     store.describe = lambda: {"kind": "redis", "ok": True}   # as it looks once a Redis is set
     return gateway
+
+
+def fill_balances(gateway, now: float) -> None:
+    def put(key, **figure):
+        return Put("balances:now", key, json.dumps({"at": int(now - 120), "error": "", "currency": "USD", **figure}), DAY)
+    gateway.usage.store.apply([], [
+        put("openrouter:balance", amount=212.4), put("openrouter:limit", amount=500.0, left=38.25, every="month", of="key"),
+        put("openrouter:spend", amount=461.75, of="key"), put("openai:limit", amount=400.0, every="month", of="key"),
+        put("openai:spend", amount=301.18, of="account"), put("deepseek:balance", amount=18.02, also=[{"amount": 40.0, "currency": "CNY"}]),
+        put("moonshot:balance", amount=-1.5, error="failed")])
 
 
 def demo_env(*, calm: bool = False) -> dict[str, str]:

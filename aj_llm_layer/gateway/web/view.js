@@ -235,6 +235,20 @@ function viewModel(d, ui) {
   const allDown = (list) => { const by = {}; for (const n of list) (by[down(n.why)[1]] = by[down(n.why)[1]] || []).push(provider(n.provider));
     return { company: true, lg: HIDE, t: `${cap1(inWords(list.length))} AI companies aren’t working`, d: Object.entries(by).map(([why, names]) => `${names.length > 1 ? names.slice(0, -1).join(', ') + ' and ' + names[names.length - 1] : names[0]}: ${why}.`).join(' ') + ' Other companies answer instead.', a: 'Open companies', go: go.companies }; };
 
+  /* what each company says about our account. A figure it doesn't give says why, and is never shown as zero */
+  const cash = (f, v = f.amount) => (v < 0 ? '−' : '') + (f.currency === 'USD' ? money(Math.abs(v)) : f.currency + ' ' + money(Math.abs(v)).replace('$', ''));
+  const NOT = { not_shared: 'Not available', needs_key: 'Needs a key', refused: 'Key refused', failed: 'Couldn’t read', waiting: 'Not read yet', none: 'None found' };
+  const EVERY = { month: 'a month', week: 'a week', day: 'a day' };
+  const fact = (l, f, about) => { const known = f.state === 'known', low = known && (f.left != null ? f.left <= f.amount * .1 : l === 'Balance left' && f.amount <= 0);
+    return { l, v: known ? cash(f) : NOT[f.state], cls: known ? 'mono' : 'dim', ink: low ? 'var(--warn)' : known ? 'inherit' : 'var(--ink3)', sub: known ? [about(f), f.error && 'not refreshed since ' + when(f.at).replace('Today ', '')].filter(Boolean).join(', ') : '' }; };
+  const whose = (f) => ({ key: 'this key', seen: 'all this key can see' })[f.of] || 'whole account';
+  const balances = d.providers.filter((x) => x.account).sort((x, y) => y.spend_month - x.spend_month || (x.id < y.id ? -1 : 1)).map((x) => ({ name: provider(x.id), lg: markCss(x.id), cells: [
+    fact('Balance left', x.account.balance, (f) => (f.also || []).map((b) => 'and ' + cash(b)).join(' ')),
+    fact('Limit', x.account.limit, (f) => [f.left != null && cash(f, f.left) + ' left', whose(f) + ', ' + (EVERY[f.every] || 'in total')].filter(Boolean).join(', ')),
+    fact('Spent this month', x.account.spend, whose), { l: 'Through the Layer', v: spent(x.spend_month), cls: 'mono', ink: 'inherit', sub: '' }] }));
+  const wanting = [...new Set(d.providers.flatMap((x) => Object.values(x.account || {})).filter((f) => f.state === 'needs_key').map((f) => f.key))];
+  const balanceKeys = { some: wanting.length > 0, text: `To fill in “Needs a key”, add ${wanting.join(', ')} to the gateway’s settings. They only read these figures and are never used for a call.` };
+
   /* the full list on the Models page: what can be called now, and what only needs a key */
   const M = ui.shelf, sells = M && M.sellers ? Object.entries(M.sellers) : [], SF = ui.shelfFor, sold = (keep) => sells.filter(([, s]) => keep(s)).reduce((n, [, s]) => n + s.models, 0);
   const stateOf = Object.fromEntries(d.providers.map((x) => [x.id, x])), perM = (v) => v == null ? 'Unknown' : v === 0 ? 'Free' : '$' + v.toLocaleString('en-GB', { minimumFractionDigits: 2, maximumFractionDigits: v < .1 ? 3 : 2 });
@@ -272,7 +286,7 @@ function viewModel(d, ui) {
     brain: ['The brain', 'Which model gives right answers for each kind of task, and what a right answer costs.', [[num(graded), 'graded answers'], [pc(d.settings.explore_rate), 'of calls try an untested model']]],
     efficiency: ['Savings', 'Where a cheaper model gives the same quality. This page only suggests: nothing here changes routing.', [[whole(d.findings.reduce((s, f) => s + f.saving, 0)), 'could have been saved this month'], [String(findings.length), findings.length === 1 ? 'finding with enough evidence' : 'findings with enough evidence']]],
     keys: ['Keys', 'Who can call the gateway, and who tried and couldn’t.', [[num(K.active), K.active === 1 ? 'active key' : 'active keys'], [num(K.skipped.length), K.skipped.length === 1 ? 'skipped entry' : 'skipped entries'], [num(K.failed_sign_ins), 'failed sign-ins, 7 days']]],
-    budgets: ['Budgets', 'Spend against every budget and limit you’ve set. The upright line is today.', [[whole(T.spend_month), 'spent this month'], [whole(full), `expected by ${d.month.days} ${month}`]]] };
+    budgets: ['Budgets', 'What each AI company says is left, and spend against every budget and limit you’ve set. The upright line is today.', [[whole(T.spend_month), 'spent this month'], [whole(full), `expected by ${d.month.days} ${month}`]]] };
   /* the news page. ui.news is null until it arrives */
   const N0 = ui.news, news = !N0 ? { waiting: !ui.newsFailed, failed: !!ui.newsFailed, ready: false } : (() => {
     const u = ui.newsUi, day = (iso) => { const [y, m, dd] = iso.split('-').map(Number); return dd + ' ' + MONTHS[m - 1].slice(0, 3) + (y > new Date(now * 1000).getUTCFullYear() ? ' ' + y : ''); };
@@ -314,7 +328,7 @@ function viewModel(d, ui) {
     goHome: go.platforms,
     nav: [['platforms', 'Platforms'], ['live', 'Live'], ['models', 'Models'], ['choose', 'Brain'], ['efficiency', 'Savings'], ['keys', 'Keys'], ['budgets', 'Budgets'], ['news', 'News']].map(([v, name]) => { const on = v === view || (v === 'platforms' && (is.platform || is.compare || is.calls)) || (v === 'choose' && is.brain) || (v === 'models' && is.companies); return { name, on, count: v === 'news' && !on && ui.unreadNow ? String(ui.unreadNow) : '', cls: on ? 'on' : '', go: go[v] }; }),
     totals: [...headline(T.calls, T.spend, T.spend_month).map(([v, l]) => ({ v, l })), { v: T.calls ? pct(T.failed / T.calls) : '–', l: 'errors' }],
-    topBudgets: budgeted.slice(0, 3).map((x) => bud(nameOf(x.id), x.spend_month, x.budget, x.id)), budgetNote: budgeted.length ? `The line marks today, ${d.month.day} of ${d.month.days} days.` : 'No platform budgets are set yet.', budgetPanel: 'panel' + (apps.some(over) || alerts.length ? ' warm' : ''),
+    balances, balanceKeys, topBudgets: budgeted.slice(0, 3).map((x) => bud(nameOf(x.id), x.spend_month, x.budget, x.id)), budgetNote: budgeted.length ? `The line marks today, ${d.month.day} of ${d.month.days} days.` : 'No platform budgets are set yet.', budgetPanel: 'panel' + (apps.some(over) || alerts.length ? ' warm' : ''),
     appBudgets: apps.filter((x) => x.spend_month || x.budget).map((x) => bud(nameOf(x.id), x.spend_month, x.budget, x.id)), provBudgets: d.providers.filter((x) => x.key_configured).sort((x, y) => y.spend_month - x.spend_month).map((x) => bud(provider(x.id), x.spend_month, x.limit, '', x.id)), noProv: !d.providers.some((x) => x.key_configured),
     needPanel: 'panel' + (calm ? ' ok' : ' warm'), need: { title: calm ? 'All quiet' : 'Needs a look', count: N ? String(N) : '', items: needs }, calmText: `Every platform is answering and inside budget.${asked && works === asked ? ' Every AI company is working.' : ''} No badly formed keys.`,
     keys: { active: num(K.active), never: num(K.never_called), skipped: num(K.skipped.length), skipSq: K.skipped.length ? 'sq w' : 'sq o', skipCls: K.skipped.length ? 'amber' : '', failed: num(K.failed_sign_ins), unmatched: num(K.unmatched.count),

@@ -40,6 +40,13 @@ services:
         sync: false
       - key: AJ_LLM_APP_BUDGETS
         sync: false
+      # Optional, for the dashboard's balances: they only read the account's figures and never take a call.
+      - key: OPENROUTER_MANAGEMENT_KEY
+        sync: false
+      - key: OPENAI_ADMIN_KEY
+        sync: false
+      - key: ANTHROPIC_ADMIN_KEY
+        sync: false
       - key: AJ_LLM_OPENAI_MODEL_STANDARD
         sync: false
       - key: AJ_LLM_PERSONAL_DATA_PROVIDERS
