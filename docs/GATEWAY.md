@@ -114,7 +114,8 @@ The Layer can call 47 companies: the makers (OpenAI, Anthropic, Google, DeepSeek
 
 Built in: `quadrahelm`, `quadrahelm_qa` and `qa` (its code review) compare, `aj_assistant` uses all. Caliber (`calibre`) is on private like every other app. App names are those in `AJ_LLM_GATEWAY_KEYS`.
 
-- **A user's choice.** A call can send `"model_pool": "private"` or `"all"` (on `/v1/responses`, the header `X-AJ-Model-Pool`). It can narrow the app's rule, never widen it: "all" from Caliber still means private. The reply's `understanding.model_pool` says what was used.
+- **A user's choice.** A call can send `"model_pool": "private"`, `"all"` or `"open"` (on `/v1/responses`, the header `X-AJ-Model-Pool`). It can narrow the app's rule, never widen it: "all" from Caliber still means private. The reply's `understanding.model_pool` says what was used.
+- **Open source only.** `"open"` keeps to models whose weights are published, among those the app's rule and the data approvals allow. It never falls back to a closed model: with no open one available the call fails as `not_configured`, or with the reason the open ones are resting. What counts as open is `"open": true` in `catalog.json` and `is_open_weight` in OpenRouter's own list. Anything else counts as closed, including aliases such as `mistral-large-latest`, because what they point to can change. An app on the private rule gets open models only from private companies, and only those it may already reach.
 - **Data approvals still apply on top.** Personal data goes only to `AJ_LLM_PERSONAL_DATA_PROVIDERS` and private code only to `AJ_LLM_CODE_PROVIDERS`, whatever the rule. A call that doesn't state its `data_class` counts as personal, so an app comparing models must send `"data_class": "non_personal"` where that is true.
 - **New companies don't take over existing traffic.** For an app on private models the Layer picks from OpenAI and Anthropic by itself. Others are used when a call names them, or once they are added to `AJ_LLM_AUTO_PROVIDERS`.
 - **Comparing costs turns, not time.** Each untested model in the tier gets `AJ_LLM_MIN_SAMPLES` turns per kind of task, then normal ranking resumes. Speed, failures and cost are measured by themselves. Whether an answer was right needs `POST /v1/feedback`.
@@ -199,7 +200,7 @@ llm.feedback(reply.call_id, correct=True)   # when the app knows the answer was 
 POST /v1/complete      {"messages":[...], "system":"...", "task_family":"writing", "tier":"fast",
                         "data_class":"personal", "max_tokens":1024, "json_mode":false,
                         "strategy": optional, "providers": optional narrowing, "model": optional pin,
-                        "model_pool": optional "private" or "all"}
+                        "model_pool": optional "private", "all" or "open"}
   → 200 {"text","provider","model","selection","call_id","usage","cost_usd","latency_ms",
          "fallback_used","attempts"}
   → 503 {"error":"quota","attempts":[...]}   (also 400/422/429/502/504 by failure kind)

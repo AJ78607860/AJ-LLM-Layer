@@ -30,7 +30,7 @@ from typing import Callable, Iterator
 import httpx
 
 from .catalog import Catalog, load_catalog
-from .config import CORE_PROVIDERS, ONLY_WHEN_NAMED, GatewayConfig, ProviderConfig, load_config
+from .config import CORE_PROVIDERS, NOT_OPEN, ONLY_WHEN_NAMED, GatewayConfig, ProviderConfig, load_config
 from .errors import FALLBACK_KINDS, RETRY_KINDS, ErrorKind, GatewayError, ProviderError
 from .evidence import EvidenceLedger
 from .health import MemoryStore, ProviderHealth, build_store
@@ -124,7 +124,7 @@ class Gateway:
                     app: str = "unknown") -> tuple[list[Candidate], list[Attempt], dict]:
         if request.model is not None:
             name = request.providers[0].lower()
-            reason = self._provider_gate(name, request)
+            reason = self._provider_gate(name, request) or self._closed(name, request.model, request)
             if reason:
                 return [], [Attempt(provider=name, model=request.model, outcome=f"skipped:{reason}")], {}
             return [Candidate(name, request.model, "pinned")], [], {}
@@ -144,6 +144,9 @@ class Gateway:
             return "no_api_key"
         return self.health.blocked(name)
 
+    def _closed(self, name: str, model: str, request: CompletionRequest) -> str | None:
+        return NOT_OPEN if request.wants_open and not self.market.is_open(name, model) else None
+
     def _ordered(self, request: CompletionRequest):
         order = [p.name for p in self.config.providers]
         if request.providers:
@@ -153,7 +156,7 @@ class Gateway:
         for name in order:
             model = (self._configs[name].models.get(request.tier)
                      or self.catalog.default_for(name, request.tier) or "")
-            reason = self._provider_gate(name, request) or (None if model else "no_model_for_tier")
+            reason = self._provider_gate(name, request) or (self._closed(name, model, request) if model else "no_model_for_tier")
             if reason == ONLY_WHEN_NAMED:
                 continue
             if reason:
@@ -165,10 +168,12 @@ class Gateway:
     # -- execution -----------------------------------------------------------
     def resolve(self, request: CompletionRequest, app: str = "unknown") -> tuple[CompletionRequest, dict]:
         """Fill in task_family / tier the app left as "auto" by reading the question, and settle which models may
-        answer: the app's own rule, narrowed to private if the call asks for that."""
+        answer: the app's own rule, narrowed to private or to open models if the call asks for that."""
+        wants_open = request.wants_open
         request, understanding = resolve(request)
         pool = self.config.pool(app, request.model_pool)
-        return request.model_copy(update={"model_pool": pool}), {**understanding, "model_pool": pool}
+        return request.model_copy(update={"model_pool": pool, "open_only": wants_open}), \
+            {**understanding, "model_pool": "open" if wants_open else pool}
 
     def complete(self, request: CompletionRequest, *, app: str = "unknown") -> CompletionResult:
         started = self._clock()

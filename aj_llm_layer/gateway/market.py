@@ -49,6 +49,7 @@ class Listing:
     score: float | None = None        # Artificial Analysis's intelligence index, where the list carries it
     released: float = 0.0             # when its seller first listed it (Unix time)
     private_host: bool | None = None  # a gateway's model: whether a host that keeps nothing sells it; None: not known
+    open: bool = False                # its weights are published; a list that doesn't say counts as no
 
     def cost(self, tokens_in: int, tokens_out: int) -> float | None:
         price_in, price_out = self.input, self.output
@@ -88,7 +89,8 @@ def _facts(row: dict) -> dict:
         return value if isinstance(value, (int, float)) and not isinstance(value, bool) and value > 0 else None
     return {"most_output": int(number("top_provider", "max_completion_tokens") or 0),
             "tools": "tools" in (row.get("supported_parameters") or ()),
-            "score": number("benchmarks", "artificial_analysis", "intelligence_index"), "released": number("created") or 0.0}
+            "score": number("benchmarks", "artificial_analysis", "intelligence_index"), "released": number("created") or 0.0,
+            "open": row.get("is_open_weight") is True}
 
 
 class Market:
@@ -163,6 +165,11 @@ class Market:
     def live(self, name: str) -> dict[str, Listing]:
         """A company's own list as last read; empty if it hasn't been."""
         return self._live.get(name, {})
+
+    def is_open(self, name: str, model: str) -> bool:
+        """Whether a model's weights are published, by the catalogue or the company's own list. Not known means no."""
+        listed = self.live(name).get(model)
+        return bool(listed and listed.open) or any(m.open for m in self.catalog.models if (m.provider, m.id) == (name, model))
 
     # -- reading -----------------------------------------------------------------------
     def listings(self, name: str) -> dict[str, Listing]:

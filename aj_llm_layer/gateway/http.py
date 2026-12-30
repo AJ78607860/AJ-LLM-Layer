@@ -249,7 +249,7 @@ async def responses(request: Request, app: str = Depends(caller),
                     x_aj_model_pool: str | None = Header(default=None)):
     """OpenAI-Responses-compatible: apps using the OpenAI SDK set base_url to the Layer and keep their code.
     The caller states its data class in `X-AJ-Data-Class` (missing = personal), and the user's
-    choice of models in `X-AJ-Model-Pool: private | all` (missing = the app's own rule)."""
+    choice of models in `X-AJ-Model-Pool: private | all | open` (missing = the app's own rule)."""
     from .responses import ResponsesError
     _note_origin(request)
     body = bytearray()
@@ -265,7 +265,7 @@ async def responses(request: Request, app: str = Depends(caller),
         return JSONResponse(status_code=400, content={"error": {
             "message": "body must be JSON", "type": "invalid_request_error", "code": "invalid_json"}})
     pool = (x_aj_model_pool or "").strip().lower() or None
-    if pool not in (None, "private", "all"):
+    if pool not in (None, "private", "all", "open"):
         pool = "private"       # a choice we can't read is taken as the careful one
     try:
         return await run_in_threadpool(get_responses().respond, payload, app=app,
