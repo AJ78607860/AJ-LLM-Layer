@@ -12,6 +12,7 @@ from datetime import datetime, timedelta, timezone
 from math import sqrt
 
 from .appkeys import SkippedEntry
+from .balances import accounts
 from .catalog import TIER_RANK
 from .types import CompletionRequest, Message, Usage
 from .brain_settings import BrainSettings
@@ -308,13 +309,14 @@ def _models(gateway, boards, total) -> list[dict]:
 def _providers(gateway, days, in_month, this) -> list[dict]:
     out, now, sells = [], gateway.wall(), {m.provider for m in gateway.catalog.models}
     checks, _ = gateway.usage.brain_facts()
+    account = accounts(gateway)
     for p in gateway.config.providers:
         h, key = gateway.health.status(p.name), bool(p.api_key) or p.name in gateway.selector.available
         row = _merge(v for (_, q, _), v in this.items() if q == p.name)
         out.append({"id": p.name, "key_configured": key,
                     "personal_data_approved": p.personal_data_approved, "code_approved": p.code_approved,
                     "spend_month": h["spend_this_month_usd"], "limit": gateway.config.spend_limits.get(p.name),
-                    "benched": h["benched"], "check": checks.get(p.name),
+                    "benched": h["benched"], "check": checks.get(p.name), "account": account.get(p.name),
                     **_state(key, p.name in sells, gateway.health.blocked(p.name), h["benched"], checks.get(p.name), now),
                     "calls": int(row.get("calls", 0)), "failed": int(row.get("failed", 0)), "spend": row.get("cost", 0.0),
                     "p50_ms": _latency(row, .5),

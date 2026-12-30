@@ -9,6 +9,7 @@ One background thread wakes every few minutes and does whatever is due:
 * **Practice**, a few questions at a time: ask the models the brain knows least about something it can mark itself
   (practice.py), and feed the result to the same ranking real grades feed. That closes the loop: ask, mark, rank,
   route, and ask again where it is still unsure.
+* **Balances**, every few minutes: what each company says we have left, our key's limit and the spend (balances.py). Free.
 * **News**, once an hour and last of all: read the AI companies' news and the public rankings (news.py). It is free.
 * **Alerts**, if `AJ_LLM_ALERT_URL` is set: budgets, limits, empty balances, refused keys, outages.
 
@@ -27,7 +28,7 @@ from typing import Callable
 
 import httpx
 
-from . import newcomers, news, practice, prices
+from . import balances, newcomers, news, practice, prices
 from .appkeys import parse_app_keys
 from .brain_settings import BrainSettings
 from .catalog import disabled_models
@@ -67,7 +68,7 @@ class Brain:
             self.round()
 
     def round(self) -> None:
-        for job in (self.gw.usage.flush_tools, self.prices, self.checks, self.practice, self.alerts, self.news):
+        for job in (self.gw.usage.flush_tools, self.prices, self.checks, self.practice, self.balances, self.alerts, self.news):
             self._try(job)
 
     @staticmethod
@@ -197,6 +198,10 @@ class Brain:
             learned.add(family)
         for family in learned:
             self.gw.learn(family)
+
+    def balances(self) -> None:
+        if self._claim("balances", int(self.gw.wall() // EVERY), HOUR):
+            balances.refresh(self.gw, self.client)
 
     # -- alerts ----------------------------------------------------------------------------
     def alerts(self) -> None:

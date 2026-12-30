@@ -152,6 +152,7 @@ One background thread (`brain.py`) wakes every 5 minutes. No call ever waits for
 | **Checks:** asks every connected company for one word, so an outage, an empty balance or a refused key is known early, and a topped-up company is back within the hour | hourly | paid |
 | **Self-tests:** asks the models it knows least about a question it can mark itself, then re-ranks | up to 5 every 5 minutes | paid |
 | **Alerts:** posts `{"text": ...}` to `AJ_LLM_ALERT_URL`: a budget or limit at 80% and 100%, no credit, a refused key, more errors than usual, an outage, history storage down. Each is sent once | as they happen | free |
+| **Balances:** asks each company for our balance, limit and spend, where it shares them (`balances.py`) | every 5 minutes | free |
 | **News:** reads the AI companies' news feeds, OpenRouter's public list and the public rankings for the dashboard's News page (`news.py`) | hourly | free |
 
 - **One cap covers everything paid:** `AJ_LLM_BRAIN_USD_PER_DAY`, default $0.50 (about $15 a month at most). `0` switches paid work off. The cost also counts towards each company's spend limit.
@@ -262,7 +263,7 @@ takes over mid-answer. An invalid request or bad key gets the usual JSON error b
 - **Savings:** where the same work would cost less at the same quality, with the evidence, and a plan.
 - **Keys:** active keys, skipped entries and why, last call, failed sign-ins.
 - **Tools and delay**, on each platform's page: tools sent, tools never used, and the delay the Layer adds.
-- **Budgets:** spend against app budgets and provider limits, and the day each passed 80% and 100%.
+- **Budgets:** each AI company's balance, limit and spend; spend against app budgets and provider limits, and the day each passed 80% and 100%.
 
 It is read-only. Nothing on it can change a key, a budget or routing.
 
@@ -297,6 +298,19 @@ GET /v1/admin/usage/news                         what the News page shows, as la
 With a `period`, the calls endpoint returns only the calls in it, and how many match and what they cost. Narrow them with `app`, `model`, `result` (`answered` or `failed`), `min_cost` and `q`, which searches the labels: task, purpose, model, source, program and address. "Download for Excel" on the calls page saves up to 10,000 matching calls.
 
 **AI companies** shows each company with a key and whether its last hourly check was answered. One that fails is listed under "needs a look" until a check succeeds, and its calls go to other allowed companies.
+
+**Balances, limits and spend by AI company** are on the Budgets page. They are the companies' own figures, read every five minutes, beside what the Layer itself counted. Companies share different things, and the page says which figure is missing and why. Checked in their documentation on 30 December 2026:
+
+| Company | Balance | Limit | Spend this month |
+|---|---|---|---|
+| OpenRouter | needs `OPENROUTER_MANAGEMENT_KEY` | the key's own, and what is left of it | this key's |
+| OpenAI | not shared | needs `OPENAI_ADMIN_KEY`: the key's own limit, or the account's | needs `OPENAI_ADMIN_KEY`: the whole account's |
+| Anthropic | not shared | not shared | needs `ANTHROPIC_ADMIN_KEY`: the whole account's, up to a day behind |
+| DeepSeek, Moonshot | yes | not shared | not shared |
+| Portkey | not shared | not shared | yes, if the key may read analytics |
+| Every other company | not read | not read | not read: only what the Layer counted |
+
+The three extra keys can manage an account, so give each the least it needs: read-only where the company offers it. The Layer only reads with them, sends each to its own company alone, and never uses them for a call. If a company fails to answer, its last figures stay, with their time.
 
 **What is recorded** (`usage.py`): app, provider, model, task family, tier, tokens in and out, cost, latency, how the call ended, why that model was chosen, and the grade once there is one. Each call's row also keeps the app's short `purpose` label and where the call came from: the `X-AJ-Source` header, the client program and the address. Never a prompt, an answer or a key.
 
@@ -350,6 +364,7 @@ AJ approved OpenAI, Anthropic and xAI for private source code on 27 December 202
 | `AJ_LLM_CODE_PROVIDERS` | Providers approved for private source code (`data_class: "code"`). Separate from personal data | same as `AJ_LLM_PERSONAL_DATA_PROVIDERS` |
 | `AJ_LLM_SPEND_LIMITS` | `{"openai":20,"anthropic":50}` USD per month | no limit |
 | `AJ_LLM_APP_BUDGETS` | `{"aj_assistant":320,"calibre":420}` USD per month for each app. Raises an alert on the dashboard; never blocks a call | no budgets |
+| `OPENROUTER_MANAGEMENT_KEY`, `OPENAI_ADMIN_KEY`, `ANTHROPIC_ADMIN_KEY` | Read the account's balance, limit and spend for the dashboard. Never used for a call | those figures say which key they need |
 | `AJ_LLM_CALL_LOG_DAYS` | Days each call's row is kept, 1 to 90 | 30 |
 | `AJ_LLM_KEY_NOTES` | JSON notes shown beside each key, such as `{"qa": "Code review on GitHub"}` | none |
 | `AJ_LLM_BRAIN_USD_PER_DAY` | Most the brain may spend a day on checks and self-tests. 0 switches them off | 0.50 |

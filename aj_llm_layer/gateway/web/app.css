@@ -108,6 +108,7 @@ body{margin:0}
 .cols>div{flex:1;min-width:0}
 @container (max-width:1500px){.shares>div,.aj .shares button{grid-template-columns:minmax(0,1fr) 50px 68px;column-gap:4px}.home .splitP .shares .dim{letter-spacing:-.02em}}
 @container (max-width:1260px){.upd{display:none}.aj .dock button{padding:0 13px}}
+.bal .cell{display:inline-flex;flex-direction:column;align-items:flex-end;gap:2px}.bal .cell .dim+.dim,.bal .cell .mono+.dim{font-size:13px}.bal .cell :empty{display:none}
 .t .says{text-align:left;white-space:normal;min-width:230px}
 @container (max-width:900px){
 .t.stack .says{grid-column:1/-1;min-width:0}.sub .ph>.dim{flex:0 1 50%;text-align:right}
@@ -128,6 +129,7 @@ body{margin:0}
 .steps,.three{grid-template-columns:minmax(0,1fr)}.six .big{font-size:25px}.plan{flex-wrap:wrap}.plan>div{flex:1 1 200px}.plan>span{flex:1 0 100%;padding-left:42px}.aj .ph .all{position:absolute;right:18px;top:41px;margin:0}.aj .ph .dim+.all{right:22px;top:58px}.ph:has(.all)+p{padding-right:66px}
 .facts{grid-template-columns:repeat(2,minmax(0,1fr))}.two{grid-template-columns:minmax(0,1fr)}
 .t.stack thead{display:none}
+.bal .cell{align-items:flex-start!important}
 .t.stack,.t.stack tbody,.t.stack tr{display:block}
 .t.stack tr{border-top:1px solid var(--line);padding:12px 0;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px 14px}
 .t.stack th,.t.stack td{display:flex;flex-direction:column;align-items:flex-start;border:0;padding:0;text-align:left;white-space:normal}
