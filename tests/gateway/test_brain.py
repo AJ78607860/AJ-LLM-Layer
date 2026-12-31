@@ -251,6 +251,14 @@ def test_an_hourly_check_finds_an_empty_balance_and_a_top_up():
     assert gw.health.blocked("openai") is None and gw.status()["openai"]["last_check"]["error"] == ""
 
 
+def test_a_check_logs_which_companies_answered(caplog):
+    gw, pupils, brain, _ = setup()
+    pupils["openai"].fail = ErrorKind.QUOTA
+    with caplog.at_level("WARNING"):
+        brain.checks()
+    assert "company_answered provider=anthropic" in caplog.text and "company_answered provider=openai" not in caplog.text
+
+
 def test_each_alert_is_sent_once_and_holds_no_words(monkeypatch):
     sent = []
 
