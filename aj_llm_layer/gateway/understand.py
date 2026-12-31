@@ -23,6 +23,8 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
+from .stakes import what_matters
+
 VERSION = "aj.understand.v1"
 _SCAN = 8000  # characters of the latest user message examined
 
@@ -102,8 +104,8 @@ _DEPTH = _w(r"step by step", r"in depth", r"in detail", r"thorough(?:ly)?", r"co
             r"edge cases?", r"optimi[sz]e", r"complex", r"multi-?step", r"root cause", r"concurren\w+",
             r"race condition", r"security (?:review|vulnerabilit\w+)", r"critically", r"nuanced")
 # High-stakes topics: a wrong or shallow answer can hurt someone's health, money or legal position.
-# Matching any of these forces the smart tier. Kept broad on purpose: a false alarm costs a few
-# pence, a miss can cost far more (review of PR #23, 25 Nov).
+# Matching any of these forces the smart tier. Kept broad on purpose: a miss can cost far more than a
+# false alarm (review of PR #23, 25 Nov). stakes.py first takes out words that are plainly harmless where they stand.
 _HIGH_RISK = re.compile(r"\b(?:" + "|".join([
     # health and emergencies
     r"symptoms?", r"diagnos\w*", r"dosage", r"dose", r"overdos\w*", r"medications?", r"medicines?",
@@ -155,8 +157,12 @@ class Understanding:
     version: str = VERSION
 
 
-def understand(messages, system: str | None = None, *, json_mode: bool = False) -> Understanding:
-    """Classify a conversation. `messages` is a sequence of objects with .role/.content."""
+def _risky(text: str) -> bool:
+    return bool(_IRREVERSIBLE.search(text) or _HIGH_RISK.search(text))
+
+
+def understand(messages, system: str | None = None, *, json_mode: bool = False, may_act: bool = False) -> Understanding:
+    """Classify a conversation. `messages` is a sequence of objects with .role/.content. `may_act`: the model has tools."""
     latest = next((m.content for m in reversed(messages) if m.role == "user" and m.content), "")
     text = latest[:_SCAN]
     total_chars = sum(m.chars() if hasattr(m, "chars") else len(m.content) for m in messages) + len(system or "")
@@ -189,10 +195,15 @@ def understand(messages, system: str | None = None, *, json_mode: bool = False) 
         family = ranked[0][0]
         confidence = round(min(0.95, 0.5 + (top - second) / (2 * top)), 2)
 
-    irreversible = bool(_IRREVERSIBLE.search(text))
+    asked = [m.content[:_SCAN] for m in messages if m.role == "user" and m.content]
+    weighed = what_matters(text, family, may_act=may_act, risky_before=any(map(_risky, asked[-6:-1])))
+    eased = _risky(text) and not _risky(weighed)
+    if eased:
+        signals.append("risk:word_only")
+    irreversible = bool(_IRREVERSIBLE.search(weighed))
     if irreversible:
         signals.append("risk:irreversible_action")
-    risk = "high" if irreversible or _HIGH_RISK.search(text) or family == "financial_analysis" else "low"
+    risk = "high" if irreversible or _HIGH_RISK.search(weighed) or family == "financial_analysis" else "low"
     if risk == "high" and family == "conversation":
         family = "reasoning"  # health / legal questions need careful reasoning, not chit-chat
         signals.append("family:high_risk_reasoning")
@@ -209,7 +220,7 @@ def understand(messages, system: str | None = None, *, json_mode: bool = False) 
             or approx_tokens > 30_000):
         tier = "smart"
         signals.append("tier:smart")
-    elif (len(text) < 400 and depth == 0 and requirements < 3 and not _PRECISION.search(text)
+    elif (not eased and len(text) < 400 and depth == 0 and requirements < 3 and not _PRECISION.search(text)
           and (family in {"translation", "extraction", "structured_data", "writing"}
                or (family == "conversation" and _SIMPLE.match(text) and len(text) < 60))):
         tier = "fast"
@@ -228,7 +239,9 @@ def resolve(request):
     info = {"family_source": "app", "tier_source": "app"}
     if request.task_family != "auto" and request.tier != "auto":
         return request, info
-    u = understand(request.messages, request.system, json_mode=request.json_mode)
+    # Only /v1/responses sets input_chars. Agents use it, and their tools aren't on this copy of the request.
+    may_act = bool(request.tools) or request.input_chars > 0
+    u = understand(request.messages, request.system, json_mode=request.json_mode, may_act=may_act)
     update = {}
     if request.task_family == "auto":
         update["task_family"] = u.task_family
