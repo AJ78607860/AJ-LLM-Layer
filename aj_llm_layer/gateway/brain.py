@@ -219,13 +219,13 @@ class Brain:
                 wait = HOUR if exc.kind is ErrorKind.RATE_LIMIT else DAY
                 self._leave[family, m.id] = self.gw.wall() + wait  # says nothing about how good its answers are
                 continue
-            right = q.right(raw.text) if judge is None else self._marked(judge, q, raw.text)
+            right, by = (q.right(raw.text), "") if judge is None else self._marked(judge, q, raw.text)
             if right is None:                       # the judge failed, not the model
                 self._leave[family, m.id] = self.gw.wall() + HOUR
                 continue
             self.gw.ledger.practised(family, m.id, right, latency_ms=ms, cost_usd=cost)
             learned.add(family)
-            results.append(f"{family}/{m.id}:{'right' if right else 'wrong'}" + ("" if judge is None else f":by:{judge.id}" if q.passes_checks(raw.text) else ":by:checks"))
+            results.append(f"{family}/{m.id}:{'right' if right else 'wrong'}{by}")
         if results:
             log.warning("self_tests asked=%d results=%s", asked, ",".join(results))
         for family in learned:
@@ -247,7 +247,7 @@ class Brain:
 
     def _examined(self, m) -> bool:
         """Whether this judge has marked enough known answers rightly. An exam the day's budget cuts short goes on later."""
-        store, key = self.gw.ledger.store, f"judge:3:{m.id}"     # 3: the way judges are asked and marked, so a change means a new exam
+        store, key = self.gw.ledger.store, f"judge:4:{m.id}"     # 4: the way judges are asked and marked, so a change means a new exam
         marked, mistakes = map(int, (store.fetch(key) or "0:0").split(":"))
         while marked < len(judging.EXAM) and mistakes <= judging.PASS:
             t, answer, good = judging.EXAM[marked]
@@ -257,27 +257,32 @@ class Brain:
             if said is None and ("judging", m.id) in self._leave and self._leave["judging", m.id] > self.gw.wall():
                 return False                        # it couldn't be reached: not a mistake
             # One that gives no verdict on a short, plain answer won't give one on real work: that fails it outright.
-            marked, mistakes = marked + 1, judging.PASS + 1 if said is None else mistakes + (said is not good)
+            marked, mistakes = marked + 1, judging.PASS + 1 if said is None else mistakes + ((not said) is not good)
             store.put(key, f"{marked}:{mistakes}", JUDGED_FOR)
             if marked == len(judging.EXAM) or mistakes > judging.PASS:
                 log.warning("judge_examined model=%s passed=%s mistakes=%d", m.id, mistakes <= judging.PASS, mistakes)
         return mistakes <= judging.PASS
 
-    def _verdict(self, judge, t, answer: str) -> bool | None:
+    def _verdict(self, judge, t, answer: str) -> list[int] | None:
+        """The requirements the judge says aren't met, or None if it couldn't say."""
         try:
             raw, _, _ = self._ask(judge, judging.verdict_request(t, answer), "judging")
         except ProviderError as exc:
             self._leave["judging", judge.id] = self.gw.wall() + (HOUR if exc.kind in PASSING else DAY)
             return None
-        said = judging.verdict(t, raw.text)
+        said = judging.missed(t, raw.text)
         if said is None:
             log.warning("verdict_unreadable model=%s finish=%s out_tokens=%d", judge.id, raw.finish_reason,
                         raw.usage.output_tokens)
         return said
 
-    def _marked(self, judge, t, text: str) -> bool | None:
-        """Right, wrong, or None if the judge couldn't say."""
-        return self._verdict(judge, t, text) if t.passes_checks(text) else False
+    def _marked(self, judge, t, text: str) -> tuple[bool | None, str]:
+        """Right, wrong, or None if the judge couldn't say. Then, for the log, who marked it and which requirements failed."""
+        if not t.passes_checks(text):
+            return False, ":by:checks"
+        said = self._verdict(judge, t, text)
+        return None if said is None else not said, \
+            f":by:{judge.id}" + (f":missed:{'+'.join(map(str, said))}" if said else "")
 
     def balances(self) -> None:
         if self._claim("balances", int(self.gw.wall() // EVERY), HOUR):

@@ -37,8 +37,8 @@ RECENT = 200         # with more grades than this, only the latest count: a mode
 
 
 # Self-tests of these kinds of work are kept under a new name, so marks given before a fault in the marking was fixed
-# no longer count. Writing: "six days" was marked wrong where the task said 6 days (31 Dec 2026).
-_MARKED_AGAIN = {"writing": "practice2"}
+# no longer count. Writing (31 Dec 2026): "six days" was marked wrong where the task said 6 days, then so were courtesies.
+_MARKED_AGAIN = {"writing": "practice3"}
 
 
 def tests_name(family: str) -> str:
