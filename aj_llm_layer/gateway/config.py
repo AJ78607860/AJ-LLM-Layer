@@ -12,6 +12,8 @@ AJ_LLM_SELECTION                        "routed" (default: evidence + price deci
 AJ_LLM_PROVIDER_ORDER                   providers to load (and their order in "ordered" mode)
 AJ_LLM_<PROVIDER>_MODEL_<TIER>          "ordered" mode only: model per tier (default: cheapest
                                         catalogued model of that provider in the tier)
+<PROVIDER KEY>_2                        a second account at such a company, e.g. OPENROUTER_API_KEY_2; used when the
+                                        first is out of credit, at its limit or refused (not OpenAI, Anthropic, xAI)
 <PROVIDER KEY>                          any company in providers.json, e.g. OPENROUTER_API_KEY; loaded once
                                         its key is set
 AJ_LLM_CUSTOM_PROVIDERS                 optional JSON {"name": "https://host/v1"}: any other service with an
@@ -82,6 +84,7 @@ class ProviderConfig:
     private: bool = True
     auto: bool | None = None            # None: whether AUTO_PROVIDERS lists it
     spec: dict = field(default_factory=dict)
+    spare_key: str = field(default="", repr=False)      # a second account at the same company
 
     def refuses(self, request, model: str | None = None) -> str | None:
         """Why this provider may not take the request whatever its state, or None. `request.model_pool` is the
@@ -145,7 +148,12 @@ def load_config(env: dict[str, str] | None = None) -> GatewayConfig:
     providers, missing = [], {}
     for name in order:
         spec, upper = specs[name], name.upper()
-        key = next((v for k in (f"AJ_LLM_{upper}_API_KEY", *spec["keys"]) if (v := (env.get(k) or "").strip())), "")
+        names = (f"AJ_LLM_{upper}_API_KEY", *spec["keys"])
+        key = next((v for k in names if (v := (env.get(k) or "").strip())), "")
+        spare = ""
+        if name not in CORE_PROVIDERS:
+            spare = next((v for k in names if (v := (env.get(k + "_2") or "").strip())), "")
+            key, spare = key or spare, spare if key and spare != key else ""
         base_url = (env.get(f"AJ_LLM_{upper}_BASE_URL") or "").strip() or None
         if name not in CORE_PROVIDERS:
             base_url = base_url or spec["base_url"]
@@ -160,7 +168,7 @@ def load_config(env: dict[str, str] | None = None) -> GatewayConfig:
         providers.append(ProviderConfig(
             name=name, api_key=key, models=models,
             personal_data_approved=name in personal, code_approved=name in code, base_url=base_url,
-            private=spec["privacy"] in PRIVATE_RATINGS or name in confirmed, auto=name in auto, spec=spec))
+            private=spec["privacy"] in PRIVATE_RATINGS or name in confirmed, auto=name in auto, spec=spec, spare_key=spare))
     return GatewayConfig(providers=tuple(providers), prices=_prices(env.get("AJ_LLM_PRICES")),
                          spend_limits=_limits(env.get("AJ_LLM_SPEND_LIMITS")),
                          app_budgets=_budgets(env.get("AJ_LLM_APP_BUDGETS")),

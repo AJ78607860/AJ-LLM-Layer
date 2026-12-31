@@ -211,7 +211,7 @@ def test_differences_between_companies():
     assert kimi["max_completion_tokens"] == 9 and "temperature" not in kimi
     assert "reasoning_effort" not in sonar and "response_format" not in sonar
     assert all("valid JSON" in b["messages"][0]["content"] for b in (deepseek, kimi, sonar))
-    assert adapter("portkey", lambda r: None)._headers == {"x-portkey-api-key": "key-1"}
+    assert adapter("portkey", lambda r: None)._headers("key-1") == {"x-portkey-api-key": "key-1"}
 
 
 def test_every_company_is_described_completely():
@@ -232,6 +232,9 @@ def test_every_company_is_described_completely():
     ("gemini", 429, [{"error": {"code": 429, "message": "You exceeded your current quota, check billing"}}],
      ErrorKind.RATE_LIMIT),
     ("gemini", 400, [{"error": {"message": "API key not valid"}}], ErrorKind.AUTH),
+    ("qwen", 403, {"error": {"code": "AllocationQuota.FreeTierOnly", "message": "x"}}, ErrorKind.QUOTA),
+    ("qwen", 403, {"error": {"code": "AccessDenied.Unpurchased", "message": "Access to model denied."}}, ErrorKind.AUTH),
+    ("qwen", 403, {"error": {"code": "Model.AccessDenied", "message": "Model access denied."}}, ErrorKind.NOT_CONFIGURED),
     ("qwen", 400, {"error": {"message": "max_tokens is too large for your credit card question"}}, ErrorKind.BAD_REQUEST),
     ("openrouter", 402, {"error": {"code": 402, "message": "card", "metadata": {
         "limit_source": "openrouter_in_flight_budget", "reason": "in_flight_budget_exhausted"}}}, ErrorKind.RATE_LIMIT),
@@ -269,6 +272,15 @@ def test_the_log_says_why_a_company_refused_in_its_own_labels_only(caplog):
     line = next(m for m in caplog.messages if m.startswith("provider_refused"))
     assert "code=402 type=other source=openrouter_credits reason=weight_exceeds_budget" in line
     assert "secret" not in caplog.text and "pay.test" not in caplog.text
+
+
+@pytest.mark.parametrize("code,logged", [
+    ("AccessDenied.Unpurchased", "AccessDenied.Unpurchased"), ("AllocationQuota.FreeTierOnly", "AllocationQuota.FreeTierOnly"),
+    ("sk-a1b2c3", "other"), ("sk_live.4eC39Hq", "other"), ("Access denied.", "other"), ("a.b.c.d", "other"), ("x" * 41, "other")])
+def test_a_dotted_code_is_logged_and_anything_like_a_key_or_a_sentence_is_not(caplog, code, logged):
+    with pytest.raises(ProviderError):
+        adapter("qwen", lambda r: httpx.Response(403, json={"error": {"code": code, "message": "x"}})).complete(req(), "m")
+    assert f" code={logged} " in next(m for m in caplog.messages if m.startswith("provider_refused"))
 
 
 def test_reasoning_left_in_the_text_is_hidden_and_counted():
