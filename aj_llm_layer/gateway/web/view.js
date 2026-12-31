@@ -325,12 +325,12 @@ function viewModel(d, ui) {
   /* the health bar: one line for how things are, a light for each part, and the last 24 hours. While the gateway can't be reached
      only its own light says anything, because the rest would be old news */
   const LIGHT = { good: 'sq', warn: 'sq w', bad: 'sq b', none: 'sq o' }, RANK = ['none', 'good', 'warn', 'bad'], tally = (...ks) => d.attention.filter((n) => ks.includes(n.kind)).length;
-  const spentUp = tally('over_budget'), capped = tally('provider_limit'), erring = apps.filter(bad).length;
+  const spentUp = tally('over_budget'), capped = tally('provider_limit'), rushed = tally('daily_spend'), erring = apps.filter(bad).length;
   const parts = [
     ['Gateway', ui.stale ? 'bad' : 'good', ui.stale ? 'Can’t be reached' : 'Answering', go.platforms],
     ['AI companies', !asked || (!works && failing.length) ? 'bad' : failing.length || capped ? 'warn' : works ? 'good' : 'none', !asked ? 'No key set' : works || failing.length ? `${works} of ${asked} working` : 'Not checked yet', go.companies],
     ['Platforms', silent.length ? 'bad' : erring ? 'warn' : T.calls ? 'good' : 'none', silent.length ? count(silent.length, 'platform') + ' getting no answers' : erring ? count(erring, 'platform') + ' with more errors' : T.calls ? 'Getting answers' : 'No calls ' + YET, go.compare],
-    ['Budgets', spentUp || capped ? 'warn' : 'good', spentUp || capped ? [spentUp && count(spentUp, 'platform') + ' over budget', capped && count(capped, 'AI company', 'AI companies') + ' at the limit'].filter(Boolean).join(', ') : 'Nothing over', go.budgets],
+    ['Budgets', spentUp || capped || rushed ? 'warn' : 'good', spentUp || capped || rushed ? [spentUp && count(spentUp, 'platform') + ' over budget', capped && count(capped, 'AI company', 'AI companies') + ' at the limit', rushed && count(rushed, 'platform') + ' past a daily alert'].filter(Boolean).join(', ') : 'Nothing over', go.budgets],
     ['Keys', K.skipped.length ? 'warn' : 'good', K.skipped.length ? count(K.skipped.length, 'entry', 'entries') + ' skipped' : 'All in order', go.keys],
     ['History', tally('storage_down', 'storage_memory') ? 'warn' : 'good', tally('storage_down') ? 'Can’t be reached' : tally('storage_memory') ? 'Not being kept' : 'Being kept', go.compare],
   ].map(([name, level, says, pick], i) => { const l = ui.stale && i ? 'none' : level; return { name, level: l, sq: LIGHT[l], says: ui.stale && i ? 'Not known just now' : says, pick, cls: l === 'warn' || l === 'bad' ? l : '' }; });
