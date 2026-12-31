@@ -88,3 +88,23 @@ def test_bookkeeping_is_recognised(question, family):
 def test_bookkeeping_with_investment_questions_in_it_stays_high_stakes():
     r = u("Post the journal entry and the depreciation, then update the financial model")
     assert (r.task_family, r.risk, r.tier) == ("accounting", "high", "smart")
+
+
+@pytest.mark.parametrize("app,sent,filed", [
+    ("calibre", "extraction", "accounting"), ("Caliber", "writing", "accounting"), ("calibre", "auto", "accounting"),
+    ("calibre", "financial_analysis", "financial_analysis"),                       # high-stakes work stays restricted
+    ("caliber_qa", "coding", "coding"), ("aj_assistant", "extraction", "extraction")])
+def test_everything_from_caliber_counts_as_accounting(app, sent, filed):
+    gw, *_ = setup()
+    request = ask(task_family=sent, tier="fast")
+    settled, how = gw.resolve(request, app)
+    assert (settled.task_family, settled.tier, settled.messages) == (filed, "fast", request.messages)
+    assert (how["family_source"] == "app_rule") == (filed == "accounting")
+    assert gw.complete(request, app=app).task_family == filed
+    assert gw.ledger.models(filed)                             # and that is where its results are kept
+
+
+def test_a_risky_question_from_caliber_still_gets_the_strongest_models():
+    gw, *_ = setup()
+    risky = ask(task_family="auto", tier="auto", messages=(Message(role="user", content="Approve the payment to the supplier"),))
+    assert gw.resolve(risky, "calibre")[0].tier == "smart"

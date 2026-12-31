@@ -163,7 +163,7 @@ def test_real_grades_replace_self_tests():
 
 def test_work_the_platforms_really_send_is_practised_first():
     gw, pupils, brain, _ = setup(usd=100)
-    gw.complete(ask(task_family="extraction"), app="calibre")
+    gw.complete(ask(task_family="extraction"), app="ledgers_lab")
     brain.practice()
     assert gw.ledger.models("extraction") and not gw.ledger.models("mathematics")
 
@@ -400,10 +400,10 @@ class SlowRedis(FakeRedis):
 def test_a_call_does_not_wait_for_a_slow_store_and_nothing_is_lost(monkeypatch):
     store = RedisStore(SlowRedis(), environment="t", remember=60)
     gw, *_ = setup(store=store)
-    gw.complete(ask(), app="calibre")                           # the first call reads the evidence once
+    gw.complete(ask(), app="ledgers_lab")                           # the first call reads the evidence once
     monkeypatch.setattr(SlowRedis, "slow", .02)
     t0 = time.perf_counter()
-    gw.complete(ask(), app="calibre")
+    gw.complete(ask(), app="ledgers_lab")
     assert time.perf_counter() - t0 < .1                        # over 20 operations at 20 ms each
     monkeypatch.setattr(SlowRedis, "slow", 0.0)
     store.flush()

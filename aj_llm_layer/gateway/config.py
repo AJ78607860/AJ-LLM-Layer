@@ -78,6 +78,9 @@ NOT_OPEN = "not_open"          # the call asked for published weights, and this 
 APP_RULES = ("private", "all", "compare")
 # `qa` is the name Quadrahelm's code review has its key under on staging.
 APP_MODELS = {"quadrahelm": "compare", "quadrahelm_qa": "compare", "qa": "compare", "aj_assistant": "all"}
+# Every call from these apps counts as one kind of task, whatever label it came with (AJ, 31 Dec 2026): Caliber is an
+# accounting system. High-stakes work keeps its own label, because routing must never settle it on evidence (router.resolve).
+APP_FAMILIES = {"calibre": "accounting", "caliber": "accounting"}
 
 # Per-tier models now come from the catalogue (catalog.json); env overrides apply
 # to "ordered" mode only.
