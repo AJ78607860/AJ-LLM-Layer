@@ -4,8 +4,8 @@ Two layers of protection:
 
 1. **Reactive (always on).** When a provider says it is out of credits (or its key
    is rejected), it is benched. A repeat failure benches it for longer:
-   10 min → 30 min → 2 h → 6 h. One successful call clears it. Rate limits bench
-   for 20 s without escalating.
+   10 min → 30 min → 2 h → 6 h. One successful call clears it. A rate limit benches it for
+   as long as the provider asks, or for 2 s → 5 s → 10 s → 20 s where it doesn't say.
 2. **Proactive (optional).** `AJ_LLM_SPEND_LIMITS='{"openai": 20, "anthropic": 50}'`
    (USD per calendar month, UTC). Spend is counted from token usage × `AJ_LLM_PRICES`.
    Once a provider reaches its limit it is skipped *before* it runs dry, so users
@@ -35,11 +35,14 @@ log = logging.getLogger("aj.llm_layer.gateway.health")
 
 QUOTA_BACKOFF = (600.0, 1800.0, 7200.0, 21600.0)
 BACKOFF = {ErrorKind.QUOTA: QUOTA_BACKOFF, ErrorKind.AUTH: QUOTA_BACKOFF,
-           ErrorKind.RATE_LIMIT: (20.0,)}
+           ErrorKind.RATE_LIMIT: (2.0, 5.0, 10.0, 20.0)}
+LONGEST_RATE_LIMIT = 120.0  # seconds, whatever the provider asks for
 STRUGGLING = frozenset({ErrorKind.TIMEOUT, ErrorKind.UNAVAILABLE, ErrorKind.NOT_CONFIGURED})
 FAILURES_IN_A_ROW = 3
 REMEMBER = 5.0            # seconds a value read from Redis is used before it is read again
 MAX_WAITING = 10_000      # writes waiting for a Redis that has stopped answering; more are dropped
+LONGEST_FLUSH = 1.0       # seconds a reader waits for writes still on their way to Redis
+MOST_VALUES = 50_000      # single values (call records) held in memory; the oldest go first
 
 
 @dataclass(frozen=True)
@@ -84,6 +87,7 @@ class Store(Protocol):
     def apply(self, adds: "list[Add]", sets: "list[Put]" = ()) -> None: ...
     def read_many(self, keys: list[str]) -> list[dict[str, str]]: ...
     def describe(self) -> dict: ...
+    def later(self, job: Callable[[], None]) -> None: ...   # work no reply should wait for
 
 
 class MemoryStore:
@@ -92,7 +96,8 @@ class MemoryStore:
         self._spend: dict[tuple[str, str], float] = {}
         self._hashes: dict[str, dict[str, float]] = {}
         self._lists: dict[str, list[float]] = {}
-        self._values: dict[str, str] = {}
+        self._values: dict[str, tuple[str, float]] = {}    # value, when it expires
+        self._values_swept = 0.0
         self._rows: dict[str, dict[str, float | str]] = {}
         self._expires: dict[str, float] = {}
         self._swept = 0.0
@@ -141,11 +146,20 @@ class MemoryStore:
 
     def put(self, key, value, ttl):
         with self._lock:
-            self._values[key] = value
+            now = time.time()
+            self._values.pop(key, None)         # put again at the end, so the oldest stay first
+            self._values[key] = (value, now + ttl)
+            if now - self._values_swept > 3600:
+                self._values_swept = now
+                for old in [k for k, (_, until) in self._values.items() if until < now]:
+                    del self._values[old]
+            while len(self._values) > MOST_VALUES:
+                del self._values[next(iter(self._values))]
 
     def fetch(self, key):
         with self._lock:
-            return self._values.get(key)
+            value, until = self._values.get(key, (None, 0.0))
+            return value if until >= time.time() else None
 
     def keys(self, prefix):
         with self._lock:
@@ -177,6 +191,9 @@ class MemoryStore:
     def describe(self):
         return {"kind": "memory", "ok": True}
 
+    def later(self, job):
+        job()
+
 
 class RedisStore:
     """Shared state. Every operation falls back to a local MemoryStore on Redis errors.
@@ -196,8 +213,10 @@ class RedisStore:
         self._memo: dict[str, tuple[object, float]] = {}
         self._memo_lock = threading.Lock()
         self._jobs: queue.Queue = queue.Queue(maxsize=MAX_WAITING)
+        self._worker = None
         if remember:
-            threading.Thread(target=self._work, name="aj-llm-store", daemon=True).start()
+            self._worker = threading.Thread(target=self._work, name="aj-llm-store", daemon=True)
+            self._worker.start()
 
     def _work(self):
         while True:
@@ -210,9 +229,30 @@ class RedisStore:
                 self._jobs.task_done()
 
     def flush(self) -> None:
-        """Wait until everything written so far has reached Redis."""
-        if self._remember:
-            self._jobs.join()
+        """Wait until everything written so far has reached Redis, but never longer than LONGEST_FLUSH: a Redis that
+        hangs must not hold up a grade or the dashboard."""
+        if not self._remember or threading.current_thread() is self._worker:
+            return
+        ends = time.monotonic() + LONGEST_FLUSH
+        for _ in range(2):              # twice: work handed to `later` may have written something itself
+            reached = threading.Event()
+            try:
+                self._jobs.put_nowait(reached.set)
+            except queue.Full:
+                return
+            if not reached.wait(max(0.0, ends - time.monotonic())):
+                log.warning("health_store_slow waiting=%d", self._jobs.qsize())
+                return
+
+    def later(self, job):
+        """Run `job` on the background thread, after everything written so far."""
+        if not self._remember:
+            job()
+            return
+        try:
+            self._jobs.put_nowait(job)
+        except queue.Full:
+            log.warning("health_store_write_dropped")
 
     def _write(self, op, fallback=lambda: None):
         if not self._remember:
@@ -349,7 +389,10 @@ class RedisStore:
             return raw.decode() if isinstance(raw, bytes) else raw
         if key.startswith("lastgrade:"):
             return self._read(key, op, lambda: self._local.fetch(key))
-        self.flush()        # a call id or a grade: rare, and it must be true everywhere
+        # A call id or a grade: what this process wrote is known here at once; anything else is asked of Redis.
+        known = self._local.fetch(key) if self._remember else None
+        if known is not None:
+            return known
         return self._safe(op, lambda: self._local.fetch(key))
 
     def keys(self, prefix):
@@ -427,14 +470,25 @@ class ProviderHealth:
             return bench.kind
         return None
 
-    def record_failure(self, provider: str, kind: ErrorKind) -> None:
+    def wait(self, provider: str) -> float | None:
+        """Seconds until a provider that said "too many requests" may be asked again; None if that isn't why."""
+        bench = self.store.get_bench(provider)
+        if bench is None or bench.kind is not ErrorKind.RATE_LIMIT:
+            return None
+        return max(0.0, bench.until - self._clock())
+
+    def record_failure(self, provider: str, kind: ErrorKind, retry_after: float | None = None) -> None:
         schedule = BACKOFF.get(kind)
         if not schedule:
             return
         now = self._clock()
         previous = self.store.get_bench(provider)
         strikes = previous.strikes + 1 if previous and previous.kind == kind else 1
+        if kind is ErrorKind.RATE_LIMIT and previous and previous.kind == kind and previous.until > now:
+            strikes = previous.strikes      # calls already on their way when the first was refused: one strike
         seconds = schedule[min(strikes, len(schedule)) - 1]
+        if kind is ErrorKind.RATE_LIMIT and retry_after is not None:
+            seconds = min(max(retry_after, 1.0), LONGEST_RATE_LIMIT)
         since = previous.since if previous and previous.kind == kind else now
         self.store.set_bench(provider, Bench(kind, now + seconds, strikes, since))
         if kind in (ErrorKind.QUOTA, ErrorKind.AUTH):
@@ -444,6 +498,9 @@ class ProviderHealth:
     def record_success(self, provider: str, cost_usd: float | None) -> None:
         if self.store.get_bench(provider) is not None:
             self.store.clear_bench(provider)
+        self.add_spend(provider, cost_usd)
+
+    def add_spend(self, provider: str, cost_usd: float | None) -> None:
         if cost_usd:
             total = self.store.add_spend(provider, self.month(), cost_usd)
             limit = self.spend_limits.get(provider)

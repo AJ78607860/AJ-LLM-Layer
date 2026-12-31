@@ -95,7 +95,7 @@ class AnthropicProvider:
         body = {**self.body(request, model), "stream": True}
         blocks: dict[int, dict] = {}
         partial: dict[int, str] = {}
-        stop, tokens_in, tokens_out = "end_turn", 0, 0
+        stop, tokens_in, tokens_out, done = "", 0, 0, False
         for event, data in stream_sse(self._client, NAME, self._url, headers=self._headers, body=body,
                                       timeout=request.timeout_seconds, classify=classify):
             kind = data.get("type") or event
@@ -137,17 +137,21 @@ class AnthropicProvider:
             elif kind == "message_delta":
                 stop = (data.get("delta") or {}).get("stop_reason") or stop
                 tokens_out = int((data.get("usage") or {}).get("output_tokens") or tokens_out)
+            elif kind == "message_stop":
+                done = True
             elif kind == "error":
                 err = data.get("error") if isinstance(data.get("error"), dict) else {}
                 status = 529 if err.get("type") == "overloaded_error" else 500
                 raise classify(status, data)
+        if not (stop or done):       # the connection dropped: half an answer must not pass for a whole one
+            raise ProviderError(ErrorKind.UNAVAILABLE, NAME, "stream ended early")
         ordered = []
         for i in sorted(blocks):
             b = blocks[i]
             if b.pop("_incomplete", False) or (b.get("type") == "tool_use" and i in partial):
                 continue                    # a tool call cut off before its arguments closed is never run or replayed
             ordered.append(b)
-        yield _result(ordered, stop, model, tokens_in, tokens_out)
+        yield _result(ordered, stop or "end_turn", model, tokens_in, tokens_out)
 
 
 def _result(blocks: list[dict], stop: str, model: str, tokens_in: int, tokens_out: int) -> RawCompletion:
