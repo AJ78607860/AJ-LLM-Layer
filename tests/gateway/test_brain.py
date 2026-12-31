@@ -289,6 +289,14 @@ def test_every_model_is_asked_one_word_a_week_and_one_that_fails_again_next_day(
     assert gw.usage.brain_day()["cost"] < .01
 
 
+def test_the_weekly_word_may_go_to_a_host_that_private_calls_avoid():
+    gw, pupils, brain, _ = setup()
+    asked, answer = [], pupils["openai"].complete
+    pupils["openai"].complete = lambda request, model: asked.append(request) or answer(request, model)
+    brain.checks()
+    assert asked[-1].model_pool == "all" and asked[-1].data_class == "non_personal"
+
+
 def test_each_alert_is_sent_once_and_holds_no_words(monkeypatch):
     sent = []
 
