@@ -63,7 +63,7 @@ Apps can leave `task_family` and `tier` as `"auto"`, which is the default. The L
   - `standard` otherwise, including any general question that matches no category.
 - **Accuracy (author-measured, not independent evidence):** on the 35 questions in `tests/fixtures/understand_cases.v1.json` it gets 34/35 families and 35/35 tiers. The questions and labels were written by the same author as the rules, and 5 tier labels were revised on 25 Nov after review (four general questions from fast to standard, one landlord email to smart). Treat this as a regression guard. A real accuracy figure needs an independently labelled set. The same goes for `stakes_cases.v1.json`: 59 easy questions with a risky word in them, 54 of which used to go to the top tier, and 73 risky ones, which must all still reach it.
 - **What the reply shows:** the family and tier used, and `understanding` (whether each came from the app or the Layer, the confidence, and the names of the rules that fired; never any text).
-- **App labels win,** except for Caliber, whose calls all count as accounting (see [the accounting specialist](#the-accounting-specialist)). AJ, for example, can keep sending what its own analyser decided.
+- **App labels win,** except for Caliber, whose calls all count as accounting (see [the accounting specialist](#the-accounting-specialist)), and Caliber QA, whose calls count as `code_review`. AJ, for example, can keep sending what its own analyser decided.
 - **Escalation:** if a model's answer fails an objective check (it's empty, or JSON was asked for and the answer isn't valid JSON), the Layer grades it wrong and tries a stronger tier. If nothing passes, it returns the best answer it got.
 
 The vocabulary follows AJ's existing analysers (`core/router/analysis.py` and `universal_ai_gateway/classifier.py`), generalised so every app gets the same behaviour.
@@ -190,7 +190,7 @@ One background thread (`brain.py`) wakes every 5 minutes. No call ever waits for
 | **New models:** good new models on OpenRouter's list join the ones it picks from (`newcomers.py`), and leave when they stop passing | daily | free |
 | **Checks:** asks every connected company for one word, so an outage, an empty balance or a refused key is known early, and a topped-up company is back within the hour | hourly | paid |
 | **Self-tests:** asks the models it knows least about a question it can mark itself, then re-ranks | up to 5 every 5 minutes | paid |
-| **Alerts:** posts `{"text": ...}` to `AJ_LLM_ALERT_URL`: a budget or limit at 80% and 100%, credit running low (see [below](#a-warning-before-credit-runs-out)), no credit, a refused key, more errors than usual, an outage, history storage down. Each is sent once | as they happen | free |
+| **Alerts:** posts `{"text": ...}` to `AJ_LLM_ALERT_URL`: a budget or limit at 80% and 100%, a platform past its daily amount, credit running low (see [below](#a-warning-before-credit-runs-out)), no credit, a refused key, more errors than usual, an outage, history storage down. Each is sent once | as they happen | free |
 | **Balances:** asks each company for our balance, limit and spend, where it shares them (`balances.py`) | every 5 minutes | free |
 | **News:** reads the AI companies' news feeds, OpenRouter's public list and the public rankings for the dashboard's News page (`news.py`) | hourly | free |
 
@@ -339,8 +339,9 @@ takes over mid-answer. A stream that is cut off, or that the app stops, is count
 - **Live:** the jobs being done now, which platform asked and which model is answering, what just finished and the busiest models of the last five minutes. It is read from the memory of the process that answers, every second while the page is open, so a gateway run as several processes shows one process's calls at a time. Calls that don't go through the Layer aren't on it, nor are the brain's own checks.
 - **Platforms:** calls, spend, tokens, errors, p50 and p95 latency, quality, cost per right answer and models used, for each app.
 - **Models:** which are used most and which cost most.
-- **Brain:** how many calls were chosen on evidence, were trying an untested model, or were forced; one real decision explained; the leaderboard per task family; and what changed as grades came in.
-- **Savings:** where the same work would cost less at the same quality, with the evidence, and a plan.
+- **Brain:** how many calls were chosen on evidence, were trying an untested model, or were forced (the platform named its model, or a company that sells only one at the tier asked for); one real decision explained; the leaderboard per task family; and what changed as grades came in.
+- **Savings:** where the same work would cost less on a model that isn't proven worse, with the evidence, and a plan. It is a forecast. Two ranges that overlap don't prove two models equal, and the page says when the grades include the brain's own tests.
+- **Calls:** each call's model, company and account (1 or 2, never a key), and every try that was refused or failed before it ended, with why. A platform's page counts single failed tries apart from calls that failed.
 - **Keys:** active keys, skipped entries and why, last call, failed sign-ins.
 - **Tools and delay**, on each platform's page: tools sent, tools never used, and the delay the Layer adds.
 - **Budgets:** each AI company's balance, limit and spend; spend against app budgets and provider limits, and the day each passed 80% and 100%.
@@ -449,6 +450,7 @@ AJ approved OpenAI, Anthropic and xAI for private source code on 27 December 202
 | `AJ_LLM_CODE_PROVIDERS` | Providers approved for private source code (`data_class: "code"`). Separate from personal data | same as `AJ_LLM_PERSONAL_DATA_PROVIDERS` |
 | `AJ_LLM_SPEND_LIMITS` | `{"openai":20,"anthropic":50}` USD per month | no limit |
 | `AJ_LLM_APP_BUDGETS` | `{"aj_assistant":320,"calibre":420}` USD per month for each app. Raises an alert on the dashboard; never blocks a call | no budgets |
+| `AJ_LLM_DAILY_ALERTS` | `{"caliber_qa":20}` USD for each app in one day (UTC). Raises one alert that day; never blocks a call. `0` switches one off | `caliber_qa` 20 |
 | `OPENROUTER_MANAGEMENT_KEY`, `OPENROUTER_MANAGEMENT_KEY_2`, `OPENAI_ADMIN_KEY`, `ANTHROPIC_ADMIN_KEY` | Read the account's balance, limit and spend for the dashboard and alerts. Never used for a call | those figures say which key they need |
 | `AJ_LLM_CALL_LOG_DAYS` | Days each call's row is kept, 1 to 90 | 30 |
 | `AJ_LLM_KEY_NOTES` | JSON notes shown beside each key, such as `{"qa": "Code review on GitHub"}` | none |

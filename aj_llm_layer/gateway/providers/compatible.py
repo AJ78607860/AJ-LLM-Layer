@@ -93,6 +93,10 @@ def _label(value) -> str:
     return str(value) if re.fullmatch(r"[A-Za-z_]{1,40}(\.[A-Za-z_]{1,40}){0,2}|\d{1,5}", str(value)) else "other"
 
 
+def _who(refused: list[ProviderError]) -> tuple[tuple[int, str], ...]:
+    return tuple((e.account, e.kind.value) for e in refused)
+
+
 class CompatibleProvider:
     def __init__(self, name: str, spec: dict, api_key: str, *, base_url: str, client: httpx.Client | None = None,
                  spare_key: str = "", spare_first: bool = False, clock=time.monotonic):
@@ -260,32 +264,47 @@ class CompatibleProvider:
                              usage=self.usage(usage), cost_usd=self._cost(usage))
 
     def complete(self, request: CompletionRequest, model: str) -> RawCompletion:
-        refused = []
+        refused: list[ProviderError] = []
         for account in self._accounts():
             try:
-                raw = self._complete(request, model, self._keys[account])
-                return replace(raw, account=account + 1) if len(self._keys) > 1 else raw
+                return self._named(self._complete(request, model, self._keys[account]), account, refused)
             except ProviderError as exc:
+                self._blame(exc, account, refused)
                 if not self._turned_down(account, exc):
                     raise
                 refused.append(exc)
-        raise min(refused, key=lambda exc: list(_ACCOUNT).index(exc.kind))
+        raise self._mildest(refused)
 
     def stream(self, request: CompletionRequest, model: str) -> Iterator[StreamItem]:
-        refused = []
+        refused: list[ProviderError] = []
         for account in self._accounts():
             started = False
             try:
                 with closing(self._stream(request, model, self._keys[account])) as items:
                     for item in items:
                         started = True
-                        yield item
+                        yield self._named(item, account, refused) if isinstance(item, RawCompletion) else item
                 return
             except ProviderError as exc:
+                self._blame(exc, account, refused)
                 if started or not self._turned_down(account, exc):
                     raise
                 refused.append(exc)
-        raise min(refused, key=lambda exc: list(_ACCOUNT).index(exc.kind))
+        raise self._mildest(refused)
+
+    # Which account did what, for the call log. Nothing is named where we have only one.
+    def _named(self, raw: RawCompletion, account: int, refused: list[ProviderError]) -> RawCompletion:
+        return replace(raw, account=account + 1, refused=_who(refused)) if len(self._keys) > 1 else raw
+
+    def _blame(self, exc: ProviderError, account: int, refused: list[ProviderError]) -> None:
+        if len(self._keys) > 1:
+            exc.account, exc.refused = account + 1, _who(refused)
+
+    @staticmethod
+    def _mildest(refused: list[ProviderError]) -> ProviderError:
+        exc = min(refused, key=lambda e: list(_ACCOUNT).index(e.kind))
+        exc.refused = _who([e for e in refused if e is not exc])
+        return exc
 
     def _complete(self, request: CompletionRequest, model: str, key: str) -> RawCompletion:
         payload = post_json(self._client, self.name, self._url, headers=self._headers(key),

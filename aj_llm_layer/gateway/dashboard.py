@@ -104,6 +104,7 @@ def usage_daily(days: int = Query(default=31, ge=1, le=397), app: str | None = Q
                  ("tokens_in", "in"), ("tokens_out", "out"), ("graded", "graded"), ("correct", "correct"),
                  ("unpriced", "unpriced"))},
              "cost_usd": round(v.get("cost", 0.0), 8),
+             "failed_tries": {k[3:]: int(n) for k, n in v.items() if k.startswith("up:")},
              "errors": {k[4:]: int(n) for k, n in v.items() if k.startswith("err:")}}
             for date, day in gateway.usage.days(dates).items() for (a, provider, model), v in sorted(day.items())
             if app is None or a == clean(app)]

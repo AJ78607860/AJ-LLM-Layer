@@ -43,6 +43,8 @@ services:
         sync: false
       - key: AJ_LLM_APP_BUDGETS
         sync: false
+      - key: AJ_LLM_DAILY_ALERTS
+        sync: false
       # Optional, for the dashboard's balances: they only read the account's figures and never take a call.
       - key: OPENROUTER_MANAGEMENT_KEY
         sync: false

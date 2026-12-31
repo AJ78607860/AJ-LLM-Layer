@@ -184,6 +184,10 @@ class Attempt(_Strict):
     model: str
     outcome: str  # "ok" or an ErrorKind value, or "skipped:<reason>"
     latency_ms: int = 0
+    # Where we hold two accounts at a company: which one this was (1 or 2), and any that turned the call down first, with
+    # why. For the owner's call log; left out of what apps receive, because an older copy of this class refuses new fields.
+    account: int = Field(default=0, exclude=True)
+    refused: tuple[tuple[int, str], ...] = Field(default=(), exclude=True)
 
 
 class CompletionResult(_Strict):

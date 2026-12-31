@@ -21,6 +21,7 @@ class RawCompletion:
     replay: Replay | None = None
     cost_usd: float | None = None   # what the provider says it charged, where it says so
     account: int = 0                # which of our two accounts there answered: 1 or 2. 0 when we have only one
+    refused: tuple[tuple[int, str], ...] = ()   # accounts that turned the call down first, and why
 
 
 @dataclass(frozen=True)
