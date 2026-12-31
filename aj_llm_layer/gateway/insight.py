@@ -17,6 +17,7 @@ from .catalog import TIER_RANK
 from .types import CompletionRequest, Message, Usage
 from .brain_settings import BrainSettings
 from .usage import ANY_TOOL, NONE, UNMATCHED, answered, clean, own_delay, percentile
+from .value import forecasts, full_cost, typical_ms
 
 ERROR_SHARE = .03        # a platform "needs a look" above this share of failed calls today...
 CHECK_LASTS = 3 * 3600   # seconds an hourly check still says whether a company is working
@@ -49,10 +50,20 @@ def standing(gateway, family: str) -> list[dict]:
         rows.append({"model": m.id, "provider": m.provider, "tier": m.tier, "state": state, "stale": stale,
                      "restricted": family in RESTRICTED_FAMILIES, "list_price": m.input + m.output, **e})
     rank = {"proven": 0, "learning": 1, "poor": 2}
-    rows.sort(key=lambda r: (rank[r["state"]],
+    value = _full_costs(gateway, family, [r for r in rows if r["state"] == "proven"]) if s.strategy == "best_value" else {}
+    rows.sort(key=lambda r: (rank[r["state"]], value.get(r["model"], 0.0),
                              r["list_price"] if r["state"] == "learning" or r["cost_per_correct_usd"] is None
                              else r["cost_per_correct_usd"], r["model"]))
     return rows
+
+
+def _full_costs(gateway, family: str, proven: list[dict]) -> dict[str, float]:
+    """What the usual call of this kind costs on each model, counted as routing counts it."""
+    s, ids = gateway.selector.settings, [r["model"] for r in proven]
+    likely = forecasts(gateway.ledger, family, [gateway.catalog.get(i) for i in ids])
+    ms = typical_ms(gateway.ledger, family, ids)
+    return {r["model"]: full_cost(likely[r["model"]].usd, r["correct"], r["graded"], ms.get(r["model"], 0.0),
+                                  wrong_usd=s.wrong_usd, second_usd=s.second_usd) for r in proven}
 
 
 def snapshot(rows: list[dict]) -> dict:
@@ -432,6 +443,7 @@ def _findings(gateway, month, boards) -> tuple[list[dict], list[dict]]:
         if model == NONE or done < MIN_FINDING_CALLS or not u.get("cost") or u.get("unpriced"):
             continue
         rows = {r["model"]: r for r in boards.get(family, [])}
+        place = {m: i for i, m in enumerate(rows)}
         x = rows.get(model)
         asked = max(((v, k[5:]) for k, v in u.items() if k.startswith("tier:")), default=(0, "standard"))[1]
         pinned = u.get("sel:pinned", 0) > u.get("calls", 0) / 2
@@ -459,7 +471,8 @@ def _findings(gateway, month, boards) -> tuple[list[dict], list[dict]]:
                    or (None if overlap else "lower_quality")
                    or (None if cfg and r["provider"] in gateway.selector.available else "no_key")
                    or ("personal_data" if u.get("personal") and not cfg.personal_data_approved else None)
-                   or ("routing_already_prefers" if not pinned and r["tier"] == asked
+                   or (("routing_already_prefers" if place[r["model"]] < place[model] else "worse_value")
+                       if not pinned and r["tier"] == asked
                        and gateway.config.selection == "routed" else None))
             (blocked if why else good).append((cost / r["accuracy"] if r["accuracy"] else cost, cost, r, why))
         if good:
@@ -468,7 +481,7 @@ def _findings(gateway, month, boards) -> tuple[list[dict], list[dict]]:
                           "less": 1 - (cost / y["accuracy"]) / (u["cost"] / x["accuracy"]),
                           "rows": [_evidence(x, "used now", u["cost"]), _evidence(y, "suggested", cost)]})
         else:
-            order = ("personal_data", "routing_already_prefers", "learning", "no_key", "lower_quality", "below_bar")
+            order = ("personal_data", "routing_already_prefers", "worse_value", "learning", "no_key", "lower_quality", "below_bar")
             _, _, y, why = min(blocked, key=lambda b: (order.index(b[3]), b[0]))
             rejected.append({**base, "reason": why, "other": y["model"], "other_provider": y["provider"],
                              "graded": y["graded"], "stale": y["stale"], "restricted": y["restricted"]})

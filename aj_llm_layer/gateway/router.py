@@ -240,7 +240,7 @@ class Gateway:
                 self.health.record_success(name, cost)
                 self.health.note(name, model, None)
                 self.ledger.record_attempt(family, self.label(name, model), ok=True, timeout=False,
-                                           latency_ms=elapsed, cost_usd=cost)
+                                           latency_ms=elapsed, cost_usd=cost, usage=raw.usage)
                 call_id = self.ledger.new_call(family=family, model=self.label(name, model), provider=name, app=app)
                 failed_check = (not raw.text.strip() and not raw.tool_calls) \
                     or (request.json_mode and not _is_json(raw.text))
@@ -381,7 +381,7 @@ class Gateway:
                 self.health.record_success(name, cost)
                 self.health.note(name, model, None)
                 self.ledger.record_attempt(family, self.label(name, model), ok=True, timeout=False,
-                                           latency_ms=elapsed, cost_usd=cost)
+                                           latency_ms=elapsed, cost_usd=cost, usage=raw.usage)
                 call_id = self.ledger.new_call(family=family, model=self.label(name, model), provider=name, app=app)
                 if (not raw.text.strip() and not raw.tool_calls) or (request.json_mode and not _is_json(raw.text)):
                     self.ledger.grade_call(call_id, False, app=app)

@@ -38,6 +38,12 @@ class CatalogModel:
     private_host: bool = True    # False: no host that keeps nothing sells it, so only a non-personal call on all models may use it
     open: bool = False           # its weights are published. An alias such as `-latest` stays False: what it points to can change
 
+    def rates(self, input_tokens: float) -> tuple[float, float]:
+        """List price of input and output, in dollars per million tokens, for a call this long."""
+        if self.long_above is not None and input_tokens > self.long_above:
+            return self.long_input, self.long_output
+        return self.input, self.output
+
     def cost(self, input_tokens: int, output_tokens: int, cached_tokens: int = 0) -> float:
         inp, cac, out = self.input, self.cached, self.output
         if self.long_above is not None and input_tokens > self.long_above:

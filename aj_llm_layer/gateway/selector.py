@@ -8,10 +8,11 @@ For each request the selector builds a shortlist from the catalogue and orders i
 2. **Proven models first.** Models in the requested tier with enough graded
    evidence for this task family go through the routing engine
    (`aj_llm_layer.routing.engine`): it removes any model below the quality bar or
-   reliability bar and ranks the rest by the chosen strategy, by default
-   `cost_efficient` = lowest expected cost per *correct* answer.
-3. **Untested next.** Models without enough evidence yet, cheapest first for this
-   request's token counts. A small share of traffic (`AJ_LLM_EXPLORE_RATE`) tries an
+   reliability bar. The rest are ranked by the chosen strategy, by default
+   `best_value`: the bill, the risk of a wrong answer and the wait, added up in
+   dollars (value.py). `cost_efficient` is the lowest cost per *correct* answer.
+3. **Untested next.** Models without enough evidence yet, cheapest first for what
+   this call is likely to use. A small share of traffic (`AJ_LLM_EXPLORE_RATE`) tries an
    untested model first so evidence keeps growing. For an app that compares models
    (`AJ_LLM_APP_MODELS`) the least used model goes first, until each has had
    `min_samples` turns on real calls.
@@ -32,6 +33,7 @@ import os
 import random
 from dataclasses import dataclass
 from decimal import Decimal
+from itertools import groupby
 from typing import Callable
 
 from ..routing.contracts import Authorization, Model, Price, Snapshot
@@ -43,9 +45,10 @@ from .config import NOT_OPEN, NOT_PRIVATE, ONLY_WHEN_NAMED, ProviderConfig
 from .evidence import EvidenceLedger
 from .health import ProviderHealth
 from .types import Attempt, CompletionRequest
+from .value import Forecast, forecasts, full_cost, typical_ms
 
 ALL_CAPABILITIES = frozenset().union(*FAMILIES.values())
-STRATEGIES = ("cost_efficient", "quality_first", "balanced", "latency_sensitive")
+STRATEGIES = ("best_value", "cost_efficient", "quality_first", "balanced", "latency_sensitive")
 DEMOTE = {"QUALITY_BELOW_THRESHOLD", "RELIABILITY_BELOW_THRESHOLD", "LATENCY_LIMIT_EXCEEDED"}
 
 
@@ -58,13 +61,15 @@ class Candidate:
 
 @dataclass(frozen=True)
 class SelectorSettings:
-    strategy: str = "cost_efficient"
+    strategy: str = "best_value"
     min_quality: float = 0.8
     min_samples: int = 30
     max_latency_ms: int = 120_000
     max_failure: float = 0.2
     max_evidence_age_days: int = 60
     explore_rate: float = 0.05
+    wrong_usd: float = 0.05      # what a wrong answer costs you, for best_value
+    second_usd: float = 0.0005   # what a second of waiting costs you, for best_value
 
     @classmethod
     def from_env(cls, env: dict[str, str] | None = None) -> "SelectorSettings":
@@ -76,19 +81,25 @@ class SelectorSettings:
             except (TypeError, ValueError):
                 return default
             return default if not lo <= value <= hi else value
-        strategy = (env.get("AJ_LLM_STRATEGY") or "cost_efficient").strip()
-        return cls(strategy=strategy if strategy in STRATEGIES else "cost_efficient",
+        strategy = (env.get("AJ_LLM_STRATEGY") or "best_value").strip()
+        return cls(strategy=strategy if strategy in STRATEGIES else "best_value",
                    min_quality=num("AJ_LLM_MIN_QUALITY", float, 0.8, 0.0, 1.0),
                    min_samples=num("AJ_LLM_MIN_SAMPLES", int, 30, 1, 1_000_000),
                    max_latency_ms=num("AJ_LLM_MAX_LATENCY_MS", int, 120_000, 1, 3_600_000),
                    max_failure=num("AJ_LLM_MAX_FAILURE", float, 0.2, 0.0, 1.0),
                    max_evidence_age_days=num("AJ_LLM_MAX_EVIDENCE_AGE_DAYS", int, 60, 1, 365),
-                   explore_rate=num("AJ_LLM_EXPLORE_RATE", float, 0.05, 0.0, 1.0))
+                   explore_rate=num("AJ_LLM_EXPLORE_RATE", float, 0.05, 0.0, 1.0),
+                   wrong_usd=num("AJ_LLM_WRONG_ANSWER_USD", float, 0.05, 0.0, 1000.0),
+                   second_usd=num("AJ_LLM_SECOND_USD", float, 0.0005, 0.0, 1000.0))
 
 
 def estimated_input_tokens(request: CompletionRequest) -> int:
     chars = sum(len(m.content) for m in request.messages) + len(request.system or "")
     return chars // 4 + 8 * len(request.messages)
+
+
+def _money(rate: float) -> Decimal:
+    return Decimal(str(round(rate, 8)))
 
 
 class Selector:
@@ -150,15 +161,18 @@ class Selector:
             else:
                 (tired if self.health.resting(m.provider, m.id) else pool).append(m)
 
+        likely = forecasts(self.ledger, request.task_family, (*pool, *tired), input_tokens=input_tokens,
+                           max_tokens=request.max_tokens)
+
         def price(m: CatalogModel) -> float:
-            return m.cost(input_tokens, request.max_tokens)
+            return likely[m.id].usd
 
         # Equal prices are broken at random, never by name: sorting by name quietly favoured one provider
         # (first live call, 26 Nov: claude-sonnet-5-5 always beat the equally priced gpt-6.2-sol).
         tie = {m.id: self._rng.random() for m in pool}
 
         same_tier = [m for m in pool if m.tier == request.tier]
-        proven, demoted, decision_info = self._rank_with_engine(same_tier, request, input_tokens)
+        proven, demoted, decision_info = self._rank_with_engine(same_tier, request, input_tokens, likely, tie)
         untested = sorted((m for m in same_tier if m.id not in proven and m.id not in demoted),
                           key=lambda m: (price(m), tie[m.id]))
         by_id = {m.id: m for m in pool}
@@ -182,7 +196,7 @@ class Selector:
                         key=lambda m: (TIER_RANK[m.tier], price(m), tie[m.id]))
         ordered += [Candidate(m.provider, m.id, "stronger_tier") for m in higher]
         ordered += [Candidate(m.provider, m.id, "resting")
-                    for m in sorted(tired, key=lambda m: (TIER_RANK[m.tier], m.cost(input_tokens, request.max_tokens)))]
+                    for m in sorted(tired, key=lambda m: (TIER_RANK[m.tier], price(m)))]
         return ordered, skipped, decision_info
 
     def _graded(self, family: str, model_id: str) -> int:
@@ -190,12 +204,13 @@ class Selector:
         return ev.samples if ev else 0
 
     def _rank_with_engine(self, models: list[CatalogModel], request: CompletionRequest,
-                          input_tokens: int) -> tuple[list[str], list[str], dict]:
+                          input_tokens: int, likely: dict[str, Forecast], tie: dict[str, float]) -> tuple[list[str], list[str], dict]:
         if not models:
             return [], [], {"status": "NO_CANDIDATES"}
         now = int(self._clock())
         s = self.settings
         strategy = request.strategy or s.strategy
+        engine_strategy = "cost_efficient" if strategy == "best_value" else strategy   # the engine sets the bar
         engine_models = []
         for m in models:
             engine_models.append(Model(
@@ -205,8 +220,11 @@ class Selector:
                 output_limit=m.output_limit, regions=frozenset({"global"}),
                 residencies=frozenset({"global"}),
                 price=Price(version=self.catalog.version, expires_at=now + 86400, currency="USD",
-                            input_per_million=Decimal(str(m.input)),
-                            output_per_million=Decimal(str(m.output)),
+                            # What this model really bills and writes. The engine counts the most the call
+                            # allows, so the rate is spread over that.
+                            input_per_million=_money(likely[m.id].input_rate),
+                            output_per_million=_money(likely[m.id].output_rate * likely[m.id].output_tokens
+                                                      / request.max_tokens),
                             cached_per_million=Decimal(str(m.cached))),
                 evidence=self.ledger.evidence(request.task_family, m.id)))
         registry = Snapshot(version=self.catalog.version, expires_at=now + 86400,
@@ -216,9 +234,9 @@ class Selector:
             expires_at=now + 86400, region="global", residency="global",
             privacy_class="personal" if request.data_class == "personal" else "non_personal",
             allowed_models=frozenset(m.id for m in models),
-            allowed_strategies=frozenset(STRATEGIES), budget_remaining=Decimal("1000"),
+            allowed_strategies=frozenset({engine_strategy}), budget_remaining=Decimal("1000"),
             currency="USD", privacy_available=True, budget_available=True, feature_enabled=True)
-        policy = Policy(version="gateway-v1", strategy=strategy, approved=True, enabled=True,
+        policy = Policy(version="gateway-v1", strategy=engine_strategy, approved=True, enabled=True,
                         min_quality=s.min_quality, min_samples=s.min_samples,
                         max_evidence_age=s.max_evidence_age_days * 86400,
                         max_latency_ms=s.max_latency_ms, max_failure=s.max_failure, retries=1)
@@ -226,7 +244,19 @@ class Selector:
                 "output_tokens": request.max_tokens, "structured": request.json_mode,
                 "criticality": "normal"}
         decision = route(task, registry, auth, policy, now=now, correlation_id="gateway")
-        proven = [r.model_id for r in decision.eligible]
+        if strategy == "best_value":
+            evidence = {m.id: m.evidence for m in engine_models}
+            ms = typical_ms(self.ledger, request.task_family, [r.model_id for r in decision.eligible])
+
+            def order(r):
+                e = evidence[r.model_id]
+                return full_cost(float(r.expected_cost), e.successes, e.samples, ms.get(r.model_id, 0.0),
+                                 wrong_usd=s.wrong_usd, second_usd=s.second_usd), tie[r.model_id]
+            proven = [r.model_id for r in sorted(decision.eligible, key=order)]
+        else:   # the engine breaks a dead heat by name, which would favour one company
+            heats = groupby(decision.eligible, key=lambda r: (r.expected_cost, r.cost_per_success, r.latency_p95_ms,
+                                                              r.quality_lower))
+            proven = [r.model_id for _, heat in heats for r in sorted(heat, key=lambda r: tie[r.model_id])]
         demoted = [mid for mid, reasons in decision.excluded.items()
                    if "INSUFFICIENT_EVIDENCE" not in reasons and DEMOTE & set(reasons)]
         info = {"status": decision.status, "strategy": strategy,
