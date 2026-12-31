@@ -24,7 +24,7 @@ from .practice import GOODS, LEVEL, NAMES
 from .types import CompletionRequest, Message
 
 PASS = 1                     # mistakes a judge may make in the exam
-VERDICT_TOKENS = 1500        # room for a judge that thinks before it answers
+VERDICT_TOKENS = 2500        # room for a judge that thinks before it answers
 # A gateway's model id starts with its maker, not always spelt as that company is here.
 _MAKERS = {"google": "gemini", "mistralai": "mistral", "x-ai": "xai", "z-ai": "zai", "moonshotai": "moonshot",
            "amazon": "amazon_nova"}
@@ -138,7 +138,7 @@ def verdict_request(t: Task, answer: str) -> CompletionRequest:
     listed = "\n".join(f"{i}. {n}" for i, n in enumerate(t.needs, 1))
     return CompletionRequest(
         system=_SYSTEM, tier="smart", task_family="structured_data", data_class="non_personal", model_pool="all",
-        json_mode=True, max_tokens=VERDICT_TOKENS, messages=(Message(role="user", content=(
+        json_mode=True, effort="low", max_tokens=VERDICT_TOKENS, messages=(Message(role="user", content=(
             f"The task was:\n<task>\n{t.prompt}\n</task>\n\nThe answer to check:\n<answer>\n{answer[:20_000]}\n</answer>\n\n"
             f"Requirements:\n{listed}\n\nReply with a JSON object with one key, \"met\": a list of {len(t.needs)} "
             "booleans, one for each requirement, in order.")),))
