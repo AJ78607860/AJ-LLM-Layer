@@ -159,7 +159,7 @@ def fill_balances(gateway, now: float) -> None:
 
 def demo_env(*, calm: bool = False) -> dict[str, str]:
     return {"AJ_LLM_GATEWAY_ENABLED": "true", "AJ_LLM_ADMIN_KEY": ADMIN,
-            "AJ_LLM_GATEWAY_KEYS": KEYS + ("" if calm else ",treasury_bot:too-short")}
+            "AJ_LLM_OFF_PROVIDERS": "none", "AJ_LLM_GATEWAY_KEYS": KEYS + ("" if calm else ",treasury_bot:too-short")}
 
 
 if __name__ == "__main__":

@@ -17,7 +17,7 @@ from aj_llm_layer.gateway.providers.compatible import Visible
 from aj_llm_layer.gateway.types import Replay, ToolCall, ToolDef, ToolResult, Usage
 
 KEYS = {"OPENAI_API_KEY": "sk-o", "ANTHROPIC_API_KEY": "sk-a", "OPENROUTER_API_KEY": "or-k", "DEEPSEEK_API_KEY": "ds-k",
-        "DASHSCOPE_API_KEY": "qw-k", "META_API_KEY": "me-k"}
+        "DASHSCOPE_API_KEY": "qw-k", "META_API_KEY": "me-k", "AJ_LLM_OFF_PROVIDERS": "none"}
 TOOL = ToolDef(name="lookup", parameters={"type": "object", "properties": {}})
 
 
@@ -68,9 +68,10 @@ def test_a_company_loads_only_with_its_key_and_a_missing_one_says_why():
 @pytest.mark.parametrize("app", ["calibre", "caliber", "an_app_nobody_listed"])
 @pytest.mark.parametrize("asked", [None, "all", "private"])
 def test_a_private_app_never_reaches_a_company_that_is_not_private(app, asked):
-    gw, fakes = build(fail=("openai", "anthropic"))
+    gw, fakes = build(fail=("openai", "anthropic", "openrouter"))
     refused(gw, app, model_pool=asked)
-    for name in ("deepseek", "openrouter", "qwen", "meta"):
+    assert set(fakes["openrouter"].pools) == {"private"}               # the backup, on hosts that keep nothing
+    for name in ("deepseek", "qwen", "meta"):
         assert fakes[name].calls == []
     assert refused(gw, app, model_pool=asked, providers=("deepseek",)) == ["skipped:not_private"] * 1
     assert refused(gw, app, model_pool=asked, providers=("deepseek",), model="deepseek-flash") == ["skipped:not_private"]
@@ -79,8 +80,8 @@ def test_a_private_app_never_reaches_a_company_that_is_not_private(app, asked):
 def test_a_private_app_can_name_a_private_company_and_the_owner_can_let_the_layer_pick_it():
     gw, fakes = build()
     assert gw.complete(req(providers=("qwen",), model="qwen4-max"), app="calibre").provider == "qwen"
-    gw, fakes = build({"AJ_LLM_AUTO_PROVIDERS": "openai,anthropic,qwen,deepseek"})
-    assert gw.complete(req(), app="calibre").provider == "qwen"        # the cheapest
+    gw, fakes = build({"AJ_LLM_AUTO_PROVIDERS": "openai,anthropic,openrouter,deepseek"})
+    assert gw.complete(req(), app="calibre").provider == "openrouter"  # the cheapest
     assert fakes["deepseek"].calls == []                               # listed, but not private
 
 

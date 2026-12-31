@@ -16,7 +16,8 @@ from .dashboard_demo import DAY, NOW, demo_gateway
 from .test_dashboard import fill
 
 CALLS = {"OPENAI_API_KEY": "sk-proj-abcdefgh-wxyz", "ANTHROPIC_API_KEY": "call-anthropic", "OPENROUTER_API_KEY": "call-openrouter",
-         "DEEPSEEK_API_KEY": "call-deepseek", "MOONSHOT_API_KEY": "call-moonshot", "ZAI_API_KEY": "call-zai", "PORTKEY_API_KEY": "call-portkey"}
+         "DEEPSEEK_API_KEY": "call-deepseek", "MOONSHOT_API_KEY": "call-moonshot", "ZAI_API_KEY": "call-zai", "PORTKEY_API_KEY": "call-portkey",
+         "AJ_LLM_OFF_PROVIDERS": "none"}
 EXTRA = {"OPENROUTER_MANAGEMENT_KEY": "manage-openrouter", "OPENAI_ADMIN_KEY": "admin-openai", "ANTHROPIC_ADMIN_KEY": "admin-anthropic"}
 
 
@@ -97,7 +98,7 @@ def test_each_key_goes_only_to_its_own_company_and_only_reads(setup, caplog):
     balances.refresh(gw, client)
     owner = {"openrouter": "openrouter.ai", "openai": "api.openai.com", "anthropic": "api.anthropic.com", "deepseek": "api.deepseek.com",
              "moonshot": "api.moonshot.ai", "portkey": "api.portkey.ai"}
-    keys = {**{v: owner[k.split("_")[0].lower()] for k, v in {**CALLS, **EXTRA}.items() if k != "ZAI_API_KEY"}, "call-zai": None}
+    keys = {**{v: owner[k.split("_")[0].lower()] for k, v in {**CALLS, **EXTRA}.items() if k not in ("ZAI_API_KEY", "AJ_LLM_OFF_PROVIDERS")}, "call-zai": None}
     for method, where, headers, params in sites.seen:
         assert method == "GET"
         for key, host in keys.items():

@@ -52,11 +52,14 @@ STRATEGIES = ("best_value", "cost_efficient", "quality_first", "balanced", "late
 DEMOTE = {"QUALITY_BELOW_THRESHOLD", "RELIABILITY_BELOW_THRESHOLD", "LATENCY_LIMIT_EXCEEDED"}
 
 
+BACKUP = "backup"      # asked only when every first choice has failed (router._backups)
+
+
 @dataclass(frozen=True)
 class Candidate:
     provider: str
     model: str
-    selection: str  # proven | untested | compare | explore | resting | proven_poor | stronger_tier | pinned | ordered
+    selection: str  # proven | untested | compare | explore | resting | proven_poor | stronger_tier | pinned | ordered | backup
 
 
 @dataclass(frozen=True)

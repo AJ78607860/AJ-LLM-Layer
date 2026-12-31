@@ -64,41 +64,47 @@
       "note": "Peak price; off-peak is half."
     },
     {
-      "id": "qwen3.8-flash", "provider": "qwen", "tier": "fast",
-      "input": 0.15, "cached": 0.15, "output": 0.47,
-      "context_limit": 991808, "output_limit": 64000,
-      "price_source": "aj_llm_layer/gateway/market.json", "price_checked": "2026-12-28", "price_verified": false
+      "id": "qwen/qwen3.8-flash", "provider": "openrouter", "private_host": false, "tier": "fast",
+      "input": 0.15, "cached": 0.016, "output": 0.47,
+      "context_limit": 1000000, "output_limit": 64000,
+      "price_source": "https://openrouter.ai/api/v1/models", "price_checked": "2026-12-31", "price_verified": true
     },
     {
-      "id": "qwen3.7-plus", "provider": "qwen", "tier": "standard",
-      "input": 0.40, "cached": 0.4, "output": 1.60,
-      "long_context": {"above_input_tokens": 256000, "input": 1.20, "output": 4.80},
-      "context_limit": 991808, "output_limit": 64000,
-      "price_source": "aj_llm_layer/gateway/market.json", "price_checked": "2026-12-28", "price_verified": false
+      "id": "qwen/qwen3.7-plus", "provider": "openrouter", "private_host": false, "tier": "standard",
+      "input": 0.32, "cached": 0.064, "output": 1.28,
+      "long_context": {"above_input_tokens": 256000, "input": 0.96, "cached": 0.192, "output": 3.84},
+      "context_limit": 1000000, "output_limit": 64000,
+      "price_source": "https://openrouter.ai/api/v1/models", "price_checked": "2026-12-31", "price_verified": true
     },
     {
-      "id": "qwen4-max", "provider": "qwen", "tier": "smart",
-      "input": 1.50, "cached": 1.5, "output": 4.50,
-      "context_limit": 991808, "output_limit": 64000,
-      "price_source": "aj_llm_layer/gateway/market.json", "price_checked": "2026-12-28", "price_verified": false
+      "id": "qwen/qwen4-max", "provider": "openrouter", "private_host": false, "tier": "smart",
+      "input": 1.425, "cached": 0.07125, "output": 4.275,
+      "context_limit": 1000000, "output_limit": 64000,
+      "price_source": "https://openrouter.ai/api/v1/models", "price_checked": "2026-12-31", "price_verified": true
     },
     {
-      "id": "kimi-k3.1-pro", "provider": "moonshot", "tier": "smart", "open": true,
-      "input": 2.00, "cached": 2, "output": 10.00,
+      "id": "moonshotai/kimi-k3.1-pro", "provider": "openrouter", "tier": "smart", "open": true,
+      "input": 0.3, "cached": 0.15, "output": 8.0,
       "context_limit": 1048576, "output_limit": 64000,
-      "price_source": "aj_llm_layer/gateway/market.json", "price_checked": "2026-12-28", "price_verified": false
+      "price_source": "https://openrouter.ai/api/v1/models", "price_checked": "2026-12-31", "price_verified": true
     },
     {
-      "id": "glm-5.3-flash", "provider": "zai", "tier": "fast", "open": true,
-      "input": 0.15, "cached": 0.15, "output": 0.50,
-      "context_limit": 1000000, "output_limit": 64000,
-      "price_source": "aj_llm_layer/gateway/market.json", "price_checked": "2026-12-28", "price_verified": false
+      "id": "moonshotai/kimi-k3", "provider": "openrouter", "tier": "smart", "open": true,
+      "input": 0.192, "cached": 0.182, "output": 15.9,
+      "context_limit": 1048576, "output_limit": 64000,
+      "price_source": "https://openrouter.ai/api/v1/models", "price_checked": "2026-12-31", "price_verified": true
     },
     {
-      "id": "glm-5.4", "provider": "zai", "tier": "smart", "open": true,
-      "input": 1.40, "cached": 1.4, "output": 4.40,
-      "context_limit": 1000000, "output_limit": 64000,
-      "price_source": "aj_llm_layer/gateway/market.json", "price_checked": "2026-12-28", "price_verified": false
+      "id": "z-ai/glm-5.3-flash", "provider": "openrouter", "tier": "fast", "open": true,
+      "input": 0.075, "cached": 0.015, "output": 0.25,
+      "context_limit": 1048576, "output_limit": 64000,
+      "price_source": "https://openrouter.ai/api/v1/models", "price_checked": "2026-12-31", "price_verified": true
+    },
+    {
+      "id": "z-ai/glm-5.4", "provider": "openrouter", "tier": "smart", "open": true,
+      "input": 1.4, "cached": 0.26, "output": 4.4,
+      "context_limit": 1048576, "output_limit": 64000,
+      "price_source": "https://openrouter.ai/api/v1/models", "price_checked": "2026-12-31", "price_verified": true
     },
     {
       "id": "gemini-3.5-flash-lite", "provider": "gemini", "tier": "fast",
