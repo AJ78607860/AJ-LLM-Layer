@@ -28,6 +28,7 @@ class Delta:
     """A streamed piece: kind "text" (with text) or "thinking" (the model is reasoning; no content)."""
     kind: str
     text: str = ""
+    part: str = ""     # which message of the answer it belongs to, for an answer that has several
 
 
 StreamItem = Union[Delta, ToolCall, RawCompletion]   # deltas and tool calls in order, then one RawCompletion

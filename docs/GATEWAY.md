@@ -18,14 +18,19 @@ An app already written against the OpenAI Responses API (AJ Assistant) switches 
 - `instructions` and `input` (a string, or messages with text and images).
 - Tool items: `function_call` and `function_call_output`.
 - `tools`: function tools, plus the hosted `web_search`.
-- `tool_choice`, `max_output_tokens`, `temperature`, `text.format` (JSON) and `previous_response_id`.
+- `tool_choice`, `max_output_tokens`, `temperature`, `reasoning.effort`, `text.format` (JSON) and `previous_response_id`.
+- `stream: true`, answered with OpenAI's own events, so the official SDK reads it unchanged.
 
 **OpenAI** receives the request in its own Responses format. Hosted tools work as before. Nothing is stored at OpenAI (`store: false`).
 
 **Anthropic** receives a translation:
 - tools become tool_use and tool_result blocks;
 - `web_search` becomes Anthropic's server web search;
-- images become image blocks.
+- images become image blocks;
+- the pages Claude's web search drew on come back as `url_citation` annotations, and each search as a `web_search_call`;
+- Claude's thinking goes back to it with the tool results, and is dropped once the user speaks again;
+- Claude's thinking counts towards `max_output_tokens`, so below 2,048 it gets 1,024 more to think in and thinks at low effort;
+- a conversation that ends with the assistant gets a short "Continue.", because Claude refuses to go on from its own words.
 
 If a request needs something Anthropic can't do, such as `file_search`, `computer_use` or a non-https image, Anthropic is skipped for that call rather than failing.
 
@@ -40,7 +45,9 @@ If a request needs something Anthropic can't do, such as `file_search`, `compute
 - an outage → `503`;
 - a bad request → `400`.
 
-**Not yet supported:** `stream: true`, `file_id` inputs, and hosted tools other than web search on Anthropic.
+**Streaming.** Text goes out as it is written; JSON answers, tool calls, searches and sources go out whole at the end. Messages come first in a streamed answer's `output`. Until a model starts to answer, a failure is an ordinary HTTP error and other models are tried. Once text has been sent no other model takes over, and a failure is a `response.failed` event.
+
+**Not yet supported:** `file_id` inputs, and hosted tools other than web search on Anthropic.
 
 **Contract evidence:** the real `openai==3.20.0` SDK, the version AJ pins, completed a tool call, a chained follow-up, an unknown chain and an all-providers-out-of-credit case against the running service. It passed on both the Anthropic and the OpenAI route.
 
@@ -99,7 +106,7 @@ The gateway tries the list in order. If a model fails in a way another model cou
 
 **Tool conversations stay on one model.** When an app sends tool results back, the model that asked for the tools goes first, if it may still answer.
 
-High-stakes task families (`financial_analysis`) never get promoted on evidence. The engine keeps them for restricted, owner-approved models (roadmap decision D3). Until that exists they use the untested order.
+High-stakes task families (`financial_analysis`) learn from results behind a high bar. A model is trusted with them only after 500 answers marked by people through `POST /v1/feedback`, at least 95% right at the low end of the range, with no more than 2% failed calls. Self-tests never count towards that. A model that does badly is moved to the back at the ordinary bar (30 results), self-tests included. Until a model passes, these questions use the untested order. This replaces roadmap decision D3, which kept them off evidence altogether.
 
 ## Every model on the market (v0.7)
 
@@ -201,8 +208,8 @@ One background thread (`brain.py`) wakes every 5 minutes. No call ever waits for
 
 - **What it tests:** seven jobs, drawn at random: double-entry postings, VAT owed, bank reconciliation, depreciation and disposals, prepayments and accruals, exchange gains and losses, and checking supplier invoices for duplicates, short deliveries and wrong totals. Stronger models get harder versions. A program makes up the figures and marks the answers, so no judge is paid. Every rule needed is in the question: this tests bookkeeping, not knowledge of a country's tax law.
 - **When:** from the first day, alongside the work platforms already send (`WANTED` in `brain.py`), inside the same daily cap.
-- **Which calls use it:** every call from Caliber (`calibre`), whatever label it came with (`APP_FAMILIES` in `config.py`). The exception is `financial_analysis`, which stays restricted. The strength asked for (`tier`), the privacy rules and the data approvals don't change. From other apps: calls labelled `"task_family": "accounting"`, and calls left on `auto` whose latest message is about bookkeeping (`understand.py`).
-- **What it doesn't change:** `financial_analysis` stays restricted, and Caliber stays on private models. The winner for Caliber is the best model it is allowed to use, not the best on the list.
+- **Which calls use it:** every call from Caliber (`calibre`), whatever label it came with (`APP_FAMILIES` in `config.py`). The exception is `financial_analysis`, which keeps its own label and its higher bar. The strength asked for (`tier`), the privacy rules and the data approvals don't change. From other apps: calls labelled `"task_family": "accounting"`, and calls left on `auto` whose latest message is about bookkeeping (`understand.py`).
+- **What it doesn't change:** `financial_analysis` keeps its higher bar, and Caliber stays on private models. The winner for Caliber is the best model it is allowed to use, not the best on the list.
 - **Real grades beat self-tests.** When a person corrects a posting, send `POST /v1/feedback` with `"correct": false`, and `true` when one is approved unchanged.
 
 Public accounting scores are a reference, never evidence for routing. The dashboard's News page already shows Artificial Analysis's accounting scores. For bookkeeping itself see [DualEntry](https://www.dualentry.com/benchmark) (101 cases, run by an accounting software company) and [Mercor's AccountingBench](https://www.mercor.com/apex/apex-accounting-leaderboard/) (month-end closes).
@@ -210,6 +217,7 @@ Public accounting scores are a reference, never evidence for routing. The dashbo
 ## Speed, and the tools platforms send (v0.8)
 
 - **Storage is never waited for.** Evidence and health are remembered for 5 seconds and refreshed in the background; writes are queued. Other replicas' news can be a few seconds late. If a replica is killed, writes still in its queue are lost.
+- **A Redis outage loses nothing** if the Layer keeps running: up to 30,000 writes (about two thousand calls) are kept in order and written once Redis is back. A write Redis took without managing to say so can be counted twice.
 - **The Layer's own delay is measured on every call:** total time inside the gateway, less the wait for the provider. The dashboard shows a typical call and the slowest 1 in 20 for each platform. It doesn't include the network between the platform and the Layer.
 - **Tools are counted, never touched.** The Layer passes on exactly the tools a platform sends. For each platform the dashboard shows how many go with each call, about how many tokens they take, and which no model asked for in 30 days (at least 30 calls), and suggests dropping those. Only names, sizes and counts are kept.
 - **A platform can trim its own list:** `GET /v1/tools/review` (or `LLMClient.tool_review()`) returns its `unused` tools. Keep any that are rare but needed.
@@ -274,6 +282,15 @@ GET  /v1/status        per provider: key present, approval, available, bench, sp
 ```
 
 **In-process (Python services):** `from aj_llm_layer.gateway import Gateway`, then `Gateway().complete(...)`, `.stream(...)`, `.feedback(...)` and `.leaderboard()`.
+
+## Prompt caching on Claude
+
+Anthropic bills text it has just read at a tenth of the input price or less, but only where a request marks it, and marking costs a quarter more the first time. OpenAI, xAI and DeepSeek do this by themselves. So the Layer marks only text that is likely to come again within five minutes (`providers/prompt_cache.py`):
+
+- the tools and instructions, on a call with tools, in a conversation, or when the same instructions went to the same model in the last five minutes;
+- the newest message, on a call with tools, or in a conversation whose instructions don't change.
+
+An app gets the most from it by keeping what changes (the time, the user) at the end of its instructions, below the line `--- CONTEXT FOR THIS USER AND THIS REQUEST ---`: everything above it is then cached. `input_tokens` counts all the text read, the cost follows Anthropic's real bill, and the `llm_responses` log line shows `cached` and `stored` tokens.
 
 ## Tools, thinking and streaming on `/v1/complete` (v0.6)
 
@@ -466,7 +483,6 @@ Generate a key: `python -c "import secrets; print(secrets.token_urlsafe(48))"`.
 
 ## Not yet built
 
-- Streaming and tool calling on `/v1/responses` (they are on `/v1/complete` since v0.6).
 - Images and audio.
 - Budgets that block calls (CostOS). `AJ_LLM_APP_BUDGETS` only raises alerts.
 - Reusing answers to repeated prompts. It would mean keeping replies, which the Layer never does.

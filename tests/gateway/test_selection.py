@@ -181,11 +181,30 @@ def test_invalid_json_is_graded_wrong_automatically():
     assert summary["graded"] == 1 and summary["correct"] == 0
 
 
-def test_high_stakes_family_never_auto_promotes():
+def finance(gw):
+    return {c.model: c.selection for c in gw.selector.shortlist(req(tier="fast", task_family="financial_analysis"))[0]}
+
+
+def test_high_stakes_work_is_won_only_past_the_high_bar():
+    from aj_llm_layer.gateway.evidence import HIGH_BAR
     gw, _, _ = build()
-    grade(gw, "financial_analysis", "gpt-6.1-terra", 100)
-    first = gw.selector.shortlist(req(tier="fast", task_family="financial_analysis"))[0][0]
-    assert first.selection == "untested"  # engine keeps high-stakes off evidence-based routing
+    for _ in range(60):          # self-tests alone, however good, prove nothing here
+        gw.ledger.practised("financial_analysis", "claude-haiku-5-5", True, latency_ms=900, cost_usd=0.001)
+    grade(gw, "financial_analysis", "gpt-6.1-terra", HIGH_BAR["samples"] - 1)
+    assert "proven" not in finance(gw).values()
+    grade(gw, "financial_analysis", "gpt-6.1-terra", 1)
+    assert next(iter(finance(gw).items())) == ("gpt-6.1-terra", "proven")
+    for _ in range(30):          # 30 mistakes in the last 500: about 94%, so no longer trusted
+        gw.ledger.grade("financial_analysis", "gpt-6.1-terra", False)
+    assert finance(gw)["gpt-6.1-terra"] == "untested"
+
+
+def test_a_model_that_is_bad_at_finance_is_held_back_at_the_usual_bar():
+    gw, _, _ = build()
+    for _ in range(30):
+        gw.ledger.practised("financial_analysis", "claude-haiku-5-5", False, latency_ms=900, cost_usd=0.001)
+    found = finance(gw)
+    assert found["claude-haiku-5-5"] == "proven_poor" and found["gpt-6.1-terra"] == "untested"
 
 
 def test_unknown_task_family_rejected():

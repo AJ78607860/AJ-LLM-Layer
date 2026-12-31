@@ -330,14 +330,14 @@ def test_too_few_calls_or_unproven_work_gives_no_finding():
     assert overview(gw, apps=["calibre"])["not_suggested"][0]["reason"] == "current_unproven"
 
 
-def test_high_stakes_work_is_never_moved_on_evidence():
+def test_high_stakes_work_is_not_moved_on_the_usual_evidence():
     gw = fresh()
     add(gw, 1000, family="financial_analysis")
     prove(gw, "financial_analysis", S, 200, 195)
     prove(gw, "financial_analysis", H, 200, 195)
     o = overview(gw, apps=["calibre"])
     assert o["findings"] == [] and o["not_suggested"][0]["restricted"] is True
-    assert "High-stakes work never moves" in fill(o)["efficiency"]
+    assert "High-stakes work moves only to a model that people have marked right" in fill(o)["efficiency"]
 
 
 def test_the_plan_merges_one_change_and_adds_controls(figures):

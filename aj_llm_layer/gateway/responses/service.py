@@ -14,15 +14,19 @@ from __future__ import annotations
 
 import logging
 import time
+from dataclasses import dataclass
+from typing import Iterator
 
 from ..errors import FALLBACK_KINDS, MODEL_FAULTS, RETRY_KINDS, ErrorKind, ProviderError
+from ..providers.base import Delta
 from ..types import Attempt, CompletionRequest, Message, Usage
+from .events import Events
 from .items import Conversation, UnsupportedInput, parse_input
 from ..router import _FALLBACK_SKIPS, Run, _json_in
 from ..selector import BACKUP
 from ..usage import Billed
 from .store import ResponseStore
-from .translate import (anthropic_output, anthropic_request, can_serve, items_to_conversation, new_id,
+from .translate import (anthropic_output, anthropic_request, can_serve, items_to_conversation, kept_turn, new_id,
                         openai_output, openai_request, wants_json)
 
 log = logging.getLogger("aj.llm_layer.gateway.responses")
@@ -99,6 +103,14 @@ def _tool_name(item: dict, ending: str = "") -> str:
     return "web_search" if kind.startswith("web_search") else kind
 
 
+@dataclass
+class _Heard:
+    """What one streamed attempt has given so far."""
+    began: bool = False      # the company is answering, so it charges
+    written: int = 0         # characters
+    sent: bool = False       # the app has seen some of it, so no other model may take over
+
+
 class ResponsesService:
     def __init__(self, gateway, store: ResponseStore | None = None, *, retry_delay: float | None = None):
         self.gw = gateway
@@ -127,11 +139,52 @@ class ResponsesService:
 
     # -- main ------------------------------------------------------------------
     def respond(self, body: dict, *, app: str, data_class: str = "personal", model_pool: str | None = None) -> dict:
+        """The whole answer at once, as OpenAI's `response` object."""
+        steps = self._answer(body, app=app, data_class=data_class, model_pool=model_pool)
+        while True:
+            try:
+                next(steps)
+            except StopIteration as end:
+                return end.value
+
+    def stream(self, body: dict, *, app: str, data_class: str = "personal", model_pool: str | None = None) -> Iterator[dict]:
+        """The answer as OpenAI's stream events. Nothing comes out until a model has begun to answer: until then a
+        failure is raised as a ResponsesError, like `respond`'s. After that it is a `response.failed` event."""
+        events, response_id = Events(), new_id("resp")
+        shell = {"id": response_id, "object": "response", "created_at": int(time.time()), "status": "in_progress",
+                 "model": "", "output": [], "error": None, "incomplete_details": None, "usage": None, "metadata": {}}
+        if isinstance(body, dict):
+            shell |= {"instructions": body.get("instructions"), "tools": body.get("tools") or [],
+                      "tool_choice": body.get("tool_choice", "auto"), "metadata": body.get("metadata") or {},
+                      "parallel_tool_calls": bool(body.get("parallel_tool_calls", True)),
+                      "previous_response_id": body.get("previous_response_id")}
+        steps = self._answer(body, app=app, data_class=data_class, model_pool=model_pool, streamed=True,
+                             response_id=response_id)
+        try:
+            while True:
+                try:
+                    model, delta = next(steps)
+                except StopIteration as end:
+                    yield from events.begin({**shell, "model": end.value["model"]})
+                    yield from events.finish(end.value)
+                    return
+                shell["model"] = model
+                yield from events.begin(dict(shell))
+                if delta.text:
+                    yield from events.text(delta.text, delta.part)
+        except ResponsesError as exc:
+            if not events.begun:
+                raise
+            yield from events.fail(shell, exc.code, str(exc))
+        finally:
+            steps.close()
+
+    def _answer(self, body: dict, *, app: str, data_class: str, model_pool: str | None, streamed: bool = False,
+                response_id: str | None = None):
+        """Runs the call. Streamed, it yields (model, Delta) as the answer is written; the return value is the answer."""
         began = time.monotonic()
         if not isinstance(body, dict):
             raise _bad("request body must be a JSON object")
-        if body.get("stream"):
-            raise _bad("streaming is not supported by the AJ LLM Layer yet", "stream", "unsupported_parameter")
         # AJ's classes: "public"/"non_personal" may go anywhere; everything else (personal, sensitive, unknown)
         # is personal data and only goes to providers approved for it.
         data_class = "non_personal" if data_class in ("non_personal", "public") else "personal"
@@ -166,15 +219,39 @@ class ResponsesService:
 
         started = time.monotonic()
         try:
-            return self._run(run, attempts, started, body=body, convo=convo, previous=previous, data_class=data_class,
-                             tools=tools, instructions=instructions, understanding=understanding)
-        except Exception:
-            if not run.counted:   # a fault of ours still counts as a call
-                self.gw.count(run, attempts, error="internal", latency_ms=int((time.monotonic() - started) * 1000))
+            return (yield from self._run(
+                run, attempts, started, body=body, convo=convo, previous=previous, data_class=data_class, tools=tools,
+                instructions=instructions, understanding=understanding, streamed=streamed,
+                response_id=response_id or new_id("resp")))
+        except BaseException as exc:
+            if not run.counted:   # the app hung up, or a fault of ours: still a call
+                self.gw.count(run, attempts, error="stopped" if isinstance(exc, GeneratorExit) else "internal",
+                              latency_ms=int((time.monotonic() - started) * 1000))
             raise
 
+    @staticmethod
+    def _listen(upstream, heard: _Heard, model: str, whole: bool):
+        """Pass a provider's stream on. `whole`: the text is checked first, so it goes out at the end instead."""
+        try:
+            while True:
+                try:
+                    item = next(upstream)
+                except StopIteration as end:
+                    return end.value
+                heard.began = True
+                if not isinstance(item, Delta):
+                    continue                     # a tool call: sent whole with the finished answer
+                heard.written += len(item.text)
+                if item.text and not whole:
+                    heard.sent = True
+                    yield model, item
+                else:
+                    yield model, Delta("thinking")
+        finally:
+            upstream.close()
+
     def _run(self, run: Run, attempts: list[Attempt], started: float, *, body: dict, convo: Conversation, previous,
-             data_class: str, tools: list, instructions, understanding: dict) -> dict:
+             data_class: str, tools: list, instructions, understanding: dict, streamed: bool, response_id: str):
         app, request, candidates, prev_id = run.app, run.request, run.candidates, body.get("previous_response_id")
         last: ProviderError | None = None
         rejected: set[str] = set()   # providers that answered 400: try a different provider, not their other models
@@ -197,22 +274,34 @@ class ResponsesService:
             self.gw.live.trying(run.live, name, self.gw.label(name, model), attempts)
             run.asking = (name, model)
             for attempt_no in (1, 2, 3):
-                t0 = time.monotonic()
+                t0, heard = time.monotonic(), _Heard()
                 try:
                     timeout = min(ATTEMPT_TIMEOUT, max(5.0, REQUEST_BUDGET - (time.monotonic() - started)))
-                    raw = self.gw._providers[name].post(path, payload, timeout=timeout)
+                    provider = self.gw._providers[name]
+                    if streamed and hasattr(provider, "post_stream"):
+                        raw = yield from self._listen(provider.post_stream(path, payload, timeout), heard, model,
+                                                      wants_json(body.get("text")))
+                    else:
+                        raw = provider.post(path, payload, timeout=timeout)
                     output, usage, status = parse(raw)
+                except GeneratorExit:            # the app hung up: the company still charges for what it wrote
+                    self.gw._bill_part(run, name, model, heard.written)
+                    raise
                 except ProviderError as exc:
                     run.waited += time.monotonic() - t0
                     ms = int((time.monotonic() - t0) * 1000)
                     attempts.append(Attempt(provider=name, model=model, outcome=exc.kind.value, latency_ms=ms))
                     last = exc
+                    if heard.began:
+                        self.gw._bill_part(run, name, model, heard.written)
                     self.gw.health.record_failure(name, exc.kind, exc.retry_after)
                     self.gw.health.note(name, model, exc.kind)
                     if exc.kind in MODEL_FAULTS:
                         self.gw.ledger.record_attempt(request.task_family, model, ok=False,
                                                       timeout=exc.kind is ErrorKind.TIMEOUT, latency_ms=ms,
                                                       cost_usd=None)
+                    if heard.sent:
+                        raise self._failed(run, attempts, started, exc) from None
                     if exc.kind in RETRY_KINDS and attempt_no == 1 and time.monotonic() - started < REQUEST_BUDGET / 2:
                         if self._retry_delay:
                             time.sleep(self._retry_delay)
@@ -237,18 +326,21 @@ class ResponsesService:
                 self.gw.ledger.record_attempt(request.task_family, model, ok=True, timeout=False,
                                               latency_ms=ms, cost_usd=cost, usage=Usage(**usage))
                 call_id = self.gw.ledger.new_call(family=request.task_family, model=model, provider=name, app=app)
-                response_id = new_id("resp")
-                self.store.put(response_id, app=app, data_class=data_class,
-                               items=convo.items + items_to_conversation(output), provider=name, model=model)
+                reply = items_to_conversation(output)
+                if name == "anthropic":
+                    reply = kept_turn(model, raw, len(reply)) + reply
+                self.store.put(response_id, app=app, data_class=data_class, items=convo.items + reply, provider=name,
+                               model=model)
                 fallback = any((not a.outcome.startswith("skipped:") or a.outcome.startswith(_FALLBACK_SKIPS))
                                and a.outcome != "ok" for a in attempts[:-1])
                 text = "".join(c.get("text") or "" for i in output if i.get("type") == "message"
                                for c in i.get("content") or [] if isinstance(c, dict)
                                and c.get("type") == "output_text")
                 log.info("llm_responses app=%s family=%s tier=%s provider=%s model=%s selection=%s latency_ms=%d "
-                         "in_tokens=%d out_tokens=%d tool_calls=%d chained=%s fallback=%s attempts=%s",
+                         "in_tokens=%d cached=%d stored=%d out_tokens=%d tool_calls=%d chained=%s fallback=%s attempts=%s",
                          app, request.task_family, request.tier, name, model, cand.selection,
-                         int((time.monotonic() - started) * 1000), usage["input_tokens"], usage["output_tokens"],
+                         int((time.monotonic() - started) * 1000), usage["input_tokens"],
+                         usage.get("cached_tokens", 0), usage.get("stored_tokens", 0), usage["output_tokens"],
                          sum(1 for i in output if i.get("type") == "function_call"), previous is not None, fallback,
                          ",".join(f"{a.provider}/{a.model}:{a.outcome}" for a in attempts))
                 self.gw.count(run, attempts, provider=name, model=model, selection=cand.selection, fallback=fallback,
@@ -278,6 +370,11 @@ class ResponsesService:
                 continue
             if last is not None and last.kind not in FALLBACK_KINDS:
                 break
+        raise self._failed(run, attempts, started, last)
+
+    def _failed(self, run: Run, attempts: list[Attempt], started: float, last: ProviderError | None) -> ResponsesError:
+        """Count and log a call no model could answer, and say so in OpenAI's shape."""
+        app, request = run.app, run.request
         kind = last.kind if last else self._skip_kind(attempts)
         status, etype, code = _ERROR[kind]
         if last is None and kind is ErrorKind.BAD_REQUEST:
@@ -286,8 +383,8 @@ class ResponsesService:
                     request.tier, kind.value, ",".join(f"{a.provider}/{a.model}:{a.outcome}" for a in attempts))
         self.gw.count(run, attempts, error=kind.value, latency_ms=int((time.monotonic() - started) * 1000))
         message = (f"no model could answer ({kind.value})" if last is None else f"all models failed (last: {last})")
-        raise ResponsesError(status, message, etype, code, attempts=tuple(attempts),
-                             retry_after=self.gw.retry_after(attempts))
+        return ResponsesError(status, message, etype, code, attempts=tuple(attempts),
+                              retry_after=self.gw.retry_after(attempts))
 
     def _skip_kind(self, attempts) -> ErrorKind:
         for a in attempts:

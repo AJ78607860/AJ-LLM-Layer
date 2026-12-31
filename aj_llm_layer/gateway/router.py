@@ -37,9 +37,9 @@ import httpx
 from .catalog import Catalog, load_catalog
 from .config import APP_FAMILIES, CORE_PROVIDERS, NOT_OPEN, ONLY_WHEN_NAMED, GatewayConfig, ProviderConfig, load_config
 from .errors import FALLBACK_KINDS, MODEL_FAULTS, RETRY_KINDS, ErrorKind, GatewayError, ProviderError
-from .evidence import EvidenceLedger
+from .evidence import HIGH_STAKES, EvidenceLedger
 from .health import MemoryStore, ProviderHealth, build_store
-from .insight import RESTRICTED_FAMILIES, snapshot, standing
+from .insight import snapshot, standing
 from .live import LiveCalls
 from .market import Market
 from .providers import AnthropicProvider, CompatibleProvider, OpenAIProvider, Provider, XAIProvider
@@ -255,7 +255,7 @@ class Gateway:
         wants_open = request.wants_open
         request, understanding = resolve(request)
         family = APP_FAMILIES.get(app.lower())
-        if family and request.task_family not in (family, *RESTRICTED_FAMILIES):
+        if family and request.task_family not in (family, *HIGH_STAKES):
             request = request.model_copy(update={"task_family": family})
             understanding = {**understanding, "family_source": "app_rule"}
         pool = self.config.pool(app, request.model_pool)
@@ -600,7 +600,7 @@ class Gateway:
             return round((usage.input_tokens * price[0] + usage.output_tokens * price[1]) / 1_000_000, 8)
         entry = self.catalog.get(model)
         if entry and provider in (None, entry.provider):
-            return entry.cost(usage.input_tokens, usage.output_tokens, usage.cached_tokens)
+            return entry.cost(usage.input_tokens, usage.output_tokens, usage.cached_tokens, usage.stored_tokens)
         return self.market.cost(provider, model, usage.input_tokens, usage.output_tokens) if provider else None
 
     def use_catalog(self, catalog: Catalog) -> None:

@@ -56,6 +56,23 @@ class OpenAIProvider:
         return post_json(self._client, self.name, self._base + path, headers=self._headers,
                          body=body, timeout=timeout, classify=self.classify)
 
+    def post_stream(self, path: str, body: dict, timeout: float) -> Iterator[Delta]:
+        """`post` to the Responses API, streamed: the text as it is written, then the whole answer as the return value."""
+        for event, data in stream_sse(self._client, self.name, self._base + path, headers=self._headers,
+                                      body={**body, "stream": True}, timeout=timeout, classify=self.classify):
+            kind = data.get("type") or event
+            if kind == "response.created":
+                yield Delta("thinking")
+            elif kind == "response.output_text.delta" and data.get("delta"):
+                yield Delta("text", str(data["delta"]), str(data.get("item_id") or ""))
+            elif kind in ("response.completed", "response.incomplete"):
+                return data.get("response") or {}
+            elif kind == "response.failed":
+                raise self.classify(500, data.get("response") or {})
+            elif kind == "error":
+                raise self.classify(500, {"error": data.get("error") if isinstance(data.get("error"), dict) else data})
+        raise ProviderError(ErrorKind.UNAVAILABLE, self.name, "stream ended early")
+
     def body(self, request: CompletionRequest, model: str) -> dict:
         messages = []
         if request.system:

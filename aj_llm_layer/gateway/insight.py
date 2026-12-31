@@ -16,6 +16,7 @@ from .balances import accounts
 from .catalog import TIER_RANK
 from .types import CompletionRequest, Message, Usage
 from .brain_settings import BrainSettings
+from .evidence import HIGH_BAR, HIGH_STAKES
 from .usage import ANY_TOOL, NONE, UNMATCHED, answered, clean, own_delay, percentile
 from .value import forecasts, full_cost, typical_ms
 
@@ -28,7 +29,6 @@ FORCED_SHARE = .1
 BUDGET_WARNING = .8
 TRYING = {"untested", "explore", "compare"}
 FORCED = {"pinned", "ordered"}
-RESTRICTED_FAMILIES = {"financial_analysis"}   # routing never promotes these on evidence (decision D3)
 
 
 # -- the brain ---------------------------------------------------------------------
@@ -46,9 +46,12 @@ def standing(gateway, family: str) -> list[dict]:
               or (e["latency_p95_ms"] or 0) > s.max_latency_ms):
             state = "poor"
         else:
-            state = "learning" if stale or family in RESTRICTED_FAMILIES else "proven"
+            short = family in HIGH_STAKES and (
+                e["graded"] < HIGH_BAR["samples"] or e["accuracy_lower_bound"] < HIGH_BAR["quality"]
+                or (e["failure_rate"] or 0) > HIGH_BAR["failure"])
+            state = "learning" if stale or short else "proven"
         rows.append({"model": m.id, "provider": m.provider, "tier": m.tier, "state": state, "stale": stale,
-                     "restricted": family in RESTRICTED_FAMILIES, "list_price": m.input + m.output, **e})
+                     "restricted": family in HIGH_STAKES, "list_price": m.input + m.output, **e})
     rank = {"proven": 0, "learning": 1, "poor": 2}
     value = _full_costs(gateway, family, [r for r in rows if r["state"] == "proven"]) if s.strategy == "best_value" else {}
     rows.sort(key=lambda r: (rank[r["state"]], value.get(r["model"], 0.0),
@@ -461,7 +464,7 @@ def _findings(gateway, month, boards) -> tuple[list[dict], list[dict]]:
             continue
         if x is None or x["state"] != "proven":
             rejected.append({**base, "reason": "current_unproven", "graded": x["graded"] if x else 0,
-                             "restricted": family in RESTRICTED_FAMILIES})
+                             "restricted": family in HIGH_STAKES})
             continue
         good, blocked = [], []
         for cost, r in cheaper:

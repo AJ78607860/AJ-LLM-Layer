@@ -173,6 +173,8 @@ class Usage(_Strict):
     # How many of the input tokens the company had kept from earlier calls and bills at its lower price. Left out of
     # what apps receive, because an app holding an older copy of this class refuses fields it doesn't know.
     cached_tokens: int = Field(default=0, exclude=True)
+    # Anthropic only: input tokens it stored for the next call, billed at a quarter more. Left out for the same reason.
+    stored_tokens: int = Field(default=0, exclude=True)
 
 
 class Attempt(_Strict):
