@@ -194,6 +194,7 @@ OpenAI and Anthropic don't offer an API to read a prepaid balance, so the Layer 
    - Outages and timeouts don't bench. The gateway retries, then falls back.
 2. **Proactive spend limit (optional).** Set `AJ_LLM_SPEND_LIMITS` a little under your prepaid balance for each provider. Spend is counted from token usage at catalogue prices. Once a provider reaches its limit for the month, it is skipped before it runs dry. A limit set on the company's own account works too: when the company says it is reached, the call goes to the next allowed company and the full one is rested.
 3. **Shared state.** With `AJ_LLM_STATE_REDIS_URL` set, every worker and replica sees the same benches, spend and evidence. Without it, each process tracks its own. If Redis goes down, the gateway falls back to memory and never blocks a reply.
+   To move to another Redis, set `AJ_LLM_STATE_REDIS_MOVE_TO` to its address and leave `AJ_LLM_STATE_REDIS_URL` alone. The next start copies everything across, once, and uses the new one. The old one is only read, and stays in use if the copy fails. Calls answered by the old version while the new one starts are missing from the new history. The log says `history_moved keys=N`.
 4. **Topped up?** `POST /v1/admin/providers/<name>/reset` with the admin key (`AJ_LLM_ADMIN_KEY`) puts the provider back in use immediately.
 
 ## Using it
@@ -384,6 +385,7 @@ AJ approved OpenAI, Anthropic and xAI for private source code on 27 December 202
 | `AJ_LLM_BRAIN_USD_PER_DAY` | Most the brain may spend a day on checks and self-tests. 0 switches them off | 0.50 |
 | `AJ_LLM_ALERT_URL` | https webhook for alerts, Slack-compatible | no alerts |
 | `AJ_LLM_STATE_REDIS_URL` | Share credit, health, evidence and usage history across replicas and restarts | in-memory |
+| `AJ_LLM_STATE_REDIS_MOVE_TO` | Another Redis to copy that history to, once, and then use | none |
 | `AJ_LLM_ADMIN_KEY` | Owner key for the dashboard, its endpoints and the reset endpoint (32+ chars) | all of them off (503) |
 | `AJ_LLM_PROVIDER_ORDER` | Loads only these companies, in this order for `ordered` mode | every company with a key |
 | `AJ_LLM_<PROVIDER>_MODEL_<TIER>` | `ordered` mode only | cheapest in the tier |

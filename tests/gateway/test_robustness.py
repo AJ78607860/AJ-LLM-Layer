@@ -1,5 +1,8 @@
 """Calls that go wrong slowly, partly or at the wrong moment: time limits, cut-off streams, rate limits, full slots."""
 import json
+import os
+import shutil
+import subprocess
 import threading
 import time
 
@@ -13,7 +16,7 @@ from aj_llm_layer.gateway import (ErrorKind, Gateway, GatewayError, Message, Pro
 from aj_llm_layer.gateway import http as gateway_http
 from aj_llm_layer.gateway import router as gateway_router
 from aj_llm_layer.gateway.evidence import EvidenceLedger
-from aj_llm_layer.gateway.health import MemoryStore, RedisStore
+from aj_llm_layer.gateway.health import Add, MemoryStore, Put, RedisStore, moved
 from aj_llm_layer.gateway.providers import AnthropicProvider, OpenAIProvider, RawCompletion
 from aj_llm_layer.gateway.providers.base import post_json
 from aj_llm_layer.gateway.responses import ResponsesError, ResponsesService
@@ -323,3 +326,61 @@ def test_slow_calls_leave_the_rest_of_the_service_free(setup, monkeypatch):  # n
 
 def test_the_list_of_routes_is_not_public():
     assert TestClient(app).get("/openapi.json").status_code == 404
+
+
+# ---- moving the history to another Redis -----------------------------------------------------------
+
+@pytest.fixture
+def two_redis(tmp_path):
+    """Two real servers: the copy uses DUMP and RESTORE, which a stub can't stand in for."""
+    server = os.environ.get("AJ_TEST_REDIS_SERVER") or shutil.which("redis-server")
+    if not server:
+        pytest.skip("no redis-server")
+    import redis
+    running, clients = [], []
+    for name in ("old", "new"):
+        where = tmp_path / f"{name}.sock"
+        running.append(subprocess.Popen([server, "--port", "0", "--unixsocket", str(where), "--save", "", "--dir",
+                                         str(tmp_path)], stdout=subprocess.DEVNULL))
+        client = redis.Redis(unix_socket_path=str(where))
+        for _ in range(100):
+            try:
+                client.ping()
+                break
+            except redis.ConnectionError:
+                time.sleep(.05)
+        clients.append(client)
+    yield clients
+    for process in running:
+        process.kill()
+        process.wait()
+
+
+def test_the_history_moves_once_and_whole(two_redis):
+    old, new = two_redis
+    before = RedisStore(old, environment="staging")
+    for n in range(450):
+        before.put(f"call:{n}", "x", 1000)
+    before.hincr("ev:writing:m", "calls", 7)
+    before.push_capped("lat:writing:m", 12.0, 5)
+    before.apply([Add("use:day:2026-12-30", {"a|calls": 3.0}, 5000)], [Put("use:last", "a", "9", 5000)])
+    old.set("someone-else", "1")
+    assert moved(old, new)
+    after = RedisStore(new, environment="staging")
+    assert after.hgetall("ev:writing:m") == {"calls": 7} and after.keys("ev:") == ["ev:writing:m"]
+    assert after.get_list("lat:writing:m") == [12.0] and after.fetch("call:449") == "x"
+    assert after.read_many(["use:day:2026-12-30", "use:last"]) == [{"a|calls": "3"}, {"a": "9"}]
+    ours = RedisStore.PREFIX + "staging:"
+    assert 0 < new.ttl(ours + "call:0") <= 1000 and 0 < new.ttl(ours + "use:last") <= 5000
+    assert not new.exists("someone-else") and len(old.keys()) == len(new.keys())    # theirs stays, our marker is extra
+    after.hincr("ev:writing:m", "calls", 1)
+    assert moved(old, new) and after.hgetall("ev:writing:m") == {"calls": 8}        # a restart doesn't copy again
+
+
+def test_a_copy_that_fails_keeps_the_old_store(two_redis):
+    old, new = two_redis
+    RedisStore(old, environment="staging").hincr("ev:writing:m", "calls", 7)
+    new.config_set("maxmemory", "1")        # refuses every write, like a store that is full
+    assert not moved(old, new)
+    new.config_set("maxmemory", "0")
+    assert moved(old, new) and RedisStore(new, environment="staging").hgetall("ev:writing:m") == {"calls": 7}

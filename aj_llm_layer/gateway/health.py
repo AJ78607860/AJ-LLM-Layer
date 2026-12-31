@@ -546,12 +546,55 @@ class ProviderHealth:
         return out
 
 
+MOVED = "aj-llm:gateway-moved"       # set in the new Redis once everything has been copied
+
+
+def moved(old, new) -> bool:
+    """Copy everything the gateway keeps from one Redis to another, once. True: use the new one from now on.
+
+    The old one is only read, never changed, so it stays as a backup. If anything goes wrong before the copy is
+    complete the answer is False and the old one stays in use; the next start begins again from the top."""
+    try:
+        if new.exists(MOVED):
+            return True
+    except Exception as exc:  # noqa: BLE001 - it may hold the history already, so going back would split it in two
+        log.warning("history_move_unknown error=%s; using the new store", type(exc).__name__)
+        return True
+    try:
+        keys, copied = list(old.scan_iter(match=RedisStore.PREFIX + "*", count=500)), 0
+        for start in range(0, len(keys), 200):
+            some = keys[start:start + 200]
+            read = old.pipeline(transaction=False)
+            for key in some:
+                read.dump(key)
+                read.pttl(key)
+            found = read.execute()
+            write = new.pipeline(transaction=False)
+            for key, value, ttl in zip(some, found[::2], found[1::2]):
+                if value is not None and ttl != 0:              # None: it expired since the scan
+                    write.restore(key, max(ttl, 0), value, replace=True)
+                    copied += 1
+            write.execute()
+        if copied < len(keys) * .9:
+            raise RuntimeError("too many keys missing")
+        new.set(MOVED, int(time.time()))
+        log.warning("history_moved keys=%d", copied)
+        return True
+    except Exception as exc:  # noqa: BLE001
+        log.warning("history_not_moved error=%s; still using the old store", type(exc).__name__)
+        return False
+
+
 def build_store(env: dict[str, str]) -> Store:
     url = (env.get("AJ_LLM_STATE_REDIS_URL") or "").strip()
     if not url:
         return MemoryStore()
     try:
         import redis
+        target = (env.get("AJ_LLM_STATE_REDIS_MOVE_TO") or "").strip()
+        if target and target != url and moved(redis.Redis.from_url(url, socket_timeout=10, socket_connect_timeout=5),
+                                              redis.Redis.from_url(target, socket_timeout=10, socket_connect_timeout=5)):
+            url = target
         client = redis.Redis.from_url(url, socket_timeout=0.5, socket_connect_timeout=0.5)
         return RedisStore(client, environment=(env.get("AJ_ENVIRONMENT") or "default").strip().lower(),
                           remember=REMEMBER)
