@@ -69,5 +69,13 @@ class _Pipeline:
             return self
         return queue
 
-    def execute(self):
-        return [getattr(self._client, name)(*args) for name, args in self._queue]
+    def execute(self, raise_on_error=True):
+        out = []
+        for name, args in self._queue:
+            try:
+                out.append(getattr(self._client, name)(*args))
+            except Exception as exc:  # noqa: BLE001 - as redis does it
+                if raise_on_error:
+                    raise
+                out.append(exc)
+        return out
