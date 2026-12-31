@@ -35,11 +35,11 @@ from typing import Callable, Iterator
 import httpx
 
 from .catalog import Catalog, load_catalog
-from .config import CORE_PROVIDERS, NOT_OPEN, ONLY_WHEN_NAMED, GatewayConfig, ProviderConfig, load_config
+from .config import APP_FAMILIES, CORE_PROVIDERS, NOT_OPEN, ONLY_WHEN_NAMED, GatewayConfig, ProviderConfig, load_config
 from .errors import FALLBACK_KINDS, MODEL_FAULTS, RETRY_KINDS, ErrorKind, GatewayError, ProviderError
 from .evidence import EvidenceLedger
 from .health import MemoryStore, ProviderHealth, build_store
-from .insight import snapshot, standing
+from .insight import RESTRICTED_FAMILIES, snapshot, standing
 from .live import LiveCalls
 from .market import Market
 from .providers import AnthropicProvider, CompatibleProvider, OpenAIProvider, Provider, XAIProvider
@@ -253,6 +253,10 @@ class Gateway:
         answer: the app's own rule, narrowed to private or to open models if the call asks for that."""
         wants_open = request.wants_open
         request, understanding = resolve(request)
+        family = APP_FAMILIES.get(app.lower())
+        if family and request.task_family not in (family, *RESTRICTED_FAMILIES):
+            request = request.model_copy(update={"task_family": family})
+            understanding = {**understanding, "family_source": "app_rule"}
         pool = self.config.pool(app, request.model_pool)
         return request.model_copy(update={"model_pool": pool, "open_only": wants_open}), \
             {**understanding, "model_pool": "open" if wants_open else pool}

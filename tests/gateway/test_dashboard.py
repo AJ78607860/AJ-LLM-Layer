@@ -237,9 +237,9 @@ def test_what_the_brain_learns_is_noted_once(seed):
     from .test_usage import ask
     gw = fresh(seed=seed)
     for _ in range(80):
-        out = gw.complete(ask(), app="calibre")
-        gw.feedback(out.call_id, True, app="calibre")
-    events = overview(gw, apps=["calibre"])["learned"]["events"]
+        out = gw.complete(ask(), app="ledgers_lab")
+        gw.feedback(out.call_id, True, app="ledgers_lab")
+    events = overview(gw, apps=["ledgers_lab"])["learned"]["events"]
     proven = [e for e in events if e["kind"] == "proven"]
     assert proven and all(e["kind"] in ("proven", "best") and e["family"] == "writing" for e in events)
     assert len({(e["kind"], e["model"]) for e in events}) == len(events)
@@ -261,10 +261,10 @@ def test_one_real_decision_is_explained():
     gw = fresh()
     prove(gw, "writing", S, 200, 190)
     gw.selector.settings = type(gw.selector.settings)(explore_rate=0)
-    gw.complete(ask(), app="calibre")
-    d = overview(gw, apps=["calibre"])["decision"]
+    gw.complete(ask(), app="ledgers_lab")
+    d = overview(gw, apps=["ledgers_lab"])["decision"]
     why = {m["model"]: m["why"] for m in d["models"]}
-    assert d["app"] == "calibre" and why[S] == "picked:proven" and why[L] == "untested"
+    assert d["app"] == "ledgers_lab" and why[S] == "picked:proven" and why[L] == "untested"
     assert why[O] == "stronger_tier" and why[H] == "weaker_tier:fast"
 
 

@@ -178,7 +178,7 @@ def school(rounds=300, usd=100, **kw):
     gw, _, brain, clock = setup(usd=usd)
     staff = {n: Judge(n, **kw.get(n, {})) for n in ("openai", "anthropic")}
     gw._providers.update(staff)
-    gw.complete(req(tier="fast", task_family="writing"), app="calibre")     # real work, so it is practised first
+    gw.complete(req(tier="fast", task_family="writing"), app="ledgers_lab")     # real work, so it is practised first
     for _ in range(rounds):
         clock.now += 300
         brain.practice()

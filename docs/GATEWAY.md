@@ -56,7 +56,7 @@ Apps can leave `task_family` and `tier` as `"auto"`, which is the default. The L
   - `standard` otherwise, including any general question that matches no category.
 - **Accuracy (author-measured, not independent evidence):** on the 35 questions in `tests/fixtures/understand_cases.v1.json` it gets 34/35 families and 35/35 tiers. The questions and labels were written by the same author as the rules, and 5 tier labels were revised on 25 Nov after review (four general questions from fast to standard, one landlord email to smart). Treat this as a regression guard. A real accuracy figure needs an independently labelled set. The same goes for `stakes_cases.v1.json`: 59 easy questions with a risky word in them, 54 of which used to go to the top tier, and 73 risky ones, which must all still reach it.
 - **What the reply shows:** the family and tier used, and `understanding` (whether each came from the app or the Layer, the confidence, and the names of the rules that fired; never any text).
-- **App labels win.** AJ, for example, can keep sending what its own analyser decided.
+- **App labels win,** except for Caliber, whose calls all count as accounting (see [the accounting specialist](#the-accounting-specialist)). AJ, for example, can keep sending what its own analyser decided.
 - **Escalation:** if a model's answer fails an objective check (it's empty, or JSON was asked for and the answer isn't valid JSON), the Layer grades it wrong and tries a stronger tier. If nothing passes, it returns the best answer it got.
 
 The vocabulary follows AJ's existing analysers (`core/router/analysis.py` and `universal_ai_gateway/classifier.py`), generalised so every app gets the same behaviour.
@@ -201,7 +201,7 @@ One background thread (`brain.py`) wakes every 5 minutes. No call ever waits for
 
 - **What it tests:** seven jobs, drawn at random: double-entry postings, VAT owed, bank reconciliation, depreciation and disposals, prepayments and accruals, exchange gains and losses, and checking supplier invoices for duplicates, short deliveries and wrong totals. Stronger models get harder versions. A program makes up the figures and marks the answers, so no judge is paid. Every rule needed is in the question: this tests bookkeeping, not knowledge of a country's tax law.
 - **When:** from the first day, alongside the work platforms already send (`WANTED` in `brain.py`), inside the same daily cap.
-- **Which calls use it:** calls labelled `"task_family": "accounting"`, and calls left on `auto` whose latest message is about bookkeeping (`understand.py`). An app's own label always wins, so an app that labels its accounting calls something else doesn't benefit until it changes the label.
+- **Which calls use it:** every call from Caliber (`calibre`), whatever label it came with (`APP_FAMILIES` in `config.py`). The exception is `financial_analysis`, which stays restricted. The strength asked for (`tier`), the privacy rules and the data approvals don't change. From other apps: calls labelled `"task_family": "accounting"`, and calls left on `auto` whose latest message is about bookkeeping (`understand.py`).
 - **What it doesn't change:** `financial_analysis` stays restricted, and Caliber stays on private models. The winner for Caliber is the best model it is allowed to use, not the best on the list.
 - **Real grades beat self-tests.** When a person corrects a posting, send `POST /v1/feedback` with `"correct": false`, and `true` when one is approved unchanged.
 
