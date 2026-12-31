@@ -33,8 +33,10 @@ from .openai import _EFFORT, _finish, _messages
 log = logging.getLogger(__name__)
 
 JSON_ONLY = "Respond with a single valid JSON object and nothing else."
-_NO_CREDIT = ("insufficient_quota", "balance", "credit", "arrear", "recharge", "spending limit", "exceeded_current_quota")
+_NO_CREDIT = ("insufficient_quota", "balance", "credit", "arrear", "recharge", "spending limit", "exceeded_current_quota",
+              "freetieronly")                              # Alibaba: free quota used, and paying is switched off
 _NO_MODEL = ("not found", "not_found", "not exist", "not a valid model")
+_ONE_MODEL = ("model.accessdenied", "endpoint.accessdenied")    # Alibaba: the key works, but not for this model
 _NO_SIGNATURE = {"google": {"thought_signature": "skip_thought_signature_validator"}}
 
 
@@ -82,7 +84,7 @@ def _label(value) -> str:
     """A company's short code, fit for the log. Anything that could be a sentence, a name or a key becomes `other`."""
     if value in (None, ""):
         return "-"
-    return str(value) if re.fullmatch(r"[A-Za-z_]{1,40}|\d{1,5}", str(value)) else "other"
+    return str(value) if re.fullmatch(r"[A-Za-z_]{1,40}(\.[A-Za-z_]{1,40}){0,2}|\d{1,5}", str(value)) else "other"
 
 
 class CompatibleProvider:
@@ -133,6 +135,8 @@ class CompatibleProvider:
             return failed(ErrorKind.QUOTA, "out of credits")
         if status == 404 or (status in (400, 403, 422) and "model" in text and any(w in text for w in _NO_MODEL)):
             return failed(ErrorKind.NOT_CONFIGURED, "model not found")
+        if status == 403 and code.lower() in _ONE_MODEL:
+            return failed(ErrorKind.NOT_CONFIGURED, "model not allowed for this key")
         if status == 400 and ("api key" in text or "api_key" in text):
             return failed(ErrorKind.AUTH, "authentication failed")
         if status == 403 and self._spec.get("kind") == "gateway":
