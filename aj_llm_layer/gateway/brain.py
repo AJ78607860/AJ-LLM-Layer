@@ -182,7 +182,7 @@ class Brain:
     def practice(self) -> None:
         if not self.settings.usd_per_day or not self._claim("practice", int(self.gw.wall() // EVERY), HOUR):
             return
-        learned, asked = set(), 0
+        learned, asked, results = set(), 0, []
         while asked < QUESTIONS and (pick := self._next(self.left())) is not None:
             family, m, most = pick
             judge = None
@@ -210,6 +210,9 @@ class Brain:
                 continue
             self.gw.ledger.practised(family, m.id, right, latency_ms=ms, cost_usd=cost)
             learned.add(family)
+            results.append(f"{family}/{m.id}:{'right' if right else 'wrong'}" + (f":by:{judge.id}" if judge else ""))
+        if results:
+            log.warning("self_tests asked=%d results=%s", asked, ",".join(results))
         for family in learned:
             self.gw.learn(family)
 
@@ -241,7 +244,7 @@ class Brain:
             marked, mistakes = marked + 1, mistakes + (said is not good)
             store.put(key, f"{marked}:{mistakes}", JUDGED_FOR)
             if marked == len(judging.EXAM) or mistakes > judging.PASS:
-                log.info("judge_examined model=%s passed=%s mistakes=%d", m.id, mistakes <= judging.PASS, mistakes)
+                log.warning("judge_examined model=%s passed=%s mistakes=%d", m.id, mistakes <= judging.PASS, mistakes)
         return mistakes <= judging.PASS
 
     def _verdict(self, judge, t, answer: str) -> bool | None:

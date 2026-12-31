@@ -213,3 +213,10 @@ def test_marking_stays_inside_the_days_budget():
     gw, staff, brain = school(rounds=100, usd=.2)
     assert staff["openai"].judged or staff["anthropic"].judged
     assert gw.usage.brain_day()["cost"] <= .2 and brain.left() >= 0
+
+
+def test_the_log_says_who_was_tested_and_who_marked_but_not_what_was_said(caplog):
+    school(rounds=3)
+    text = caplog.text
+    assert "judge_examined model=" in text and "passed=True" in text and "writing/" in text and ":right:by:" in text
+    assert "good " not in text and "Order" not in text
