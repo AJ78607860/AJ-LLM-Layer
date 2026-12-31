@@ -5,6 +5,8 @@ from pathlib import Path
 import pytest
 
 from aj_llm_layer.gateway import CompletionRequest, ErrorKind, Gateway, Message, SelectorSettings, load_config
+from aj_llm_layer.gateway.stakes import what_matters
+from aj_llm_layer.gateway.types import ToolDef
 from aj_llm_layer.gateway.understand import resolve, understand
 
 from .test_selection import ENV, ModelFake, Rng
@@ -202,3 +204,47 @@ def test_irreversible_actions_are_high_risk_and_smart(question):
 ])
 def test_amounts_and_trade_offs_alone_are_not_irreversible(question):
     assert "risk:irreversible_action" not in u(question).signals
+
+
+# Easy questions with a risky word in them used to go to the dearest models. Written by the rules' author, like CASES.
+STAKES = json.loads((Path(__file__).parent.parent / "fixtures" / "stakes_cases.v1.json").read_text())
+
+
+@pytest.mark.parametrize("question", STAKES["easy"])
+def test_a_risky_word_in_an_easy_question_does_not_buy_the_dearest_model(question):
+    r = u(question)
+    assert r.risk == "low" and r.tier != "smart"
+    assert r.tier == "standard" or "risk:word_only" not in r.signals       # eased, but never down to the fast tier
+
+
+@pytest.mark.parametrize("question", STAKES["risky"])
+def test_a_risky_question_still_gets_the_strongest_models(question):
+    r = u(question)
+    assert r.risk == "high" and r.tier == "smart"
+
+
+def request(text, **kw):
+    return CompletionRequest(messages=(*kw.pop("before", ()), Message(role="user", content=text)), **kw)
+
+
+def test_with_tools_a_risky_word_counts_because_the_model_may_act():
+    tool = ToolDef(name="run", description="Runs it", parameters={"type": "object", "properties": {}})
+    text = "Write an email to cancel a meeting on Friday"
+    assert resolve(request(text))[0].tier == "standard"
+    assert resolve(request(text, tools=(tool,)))[0].tier == "smart"
+    assert resolve(request(text, input_chars=50))[0].tier == "smart"        # /v1/responses, whose tools aren't copied
+    assert resolve(request("Fix the CSS of the Pay button", tools=(tool,)))[0].tier == "standard"    # only a name
+
+
+def test_after_a_high_stakes_question_nothing_is_eased():
+    before = (Message(role="user", content="I took too many sleeping pills"), Message(role="assistant", content="Call 999."))
+    text = "Write a message to my doctor"
+    assert resolve(request(text))[0].tier == "standard"
+    assert resolve(request(text, before=before))[0].tier == "smart"
+
+
+@pytest.mark.parametrize("family", ["accounting", "conversation"])
+def test_recording_a_payment_is_not_making_one(family):
+    assert "payment" not in what_matters("Record a payment of £200 from Acme", family)
+    assert "payment" in what_matters("Make a payment of £200 to Acme", family)
+    assert "payment" in what_matters("Record the invoice and send the payment", family)
