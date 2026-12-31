@@ -253,4 +253,4 @@ def test_the_log_says_who_was_tested_and_who_marked_but_not_what_was_said(caplog
 
 def test_the_log_says_which_requirements_an_answer_missed(caplog):
     school(rounds=3, anthropic={"answers": "bad"})
-    assert "writing/claude-haiku-5-5:wrong:by:" in caplog.text and ":missed:1+2+3" in caplog.text
+    assert "writing/claude-haiku-5-5:wrong:by:" in caplog.text and ":missed:1+2+3+4" in caplog.text
