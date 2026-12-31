@@ -151,7 +151,7 @@ The log line `provider_refused` gives any company's own code for a refusal, neve
 
 ## How it learns which model is best
 
-- **Every call is measured automatically:** success or failure, timeouts, latency, tokens and real cost, recorded for each task family and model.
+- **Every call is measured automatically:** success or failure, timeouts, latency and real cost, recorded for each task family and model.
 - **Correctness comes from grading.** Each reply includes a `call_id`. Send `POST /v1/feedback {"call_id": "...", "correct": true|false}` from the app's own checks, from a user's thumbs up or down, or from an evaluation run. A call can be graded once, and only by the app that made it.
 - **Objective checks grade automatically.** If an answer was asked for as JSON and isn't valid JSON, it is graded wrong.
 - **`GET /v1/models?task_family=coding`** is the leaderboard. For each model it shows price, calls, graded answers, accuracy and its lower bound, failure rate, p95 latency and cost per correct answer.
