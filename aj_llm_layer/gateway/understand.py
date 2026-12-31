@@ -47,7 +47,8 @@ _FAMILY_RULES: dict[str, list[tuple[str, re.Pattern, float]]] = {
         ("math_expr", re.compile(r"\d\s*[-+*/^×÷]\s*\d|\b\d+\s*%|∫|∑|√|\bx\^?2\b"), 1.5),
         ("math_words", _w(r"calculate", r"equation", r"solve for", r"derivative", r"integral", r"probability",
                           r"algebra", r"arithmetic", r"percentage", r"compound interest", r"prove that",
-                          r"theorem", r"matrix", r"statistics?", r"mean|median|variance"), 1.5),
+                          r"theorem", r"matrix", r"statistics?", r"median|variance", r"mean (?:of|value|and)",
+                          r"(?:arithmetic|geometric|sample|weighted) mean"), 1.5),
     ],
     "translation": [
         ("translate", _w(r"translate", r"translation", r"in (?:french|spanish|german|italian|urdu|hindi|arabic|"

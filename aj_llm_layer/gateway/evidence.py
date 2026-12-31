@@ -36,6 +36,15 @@ ENOUGH_TRIES = 30    # tries after which the latest alone say how reliable a mod
 RECENT = 200         # with more grades than this, only the latest count: a model that gets worse is noticed
 
 
+# Self-tests of these kinds of work are kept under a new name, so marks given before a fault in the marking was fixed
+# no longer count. Writing: "six days" was marked wrong where the task said 6 days (31 Dec 2026).
+_MARKED_AGAIN = {"writing": "practice2"}
+
+
+def tests_name(family: str) -> str:
+    return _MARKED_AGAIN.get(family, "practice")
+
+
 class Tokens(NamedTuple):
     """What a model used and cost on the answered calls whose price is known."""
     calls: int
@@ -115,11 +124,11 @@ class EvidenceLedger:
 
     def practised(self, family: str, model: str, correct: bool, *, latency_ms: int, cost_usd: float | None) -> None:
         """A self-test result. Kept apart from real calls, which replace it as they are graded."""
-        key = self._key(family, model)
-        self.store.hincr(key, "practice", 1)
+        key, tests = self._key(family, model), tests_name(family)
+        self.store.hincr(key, tests, 1)
         if cost_usd:
-            self.store.hincr(key, "practice_cost", cost_usd)
-        self.store.push_capped(f"practice:{family}:{model}", float(correct), PRACTICE_KEPT)
+            self.store.hincr(key, tests + "_cost", cost_usd)
+        self.store.push_capped(f"{tests}:{family}:{model}", float(correct), PRACTICE_KEPT)
         self.store.push_capped(f"practice_lat:{family}:{model}", float(latency_ms), PRACTICE_KEPT)
         self.store.put(f"lastgrade:{family}:{model}", str(int(self._clock())), 180 * 86400)
 
@@ -138,9 +147,9 @@ class EvidenceLedger:
             recent = self.store.get_list(f"recent:{family}:{model}")
             if len(recent) >= RECENT:
                 return len(recent), int(sum(recent)), 0
-        if graded >= ENOUGH_REAL or not h.get("practice"):
+        if graded >= ENOUGH_REAL or not h.get(tests_name(family)):
             return graded, correct, 0
-        tests = self.store.get_list(f"practice:{family}:{model}")
+        tests = self.store.get_list(f"{tests_name(family)}:{family}:{model}")
         return graded + len(tests), correct + int(sum(tests)), len(tests)
 
     def _reliability(self, family: str, model: str, h: dict) -> tuple[float, float]:
@@ -186,7 +195,7 @@ class EvidenceLedger:
         ev = self.evidence(family, model)
         cost, priced = h.get("cost", 0.0), calls
         if tests:
-            cost, priced = cost + h.get("practice_cost", 0.0), calls + int(h.get("practice", 0))
+            cost, priced = cost + h.get(tests_name(family) + "_cost", 0.0), calls + int(h.get(tests_name(family), 0))
         return {"calls": calls, "graded": graded, "self_tests": tests, "correct": correct,
                 "accuracy": round(correct / graded, 4) if graded else None,
                 "accuracy_lower_bound": round(quality_lower(_as_model(ev)), 4) if ev else None,

@@ -33,7 +33,7 @@ from .appkeys import parse_app_keys
 from .brain_settings import BrainSettings
 from .catalog import disabled_models
 from .errors import RETRY_KINDS, ErrorKind, ProviderError
-from .evidence import ENOUGH_REAL
+from .evidence import ENOUGH_REAL, tests_name
 from .health import Put
 from .insight import overview
 from .types import CompletionRequest, Message
@@ -47,6 +47,7 @@ TESTS = 30                       # questions before a model is known well enough
 JUDGED_FOR = 30 * DAY            # how long a judge's exam result lasts
 AGAIN = 3 * DAY                  # then one more this often, so a model that gets worse is noticed
 PASSING = RETRY_KINDS | {ErrorKind.RATE_LIMIT}      # failures that clear by themselves, so a judge is tried again soon
+FOR_CHECKS = .1                  # share of the day's allowance self-tests leave alone, so the hourly checks never stop
 CHECK = CompletionRequest(messages=(Message(role="user", content="Reply with one word: ready"),), tier="fast",
                           task_family="conversation", data_class="non_personal", max_tokens=64, timeout_seconds=20)
 
@@ -59,6 +60,8 @@ class Brain:
         self.client = client or httpx.Client()
         self.rng = rng or random.Random()
         self._priced = ""                                        # the day this process last read prices
+        self._price_again = 0.0                                  # after a failed read, when to try again
+        self._unsent: set[str] = set()                           # alerts that couldn't be delivered yet
         self._leave: dict[tuple[str, str], float] = {}           # (family, model) not to ask again before then
 
     # -- the loop ------------------------------------------------------------------
@@ -97,6 +100,10 @@ class Brain:
     def left(self) -> float:
         return self.settings.usd_per_day - self.gw.usage.brain_day()["cost"]
 
+    def spare(self) -> float:
+        """What self-tests may still spend today."""
+        return self.left() - FOR_CHECKS * self.settings.usd_per_day
+
     def _ask(self, m, request: CompletionRequest, kind: str):
         """One paid question. Its cost counts towards the company's limit and the brain's own."""
         gw, t0 = self.gw, self.gw._clock()
@@ -116,14 +123,21 @@ class Brain:
 
     # -- once a day ------------------------------------------------------------------
     def prices(self) -> None:
-        """Every replica reads its own: the catalogue is in memory, and the read is free."""
-        today = day_of(self.gw.wall())
-        if self._priced != today:
-            self._priced = today
+        """Every replica reads its own: the catalogue is in memory, and the read is free. A failed one is tried again in
+        an hour."""
+        now, market = self.gw.wall(), self.gw.market
+        today = day_of(now)
+        if self._priced != today and now >= self._price_again:
             changes = prices.refresh(self.gw, self.client, today)
             if not os.getenv("AJ_LLM_CATALOG_PATH"):         # an owner's own catalogue is left as they wrote it
                 newcomers.refresh(self.gw, disabled_models(dict(os.environ)))
-            self.gw.usage.note_prices(changes)
+            if market.priced_on == today:
+                self.gw.usage.note_prices(changes)
+            seller = newcomers.SELLER
+            if market.priced_on == today and (seller not in self.gw.selector.available or market.live(seller)):
+                self._priced = today
+            else:
+                self._price_again = now + HOUR
 
     # -- once an hour ------------------------------------------------------------------
     def checks(self) -> None:
@@ -167,7 +181,7 @@ class Brain:
                         or gw.health.blocked(m.provider) or gw.health.resting(m.provider, m.id)):
                     continue
                 h = gw.ledger.store.hgetall(f"ev:{family}:{m.id}")
-                tests = int(h.get("practice", 0))
+                tests = int(h.get(tests_name(family), 0))
                 if h.get("graded", 0) >= ENOUGH_REAL:
                     continue                                     # real grades say it better
                 if tests >= TESTS:
@@ -184,7 +198,7 @@ class Brain:
         if not self.settings.usd_per_day or not self._claim("practice", int(self.gw.wall() // EVERY), HOUR):
             return
         learned, asked, results = set(), 0, []
-        while asked < QUESTIONS and (pick := self._next(self.left())) is not None:
+        while asked < QUESTIONS and (pick := self._next(self.spare())) is not None:
             family, m, most = pick
             judge = None
             if family in judging.MAKERS:
@@ -211,7 +225,7 @@ class Brain:
                 continue
             self.gw.ledger.practised(family, m.id, right, latency_ms=ms, cost_usd=cost)
             learned.add(family)
-            results.append(f"{family}/{m.id}:{'right' if right else 'wrong'}" + (f":by:{judge.id}" if judge else ""))
+            results.append(f"{family}/{m.id}:{'right' if right else 'wrong'}" + ("" if judge is None else f":by:{judge.id}" if q.passes_checks(raw.text) else ":by:checks"))
         if results:
             log.warning("self_tests asked=%d results=%s", asked, ",".join(results))
         for family in learned:
@@ -228,21 +242,22 @@ class Brain:
             if self._examined(m):
                 # Room for the pupil's question and for marking it, or neither is asked.
                 need = m.cost(1500, judging.VERDICT_TOKENS) + pupil.cost(1500, min(practice.MAX_TOKENS, pupil.output_limit))
-                return m if need <= self.left() else None
+                return m if need <= self.spare() else None
         return None
 
     def _examined(self, m) -> bool:
         """Whether this judge has marked enough known answers rightly. An exam the day's budget cuts short goes on later."""
-        store, key = self.gw.ledger.store, f"judge:2:{m.id}"     # 2: the way judges are asked, so a change means a new exam
+        store, key = self.gw.ledger.store, f"judge:3:{m.id}"     # 3: the way judges are asked and marked, so a change means a new exam
         marked, mistakes = map(int, (store.fetch(key) or "0:0").split(":"))
         while marked < len(judging.EXAM) and mistakes <= judging.PASS:
             t, answer, good = judging.EXAM[marked]
-            if m.cost(800, judging.VERDICT_TOKENS) > self.left():
+            if m.cost(800, judging.VERDICT_TOKENS) > self.spare():
                 return False
             said = self._verdict(m, t, answer)
             if said is None and ("judging", m.id) in self._leave and self._leave["judging", m.id] > self.gw.wall():
                 return False                        # it couldn't be reached: not a mistake
-            marked, mistakes = marked + 1, mistakes + (said is not good)
+            # One that gives no verdict on a short, plain answer won't give one on real work: that fails it outright.
+            marked, mistakes = marked + 1, judging.PASS + 1 if said is None else mistakes + (said is not good)
             store.put(key, f"{marked}:{mistakes}", JUDGED_FOR)
             if marked == len(judging.EXAM) or mistakes > judging.PASS:
                 log.warning("judge_examined model=%s passed=%s mistakes=%d", m.id, mistakes <= judging.PASS, mistakes)
@@ -275,17 +290,18 @@ class Brain:
         today = day_of(self.gw.wall())
         apps, skipped = parse_app_keys(os.getenv("AJ_LLM_GATEWAY_KEYS"))
         for key, text in messages(overview(self.gw, apps=list(apps), skipped=skipped), today):
-            if self._claim("alert", key, 32 * DAY):
-                self._send(text)
+            if key in self._unsent or self._claim("alert", key, 32 * DAY):
+                (self._unsent.discard if self._send(text) else self._unsent.add)(key)
 
-    def _send(self, text: str) -> None:
+    def _send(self, text: str) -> bool:
         for _ in range(2):
             try:
                 if self.client.post(self.settings.alert_url, json={"text": "AJ-LLM: " + text}, timeout=10).is_success:
-                    return
+                    return True
             except httpx.HTTPError:
                 pass
         log.warning("alert_not_delivered")          # never the address: a webhook's address is its password
+        return False
 
 
 def messages(o: dict, today: str) -> list[tuple[str, str]]:

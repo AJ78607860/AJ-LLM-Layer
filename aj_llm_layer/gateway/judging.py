@@ -8,7 +8,7 @@ whether each remaining point is met. An answer is right only if all of them are.
 Three things keep this honest:
 * **No model marks its own maker's work.** The judge always comes from a different company than the model it marks.
 * **A judge sits an exam first.** It must mark `EXAM`, good and flawed answers whose verdict is known, without more than
-  one mistake. One that fails isn't used, and one that passes is examined again after 30 days.
+  one mistake, and give a verdict every time. One that fails isn't used, and either way it is examined again after 30 days.
 * **It is only a stand-in.** Like every self-test, it stops counting once a model has 30 real grades for that work.
 
 As in practice.py, every task is made up: nothing comes from a platform, a user or a real document.
@@ -40,6 +40,7 @@ class Task:
     def passes_checks(self, text: str) -> bool:
         text = (text or "").strip()
         plain = "".join(str(int(c)) if c.isdecimal() else c for c in text).lower()     # 42 in any script's digits
+        plain += " " + " ".join(n for w, n in _NUMBER_WORDS.items() if re.search(rf"\b{w}\b", plain))     # "six days" is 6 days
         return bool(text) and all(f.lower() in plain for f in self.facts) \
             and (self.most_words is None or len(text.split()) <= self.most_words)
 
@@ -72,6 +73,8 @@ _WHO = ("a curious seven-year-old", "a new colleague", "someone who left school 
         "a grandparent", "a busy manager", "a traveller", "a cook")
 _TWIST = ("end with one simple thing they could try or notice for themselves", "use one everyday comparison",
           "clear up one common misunderstanding about it", "say briefly why it matters in daily life")
+_NUMBER_WORDS = dict(zip(("zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen").split(),
+                         map(str, range(16))))
 _LANGUAGES = ("French", "Spanish", "German", "Italian", "Portuguese", "Arabic", "Hindi", "Dutch", "Turkish", "Polish")
 
 

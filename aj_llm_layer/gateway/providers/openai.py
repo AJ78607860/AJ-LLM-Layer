@@ -8,7 +8,8 @@ import httpx
 
 from ..errors import ErrorKind, ProviderError
 from ..types import CompletionRequest, ToolCall, Usage
-from .base import JSON_ONLY, Delta, RawCompletion, StreamItem, generic_status, parse_arguments, post_json, stream_sse
+from .base import (JSON_ONLY, Delta, RawCompletion, StreamItem, cached_tokens, generic_status, parse_arguments, post_json,
+                   stream_sse)
 
 NAME = "openai"
 DEFAULT_BASE_URL = "https://api.openai.com/v1"
@@ -82,7 +83,7 @@ class OpenAIProvider:
     @staticmethod
     def usage(raw: dict) -> Usage:
         return Usage(input_tokens=int(raw.get("prompt_tokens") or 0),
-                     output_tokens=int(raw.get("completion_tokens") or 0))
+                     output_tokens=int(raw.get("completion_tokens") or 0), cached_tokens=cached_tokens(raw))
 
     def complete(self, request: CompletionRequest, model: str) -> RawCompletion:
         payload = post_json(self._client, self.name, self._url, headers=self._headers,

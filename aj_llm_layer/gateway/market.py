@@ -102,6 +102,8 @@ class Market:
         self._client = client
         self._clock = clock
         self.prices = price_list()        # replaced each day by prices.py
+        self.priced_on = ""               # the day that last worked
+        self.off_sale: dict = {}          # catalogue models taken off the shelf because their seller stopped listing them
         self._live: dict[str, dict[str, Listing]] = {}
         self._due: dict[str, float] = {}
         self._lock = threading.Lock()

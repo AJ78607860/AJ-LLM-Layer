@@ -29,7 +29,8 @@ import httpx
 
 from ..errors import ErrorKind, ProviderError
 from ..types import CompletionRequest, Message, Replay, ToolCall, Usage
-from .base import JSON_ONLY, Delta, RawCompletion, StreamItem, generic_status, parse_arguments, post_json, stream_sse
+from .base import (JSON_ONLY, Delta, RawCompletion, StreamItem, cached_tokens, generic_status, parse_arguments, post_json,
+                   stream_sse)
 from .openai import _EFFORT, _finish, _messages
 
 log = logging.getLogger(__name__)
@@ -220,7 +221,7 @@ class CompatibleProvider:
         """Reasoning is billed as output, but some companies count it beside `completion_tokens`: take whichever is
         larger, the reported count or everything in the total that wasn't the prompt."""
         prompt, completion = int(raw.get("prompt_tokens") or 0), int(raw.get("completion_tokens") or 0)
-        return Usage(input_tokens=prompt, output_tokens=max(completion, int(raw.get("total_tokens") or 0) - prompt))
+        return Usage(input_tokens=prompt, output_tokens=max(completion, int(raw.get("total_tokens") or 0) - prompt), cached_tokens=cached_tokens(raw))
 
     def _cost(self, raw: dict) -> float | None:
         cost = raw.get("cost")
