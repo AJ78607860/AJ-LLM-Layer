@@ -99,6 +99,7 @@ class CompatibleProvider:
         self._spec = spec
         self._keys = [k for k in (api_key, spare_key) if k]
         self._rest = [0.0] * len(self._keys)        # when each account is first choice again
+        self._short: set[int] = set()               # accounts whose last refusal was over credit or a limit
         self._clock = clock
         self._base = base_url.rstrip("/")
         self._url = self._base + "/chat/completions"
@@ -123,7 +124,12 @@ class CompatibleProvider:
             log.warning("account_resting provider=%s account=%s reason=%s seconds=%s", self.name, account + 1,
                         exc.kind.value, seconds)
         self._rest[account] = now + seconds
+        (self._short.add if exc.kind in (ErrorKind.QUOTA, ErrorKind.TOO_COSTLY) else self._short.discard)(account)
         return True
+
+    def short_of_credit(self) -> list[int]:
+        """Accounts resting because they turned a call down over credit or a limit: 1 is the first, 2 the second."""
+        return [i + 1 for i in sorted(self._short) if self._rest[i] > self._clock()]
 
     # -- errors --------------------------------------------------------------------
     def classify(self, status: int, payload: dict) -> ProviderError:

@@ -65,7 +65,7 @@ def test_a_second_account_has_its_own_figures(setup):
     gw, sites, client, _ = setup(calls={**CALLS, "OPENROUTER_API_KEY_2": "call-second"})
     balances.refresh(gw, client)
     row = balances.accounts(gw)["openrouter"]
-    assert row["second"]["limit"]["amount"] == 500 and row["second"]["balance"]["state"] == "not_shared"
+    assert row["second"]["limit"]["amount"] == 500 and row["second"]["balance"] == {"state": "needs_key", "key": "OPENROUTER_MANAGEMENT_KEY_2"}
     assert {h["authorization"] for _, where, h, _ in sites.seen if where.endswith("/v1/key")} == {
         "Bearer call-openrouter", "Bearer call-second"}
     assert all("call-second" not in str(h) for _, where, h, _ in sites.seen if not where.startswith("openrouter.ai"))

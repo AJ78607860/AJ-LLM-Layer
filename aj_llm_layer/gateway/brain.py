@@ -11,7 +11,8 @@ One background thread wakes every few minutes and does whatever is due:
   grades feed. That closes the loop: ask, mark, rank, route, and ask again where it is still unsure.
 * **Balances**, every few minutes: what each company says we have left, our key's limit and the spend (balances.py). Free.
 * **News**, once an hour and last of all: read the AI companies' news and the public rankings (news.py). It is free.
-* **Alerts**, if `AJ_LLM_ALERT_URL` is set: budgets, limits, empty balances, refused keys, outages.
+* **Alerts**, if `AJ_LLM_ALERT_URL` is set: budgets, limits, credit running low (credit.py), empty balances, refused
+  keys, outages.
 
 It can only move models up and down inside the rules: it never touches privacy, data approvals, spend limits or the
 quality bar, and high-stakes work is left out. Checks and practice cost money, so both stop for the day at
@@ -28,7 +29,7 @@ from typing import Callable
 
 import httpx
 
-from . import balances, judging, newcomers, news, practice, prices
+from . import balances, credit, judging, newcomers, news, practice, prices
 from .appkeys import parse_app_keys
 from .brain_settings import BrainSettings
 from .catalog import disabled_models
@@ -37,7 +38,7 @@ from .evidence import ENOUGH_REAL, tests_name
 from .health import Put
 from .insight import overview
 from .types import CompletionRequest, Message
-from .usage import DAY, day_of
+from .usage import DAY, KEEP_TOTALS, day_of
 
 log = logging.getLogger("aj.llm_layer.gateway.brain")
 HOUR = 3600
@@ -311,9 +312,14 @@ class Brain:
             return
         today = day_of(self.gw.wall())
         apps, skipped = parse_app_keys(os.getenv("AJ_LLM_GATEWAY_KEYS"))
-        for key, text in messages(overview(self.gw, apps=list(apps), skipped=skipped), today):
-            if key in self._unsent or self._claim("alert", key, 32 * DAY):
+        hello = credit.hello(self.gw, self.settings.alert_url)
+        for key, text in [hello, *messages(overview(self.gw, apps=list(apps), skipped=skipped), today), *credit.notices(self.gw)]:
+            if key in self._unsent or self._claim("alert", key, KEEP_TOTALS if key == hello[0] else 32 * DAY):
                 (self._unsent.discard if self._send(text) else self._unsent.add)(key)
+
+        for w in credit.due(self.gw, self.settings.low_credit):
+            if self._claim("credit", f"{w.key}:{w.level}:{int(self.gw.wall() // EVERY)}", HOUR) and self._send(w.text):
+                credit.sent(self.gw, w)
 
     def _send(self, text: str) -> bool:
         for _ in range(2):
