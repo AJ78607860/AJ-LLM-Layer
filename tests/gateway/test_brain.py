@@ -259,6 +259,36 @@ def test_a_check_logs_which_companies_answered(caplog):
     assert "company_answered provider=anthropic" in caplog.text and "company_answered provider=openai" not in caplog.text
 
 
+def test_every_model_is_asked_one_word_a_week_and_one_that_fails_again_next_day(caplog):
+    gw, pupils, brain, clock = setup()
+    ours = {m.id for m in gw.catalog.models if m.provider in pupils}
+    bad, answer = "claude-opus-5-5", pupils["anthropic"].complete
+
+    def complete(request, model):
+        if model == bad:
+            raise ProviderError(ErrorKind.NOT_CONFIGURED, "anthropic", "x")
+        return answer(request, model)
+    pupils["anthropic"].complete = complete
+    with caplog.at_level("WARNING"):
+        brain.checks()
+    said = [r.getMessage() for r in caplog.records]
+    assert {m for m in ours if any(f"company_answered provider={p} model={m} " in x for x in said for p in pupils)} == ours - {bad}
+    assert sum("model_check_failed" in x and bad in x for x in said) == 1
+
+    def asked():
+        caplog.clear()
+        with caplog.at_level("WARNING"):
+            brain.checks()
+        return [r.getMessage() for r in caplog.records]
+    clock.now += 3600
+    assert len([x for x in asked() if "company_answered" in x]) == len(pupils)        # only the hourly check
+    clock.now += 86400
+    gw.ledger.store.put(f"greeted:anthropic:{bad}", "", -1)      # a store's expiry runs on real time: the day is over
+    pupils["anthropic"].complete = answer
+    assert any(bad in x and "company_answered" in x for x in asked())
+    assert gw.usage.brain_day()["cost"] < .01
+
+
 def test_each_alert_is_sent_once_and_holds_no_words(monkeypatch):
     sent = []
 
