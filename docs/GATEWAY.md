@@ -129,6 +129,8 @@ OpenRouter can answer `402` while the account has credit. The Layer tells the ca
 - one call that could cost more than it allows at once: only that call moves to the next model (`too_costly`);
 - no credit, or the key's own limit used up: OpenRouter rests as out of credit.
 
+**Two accounts at one company.** Add `_2` to a key's name, such as `OPENROUTER_API_KEY_2`, for a second account. The first is used until it turns a call down for credit, a limit or its key. The same call then goes to the second at once, which stays first choice for 10 minutes (20 seconds after a rate limit). The company rests only when both refuse. This works for every company except OpenAI, Anthropic and xAI. The Budgets page shows both OpenRouter accounts.
+
 The log line `provider_refused` gives any company's own code for a refusal, never its message.
 
 **Good to know**
@@ -311,7 +313,7 @@ With a `period`, the calls endpoint returns only the calls in it, and how many m
 
 | Company | Balance | Limit | Spend this month |
 |---|---|---|---|
-| OpenRouter | needs `OPENROUTER_MANAGEMENT_KEY` | the key's own, and what is left of it | this key's |
+| OpenRouter | needs `OPENROUTER_MANAGEMENT_KEY` | each key's own, and what is left of it | each key's |
 | OpenAI | not shared | needs `OPENAI_ADMIN_KEY`: the key's own limit, or the account's | needs `OPENAI_ADMIN_KEY`: the whole account's |
 | Anthropic | not shared | not shared | needs `ANTHROPIC_ADMIN_KEY`: the whole account's, up to a day behind |
 | DeepSeek, Moonshot | yes | not shared | not shared |
@@ -358,6 +360,7 @@ AJ approved OpenAI, Anthropic and xAI for private source code on 27 December 202
 | `AJ_LLM_GATEWAY_KEYS` | Per-app keys `aj_assistant:<key>,calibre:<key>` (32+ chars each). A malformed entry is skipped, with the reason in the log and on the dashboard (never any part of a key); the other apps keep working | no valid entry → 503 |
 | `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `XAI_API_KEY` | Provider keys | none → provider skipped |
 | `OPENROUTER_API_KEY`, `DEEPSEEK_API_KEY`, `DASHSCOPE_API_KEY`, `MOONSHOT_API_KEY`, `ZAI_API_KEY`, ... | Any other company in `providers.json` (`keys`) | not loaded |
+| `OPENROUTER_API_KEY_2`, `DEEPSEEK_API_KEY_2`, ... | A second account at such a company, used when the first turns a call down | one account |
 | `AJ_LLM_<PROVIDER>_BASE_URL` | A company's address. Needed for Azure, Amazon Bedrock, Cloudflare and Databricks, where it is your own (`base_url_example`) | from `providers.json` |
 | `AJ_LLM_APP_MODELS` | `{"calibre":"private","quadrahelm":"compare"}`: which models each app may use. Added to the built-in rules; unreadable → every app on private | built-in rules above |
 | `AJ_LLM_AUTO_PROVIDERS` | Companies the Layer may pick by itself for an app on private models | `openai,anthropic` |

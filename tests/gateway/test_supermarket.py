@@ -211,7 +211,7 @@ def test_differences_between_companies():
     assert kimi["max_completion_tokens"] == 9 and "temperature" not in kimi
     assert "reasoning_effort" not in sonar and "response_format" not in sonar
     assert all("valid JSON" in b["messages"][0]["content"] for b in (deepseek, kimi, sonar))
-    assert adapter("portkey", lambda r: None)._headers == {"x-portkey-api-key": "key-1"}
+    assert adapter("portkey", lambda r: None)._headers("key-1") == {"x-portkey-api-key": "key-1"}
 
 
 def test_every_company_is_described_completely():
