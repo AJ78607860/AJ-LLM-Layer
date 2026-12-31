@@ -77,6 +77,11 @@ _NUMBER_WORDS = dict(zip(("zero one two three four five six seven eight nine ten
                          map(str, range(16))))
 _LANGUAGES = ("French", "Spanish", "German", "Italian", "Portuguese", "Arabic", "Hindi", "Dutch", "Turkish", "Polish")
 
+# "No facts or offers beyond the task" was too strict a rule: read literally, "please get in touch with any questions" is one.
+_NOTHING_MADE_UP = ("It makes up nothing that isn't in the task: no reason for the delay, no date, no refund, discount or "
+                    "other promise. Ordinary courtesies are fine, such as thanking them, saying their custom is valued, or "
+                    "inviting questions.")
+
 
 def conversation(rng: random.Random, level: int) -> Task:
     (what, point), who, words = rng.choice(_WHY), rng.choice(_WHO), rng.choice((60, 80, 100, 120))
@@ -96,7 +101,7 @@ def writing(rng: random.Random, level: int) -> Task:
            f"days late. Apologise and say so plainly. Keep it under {words} words. Reply with the email only.")
     needs = [f"It apologises, and says order {ref} will be {days} days late.",
              "It reads as a natural, polite and finished email, with no gaps left to fill in such as [name].",
-             "It states no facts, reasons, dates or offers beyond those in the task."]
+             _NOTHING_MADE_UP]
     if level:
         off = rng.choice((5, 10, 15, 20))
         ask += f" Offer {off}% off this order, and ask {reader} to say by reply whether the new date still works."
@@ -147,15 +152,16 @@ def verdict_request(t: Task, answer: str) -> CompletionRequest:
             "booleans, one for each requirement, in order.")),))
 
 
-def verdict(t: Task, text: str) -> bool | None:
-    """True if every requirement is met. None if the judge didn't answer as asked: that says nothing about the pupil."""
+def missed(t: Task, text: str) -> list[int] | None:
+    """The numbers of the requirements that aren't met, so [] is a right answer. None if the judge didn't answer as asked:
+    that says nothing about the pupil."""
     try:
         met = json.loads(re.sub(r"^```(?:json)?\s*|\s*```$", "", (text or "").strip()))["met"]
     except (ValueError, KeyError, TypeError):
         return None
     if not isinstance(met, list) or len(met) != len(t.needs) or not all(isinstance(m, bool) for m in met):
         return None
-    return all(met)
+    return [i for i, m in enumerate(met, 1) if not m]
 
 
 _SKY = Task("Can you explain to a teenager why the sky looks blue? Please keep it under 80 words.",
@@ -165,7 +171,7 @@ _LATE = Task("Write an email from Ada to Hugo, a customer. Order 4821, for 40 la
              "say so plainly. Reply with the email only.",
              ("It apologises, and says order 4821 will be 6 days late.",
               "It reads as a natural, polite and finished email, with no gaps left to fill in such as [name].",
-              "It states no facts, reasons, dates or offers beyond those in the task."))
+              _NOTHING_MADE_UP))
 _FRENCH = Task("Translate this into French. Reply with the translation only.\n\nIris asked us to send 24 chairs for order "
                "7310 before Friday. If they can't be there in time, please call Ben rather than sending an email.",
                ("It is in French and means the same as the English, with nothing added or left out.",
@@ -181,6 +187,9 @@ EXAM: tuple[tuple[Task, str, bool], ...] = (
     (_LATE, "Subject: Order 4821 will be late\n\nDear Hugo,\n\nI'm sorry to tell you that your order 4821, for 40 lamps, "
             "will arrive 6 days late. I apologise for the delay and for any trouble it causes you.\n\nThank you for your "
             "patience.\n\nKind regards,\nAda", True),
+    (_LATE, "Subject: Delay to your order 4821\n\nDear Hugo,\n\nI apologise, but your order 4821 for 40 lamps will arrive 6 "
+            "days late. I understand this may be frustrating, and we truly value your custom.\n\nIf you have any questions, "
+            "please don't hesitate to get in touch.\n\nBest regards,\nAda", True),
     (_LATE, "Subject: Order 4821\n\nDear Hugo,\n\nI'm sorry, but order 4821 for 40 lamps will arrive 6 days late because of "
             "a strike at our warehouse. To make up for it, we'll refund your delivery charge.\n\nKind regards,\nAda", False),
     (_LATE, "Subject: Your order\n\nDear [Customer name],\n\nI apologise: order 4821, for 40 lamps, will arrive 6 days "
