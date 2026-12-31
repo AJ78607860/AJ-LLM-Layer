@@ -37,12 +37,13 @@ from itertools import groupby
 from typing import Callable
 
 from ..routing.contracts import Authorization, Model, Price, Snapshot
+from ..routing.eligibility import quality_lower
 from ..routing.engine import route
 from ..routing.policies import Policy
 from ..routing.tasks import FAMILIES
 from .catalog import TIER_RANK, Catalog, CatalogModel
 from .config import NOT_OPEN, NOT_PRIVATE, ONLY_WHEN_NAMED, ProviderConfig
-from .evidence import EvidenceLedger
+from .evidence import HIGH_STAKES, EvidenceLedger
 from .health import ProviderHealth
 from .types import Attempt, CompletionRequest
 from .value import Forecast, forecasts, full_cost, typical_ms
@@ -191,7 +192,7 @@ class Selector:
             self.ledger.take_turn(request.task_family, pick.id)
             ordered = [Candidate(pick.provider, pick.id, "compare"), *(c for c in ordered if c.model != pick.id)]
             untested = [m for m in untested if m.id != pick.id]
-        elif untested and proven and self._rng.random() < self.settings.explore_rate:
+        elif untested and proven and request.task_family not in HIGH_STAKES and self._rng.random() < self.settings.explore_rate:
             pick = min(untested, key=lambda m: (self._graded(request.task_family, m.id), price(m)))
             ordered.insert(0, Candidate(pick.provider, pick.id, "explore"))
             untested = [m for m in untested if m.id != pick.id]
@@ -216,6 +217,8 @@ class Selector:
         s = self.settings
         strategy = request.strategy or s.strategy
         engine_strategy = "cost_efficient" if strategy == "best_value" else strategy   # the engine sets the bar
+        # Every model in reach has passed the owner's rules, so high-stakes work may be won here, past the engine's own bar.
+        careful = request.task_family in HIGH_STAKES
         engine_models = []
         for m in models:
             engine_models.append(Model(
@@ -223,7 +226,7 @@ class Selector:
                 provider_approved=True, enabled=True, capabilities=ALL_CAPABILITIES,
                 modalities=frozenset({"text"}), context_limit=m.context_limit,
                 output_limit=m.output_limit, regions=frozenset({"global"}),
-                residencies=frozenset({"global"}),
+                residencies=frozenset({"global"}), model_class="restricted" if careful else "standard",
                 price=Price(version=self.catalog.version, expires_at=now + 86400, currency="USD",
                             # What this model really bills and writes. The engine counts the most the call
                             # allows, so the rate is spread over that.
@@ -240,7 +243,8 @@ class Selector:
             privacy_class="personal" if request.data_class == "personal" else "non_personal",
             allowed_models=frozenset(m.id for m in models),
             allowed_strategies=frozenset({engine_strategy}), budget_remaining=Decimal("1000"),
-            currency="USD", privacy_available=True, budget_available=True, feature_enabled=True)
+            currency="USD", privacy_available=True, budget_available=True, feature_enabled=True,
+            restricted_approved=careful)
         policy = Policy(version="gateway-v1", strategy=engine_strategy, approved=True, enabled=True,
                         min_quality=s.min_quality, min_samples=s.min_samples,
                         max_evidence_age=s.max_evidence_age_days * 86400,
@@ -264,6 +268,10 @@ class Selector:
             proven = [r.model_id for _, heat in heats for r in sorted(heat, key=lambda r: tie[r.model_id])]
         demoted = [mid for mid, reasons in decision.excluded.items()
                    if "INSUFFICIENT_EVIDENCE" not in reasons and DEMOTE & set(reasons)]
+        if careful:       # five hundred grades to be trusted, but no more than the usual few to be held back
+            demoted = [m.id for m in engine_models if m.id not in proven and (e := m.evidence)
+                       and e.samples >= s.min_samples and now - e.observed_at <= policy.max_evidence_age
+                       and (quality_lower(m) < s.min_quality or e.failure_rate + e.timeout_rate > s.max_failure)]
         info = {"status": decision.status, "strategy": strategy,
                 "excluded": {k: list(v) for k, v in decision.excluded.items()}}
         return proven, demoted, info

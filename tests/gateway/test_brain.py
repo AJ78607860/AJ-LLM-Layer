@@ -145,7 +145,7 @@ def test_the_brain_teaches_itself_and_routing_follows():
         first = gw.selector.shortlist(ask(tier=tier, task_family="mathematics"))[0]
         assert (first[0].provider, first[0].selection) == ("openai", "proven")
         assert all(c.selection != "proven" for c in first if c.provider == "anthropic")
-    assert gw.ledger.models("financial_analysis") == [] and gw.ledger.models("conversation") == []
+    assert gw.ledger.models("conversation") == []
     learned = gw.usage.latest()["learned"]
     assert {e["kind"] for e in learned} >= {"proven", "poor"} and all(e["self_tests"] >= 30 for e in learned)
 

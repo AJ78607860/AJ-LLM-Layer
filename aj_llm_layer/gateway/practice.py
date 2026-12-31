@@ -4,7 +4,7 @@ Every question is made up on the spot by code that also works out the answer, so
 Nothing in them comes from a platform, a user or a real document, and nothing a model writes is ever run.
 
 Only work with one right answer can be tested this way: sums, logic, reading code, pulling facts out of text and
-tables, and bookkeeping. Conversation, writing, translation and research have no single right answer: only a platform's grades
+tables, bookkeeping and money sums. Conversation, writing, translation and research have no single right answer: only a platform's grades
 (`POST /v1/feedback`) can teach the Layer who is good at those.
 """
 from __future__ import annotations
@@ -287,8 +287,62 @@ def accounting(rng: random.Random, level: int) -> Question:
     return rng.choice(BOOKKEEPING)(rng, level)
 
 
+# -- finance -------------------------------------------------------------------------------
+# Money questions with one right answer. They can show that a model is bad at finance, never that it is good enough to be
+# trusted with it: that takes real grades (HIGH_STAKES in evidence.py).
+
+def _break_even(rng: random.Random, level: int) -> Question:
+    margin, cost, units = rng.randint(6, 40), rng.randint(8, 90), rng.randint(120, 900)
+    text = f"A product sells for {cost + margin} dollars and costs {cost} dollars a unit to make. Fixed costs are "
+    if level == 0:
+        return Question(text + f"{margin * units} dollars a month. How many units a month must be sold to break even? "
+                               "Reply with the number only.", units)
+    more = rng.randint(20, 200)
+    if level == 1:
+        return Question(text + f"{margin * units} dollars a month. How many units a month must be sold for a profit of "
+                               f"{margin * more} dollars? Reply with the number only.", units + more)
+    cut = rng.randint(1, margin // 2)
+    sold = (margin - cut) * rng.randint(10, 60)
+    return Question(text + f"{rng.randint(100, 900)} dollars a month, and {sold} units a month are sold. The price is to be "
+                           f"cut by {cut} dollar{'s' if cut > 1 else ''}. How many units a month must be sold in total for "
+                           "profit to stay the same? Reply with the number only.", sold * margin // (margin - cut))
+
+
+def _portfolio(rng: random.Random, level: int) -> Question:
+    names = ("shares", "bonds", "property", "gold")[:level + 2]
+    held = [(n, rng.randint(5, 90) * 1000, rng.choice([r for r in range(-12, 19) if r])) for n in names]
+    gain = sum(v * r // 100 for _, v, r in held)
+    text = "A portfolio held at the start of the year: " + "; ".join(f"{v} dollars in {n}, which returned {r}%" for n, v, r in held) + ". "
+    if level < 2:
+        return Question(text + "What was the total gain in dollars, negative for a loss? Reply with the number only.", gain)
+    start, fee = sum(v for _, v, _ in held), rng.choice((1, 2))
+    return Question(text + f"A fee of {fee}% of the value at the start of the year was then taken. What was the portfolio "
+                           "worth at the end, in dollars? Reply with the number only.", start + gain - start * fee // 100)
+
+
+def _cash_forecast(rng: random.Random, level: int) -> Question:
+    months, cash = (3, 4, 6)[level], rng.randint(40, 90) * 100
+    sales, costs = [[rng.randint(low, high) * 100 for _ in range(months)] for low, high in ((10, 60), (15, 65))]
+    late = level == 2
+    owed = rng.randint(10, 60) * 100
+    text = (f"A company starts with {cash} dollars in cash. Sales for months 1 to {months}: {', '.join(map(str, sales))}. "
+            f"Costs, paid in the same month: {', '.join(map(str, costs))}. ")
+    text += (f"Customers pay one month after the sale, and {owed} dollars from the month before month 1 is still to come in. "
+             if late else "Customers pay in the month of the sale. ")
+    paid, lowest = [owed, *sales] if late else sales, None
+    for got, spent in zip(paid, costs):
+        cash += got - spent
+        lowest = cash if lowest is None else min(lowest, cash)
+    return Question(text + "What is the lowest month-end cash balance, negative if overdrawn? Reply with the number only.", lowest)
+
+
+def financial_analysis(rng: random.Random, level: int) -> Question:
+    return rng.choice((_break_even, _portfolio, _cash_forecast))(rng, level)
+
+
 MAKERS = {"mathematics": mathematics, "reasoning": reasoning, "coding": coding, "extraction": extraction,
-          "structured_data": structured_data, "accounting": accounting}
+          "structured_data": structured_data, "accounting": accounting,
+          "financial_analysis": financial_analysis}
 
 
 def question(family: str, tier: str, rng: random.Random) -> Question:
