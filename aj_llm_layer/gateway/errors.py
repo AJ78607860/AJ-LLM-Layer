@@ -13,11 +13,13 @@ class ErrorKind(str, Enum):
     BAD_REQUEST = "bad_request"  # our request is wrong; another provider won't help
     REFUSED = "refused"          # content policy refusal
     NOT_CONFIGURED = "not_configured"
+    TOO_COSTLY = "too_costly"    # this one call could cost more than the company allows at once; smaller ones still work
 
 
 # Failures where trying the next provider is worthwhile.
 FALLBACK_KINDS = frozenset({ErrorKind.QUOTA, ErrorKind.RATE_LIMIT, ErrorKind.AUTH,
-                            ErrorKind.TIMEOUT, ErrorKind.UNAVAILABLE, ErrorKind.NOT_CONFIGURED})
+                            ErrorKind.TIMEOUT, ErrorKind.UNAVAILABLE, ErrorKind.NOT_CONFIGURED,
+                            ErrorKind.TOO_COSTLY})
 # Failures worth one quick retry on the same provider before moving on.
 RETRY_KINDS = frozenset({ErrorKind.TIMEOUT, ErrorKind.UNAVAILABLE})
 # Benching durations for quota/auth/rate-limit failures live in health.py.

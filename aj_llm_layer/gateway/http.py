@@ -154,7 +154,7 @@ async def _read_body(request: Request) -> bytes:
 
 _STATUS = {ErrorKind.BAD_REQUEST: 400, ErrorKind.REFUSED: 422, ErrorKind.NOT_CONFIGURED: 503,
            ErrorKind.QUOTA: 503, ErrorKind.AUTH: 503, ErrorKind.RATE_LIMIT: 429,
-           ErrorKind.TIMEOUT: 504, ErrorKind.UNAVAILABLE: 502}
+           ErrorKind.TIMEOUT: 504, ErrorKind.UNAVAILABLE: 502, ErrorKind.TOO_COSTLY: 503}
 
 
 def _note_origin(request: Request) -> None:

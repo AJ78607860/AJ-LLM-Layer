@@ -197,6 +197,27 @@ def test_a_failed_question_says_nothing_about_quality_and_is_not_repeated_at_onc
     assert not any(m.startswith("gpt") for f in practice.MAKERS for m in gw.ledger.models(f))
 
 
+def test_a_call_too_large_for_the_account_does_not_stop_the_company():
+    gw, pupils, brain, clock = setup(usd=100)
+    pupils["openai"].fail = ErrorKind.TOO_COSTLY
+    for _ in range(40):
+        clock.now += 300
+        brain.practice()
+        assert not gw.health.blocked("openai")
+    tried = [(m, r.task_family) for m, r in pupils["openai"].seen]
+    assert len(tried) > 1 and len(tried) == len(set(tried))
+
+
+def test_too_much_at_once_is_tried_again_within_the_day():
+    gw, pupils, brain, clock = setup(usd=100)
+    pupils["openai"].fail = ErrorKind.RATE_LIMIT
+    for _ in range(40):
+        clock.now += 300
+        brain.practice()
+    tried = [(m, r.task_family) for m, r in pupils["openai"].seen]
+    assert len(tried) > len(set(tried))
+
+
 def test_blocked_companies_are_left_alone():
     gw, pupils, brain, _ = setup(usd=100, env={"AJ_LLM_SPEND_LIMITS": '{"openai": 0}'})
     brain.checks()

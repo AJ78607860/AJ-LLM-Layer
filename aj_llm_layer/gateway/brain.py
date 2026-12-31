@@ -191,8 +191,9 @@ class Brain:
                                         json_mode=q.json_mode, model_pool="all")
             try:
                 raw, cost, ms = self._ask(m, request, "practice")
-            except ProviderError:
-                self._leave[family, m.id] = self.gw.wall() + DAY  # says nothing about how good its answers are
+            except ProviderError as exc:
+                wait = HOUR if exc.kind is ErrorKind.RATE_LIMIT else DAY
+                self._leave[family, m.id] = self.gw.wall() + wait  # says nothing about how good its answers are
                 continue
             self.gw.ledger.practised(family, m.id, q.right(raw.text), latency_ms=ms, cost_usd=cost)
             learned.add(family)
