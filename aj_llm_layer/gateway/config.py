@@ -25,6 +25,8 @@ AJ_LLM_AUTO_PROVIDERS                   providers the Layer may pick by itself f
                                         default "openai,anthropic"; others need naming in the request
 AJ_LLM_OFF_PROVIDERS                    companies not used even with a key set, default "qwen,moonshot,zai" (their models
                                         come from OpenRouter); "none" to use every company with a key
+AJ_LLM_SECOND_KEY_FIRST                 companies whose second key (<KEY>_2) is used first, with the first as its backup,
+                                        default "openrouter"; "none" to use the first key first
 AJ_LLM_BACKUP_PROVIDERS                 private providers used for a private call only once those have all failed,
                                         default "openrouter"; "none" for no backup
 AJ_LLM_PERSONAL_DATA_PROVIDERS          providers approved for personal data, default "openai"
@@ -69,6 +71,8 @@ BACKUP_PROVIDERS = ("openrouter",)
 # Not called directly even with a key set: these accounts hold no credit, and OpenRouter sells the same models.
 # Owner's choice, 31 Dec 2026.
 OFF_PROVIDERS = ("qwen", "moonshot", "zai")
+# The first account there is low on credit and kept refusing calls. Owner's choice, 31 Dec 2026.
+SECOND_KEY_FIRST = ("openrouter",)
 SWITCHED_OFF = "switched_off"
 ONLY_WHEN_NAMED = "only_when_named"
 NOT_PRIVATE = "not_private"
@@ -99,6 +103,7 @@ class ProviderConfig:
     auto: bool | None = None            # None: whether AUTO_PROVIDERS lists it
     spec: dict = field(default_factory=dict)
     spare_key: str = field(default="", repr=False)      # a second account at the same company
+    spare_first: bool = False                            # that second account is asked first
 
     def refuses(self, request, model: str | None = None) -> str | None:
         """Why this provider may not take the request whatever its state, or None. `request.model_pool` is the
@@ -161,6 +166,7 @@ def load_config(env: dict[str, str] | None = None) -> GatewayConfig:
     confirmed = set(_csv(env.get("AJ_LLM_PRIVATE_PROVIDERS"), ""))
     auto = set(_csv(env.get("AJ_LLM_AUTO_PROVIDERS"), ",".join(AUTO_PROVIDERS)))
     off = set(_csv(env.get("AJ_LLM_OFF_PROVIDERS"), ",".join(OFF_PROVIDERS)))
+    second_first = set(_csv(env.get("AJ_LLM_SECOND_KEY_FIRST"), ",".join(SECOND_KEY_FIRST)))
     providers, missing = [], {}
     for name in order:
         if name in off:
@@ -187,7 +193,8 @@ def load_config(env: dict[str, str] | None = None) -> GatewayConfig:
         providers.append(ProviderConfig(
             name=name, api_key=key, models=models,
             personal_data_approved=name in personal, code_approved=name in code, base_url=base_url,
-            private=spec["privacy"] in PRIVATE_RATINGS or name in confirmed, auto=name in auto, spec=spec, spare_key=spare))
+            private=spec["privacy"] in PRIVATE_RATINGS or name in confirmed, auto=name in auto, spec=spec, spare_key=spare,
+            spare_first=name in second_first))
     return GatewayConfig(providers=tuple(providers), prices=_prices(env.get("AJ_LLM_PRICES")),
                          spend_limits=_limits(env.get("AJ_LLM_SPEND_LIMITS")),
                          app_budgets=_budgets(env.get("AJ_LLM_APP_BUDGETS")),

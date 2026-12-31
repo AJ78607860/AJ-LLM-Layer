@@ -19,10 +19,11 @@ BAD_KEY = (401, {"error": {"code": 401, "message": "x"}})
 
 
 class Company:
-    def __init__(self, **says):
+    def __init__(self, second_first=False, **says):
         self.says, self.used, self.now = says, [], 0.0
         self.provider = CompatibleProvider("openrouter", SPECS["openrouter"], "one", base_url="https://host.test/v1",
                                            client=httpx.Client(transport=httpx.MockTransport(self)), spare_key="two",
+                                           spare_first=second_first,
                                            clock=lambda: self.now)
 
     def __call__(self, request):
@@ -91,6 +92,26 @@ def test_an_answer_says_which_account_gave_it():
     assert c.provider.complete(req(), "m").account == 2
     c.now, c.says = 601, {}
     assert c.provider.complete(req(), "m").account == 1
+
+
+@pytest.mark.parametrize("stream", [False, True])
+def test_the_second_account_can_go_first_with_the_first_as_its_backup(stream):
+    c = Company(second_first=True)
+    assert c.ask(stream) == "Hi" and c.used == ["two"]
+    c.says = {"two": EMPTY}
+    assert c.ask(stream) == "Hi" and c.used == ["two", "two", "one"]
+    assert c.ask(stream) == "Hi" and c.used[-1] == "one"
+    c.now, c.says = 601, {}
+    assert c.ask(stream) == "Hi" and c.used[-1] == "two"
+
+
+@pytest.mark.parametrize("setting,first", [(None, "b"), ("none", "a"), ("openrouter", "b")])
+def test_openrouters_second_key_goes_first_unless_switched_back(setting, first):
+    env = {"OPENROUTER_API_KEY": "a", "OPENROUTER_API_KEY_2": "b", **({"AJ_LLM_SECOND_KEY_FIRST": setting} if setting else {})}
+    provider = Gateway(load_config(env))._providers["openrouter"]
+    assert provider._keys[provider._accounts()[0]] == first
+    alone = Gateway(load_config({"OPENROUTER_API_KEY": "a"}))._providers["openrouter"]
+    assert alone._accounts() == [0]
 
 
 def test_no_key_reaches_the_log(caplog):
