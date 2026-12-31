@@ -53,7 +53,6 @@ class AnthropicProvider:
                  client: httpx.Client | None = None):
         self._key = api_key
         self._base = base_url.rstrip("/")
-        self._url = self._base + "/messages"
         self._client = client or httpx.Client()
         self._cache = PromptCache()
 
@@ -103,27 +102,33 @@ class AnthropicProvider:
                        Usage(**token_counts(payload.get("usage") or {})))
 
     def stream(self, request: CompletionRequest, model: str) -> Iterator[StreamItem]:
-        body = {**self._cache.marked(self.body(request, model)), "stream": True}
+        raw = yield from self.post_stream("/messages", self.body(request, model), request.timeout_seconds)
+        yield _result(raw["content"], raw["stop_reason"], model, Usage(**token_counts(raw["usage"])))
+
+    def post_stream(self, path: str, body: dict, timeout: float) -> Iterator[Delta | ToolCall]:
+        """`post`, streamed: text and tool calls as they are written, then the whole answer, in the same form `post`
+        gives it, as the return value."""
+        body = {**self._cache.marked(body), "stream": True}
         try:
-            yield from self._stream(body, request.timeout_seconds, model)
+            return (yield from self._events(path, body, timeout))
         except ProviderError as exc:            # refused before the first word, so nothing has been sent yet
             if not _stale_thinking(exc) or (plain := _without_thinking(body)) is None:
                 raise
-            yield from self._stream(plain, request.timeout_seconds, model)
+            return (yield from self._events(path, plain, timeout))
 
-    def _stream(self, body: dict, timeout: float, model: str) -> Iterator[StreamItem]:
+    def _events(self, path: str, body: dict, timeout: float) -> Iterator[Delta | ToolCall]:
         blocks: dict[int, dict] = {}
         partial: dict[int, str] = {}
-        stop, counts, done = "", {}, False
-        for event, data in stream_sse(self._client, NAME, self._url, headers=self._headers, body=body,
+        stop, usage, done = "", {}, False
+        for event, data in stream_sse(self._client, NAME, self._base + path, headers=self._headers, body=body,
                                       timeout=timeout, classify=classify):
             kind = data.get("type") or event
             if kind == "message_start":
-                counts = token_counts((data.get("message") or {}).get("usage") or {})
+                usage = dict((data.get("message") or {}).get("usage") or {})
             elif kind == "content_block_start":
                 i, block = int(data.get("index") or 0), dict(data.get("content_block") or {})
                 blocks[i] = block
-                if block.get("type") == "tool_use":
+                if block.get("type") in ("tool_use", "server_tool_use"):
                     partial[i] = ""
                 elif block.get("type") in ("thinking", "redacted_thinking"):
                     yield Delta("thinking")
@@ -139,12 +144,16 @@ class AnthropicProvider:
                     block["thinking"] = block.get("thinking", "") + str(delta.get("thinking") or "")
                 elif dtype == "signature_delta":
                     block["signature"] = str(delta.get("signature") or "")
+                elif dtype == "citations_delta":
+                    block["citations"] = [*(block.get("citations") or []), delta.get("citation")]
                 elif dtype == "input_json_delta":
                     partial[i] = partial.get(i, "") + str(delta.get("partial_json") or "")
             elif kind == "content_block_stop":
                 i = int(data.get("index") or 0)
                 block = blocks.get(i) or {}
-                if block.get("type") == "tool_use":
+                if block.get("type") == "server_tool_use":       # Anthropic runs it; it only has to be on record
+                    block["input"] = parse_arguments(partial.pop(i, "")) or {}
+                elif block.get("type") == "tool_use":
                     args = parse_arguments(partial.pop(i, ""))
                     if args is None:
                         block["_incomplete"] = True
@@ -154,7 +163,7 @@ class AnthropicProvider:
             elif kind == "message_delta":
                 stop = (data.get("delta") or {}).get("stop_reason") or stop
                 if written := int((data.get("usage") or {}).get("output_tokens") or 0):
-                    counts["output_tokens"] = written
+                    usage["output_tokens"] = written
             elif kind == "message_stop":
                 done = True
             elif kind == "error":
@@ -169,7 +178,7 @@ class AnthropicProvider:
             if b.pop("_incomplete", False) or (b.get("type") == "tool_use" and i in partial):
                 continue                    # a tool call cut off before its arguments closed is never run or replayed
             ordered.append(b)
-        yield _result(ordered, stop or "end_turn", model, Usage(**counts))
+        return {"content": ordered, "stop_reason": stop or "end_turn", "usage": usage}
 
 
 def token_counts(usage: dict) -> dict:

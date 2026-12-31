@@ -93,7 +93,7 @@ def test_anthropic_translation_of_tool_loop():
                              {"tools": TOOLS + [{"type": "web_search"}], "tool_choice": "required",
                               "max_output_tokens": 300, "temperature": 1.5, "top_p": 0.5, "text": {"format": {"type": "json_object"}}})
     assert body["system"].startswith("You are AJ.") and "JSON" in body["system"]
-    assert body["max_tokens"] == 300 and "temperature" not in body and "top_p" not in body
+    assert body["max_tokens"] == 300 + 1024 and body["output_config"] == {"effort": "low"} and "temperature" not in body and "top_p" not in body
     assert body["tool_choice"] == {"type": "auto"} and "must answer by calling one of the provided tools" in body["system"]  # any/tool are rejected (400)
     assert body["tools"][0]["input_schema"]["required"] == ["city"]
     assert body["tools"][1]["type"] == "web_search_20250305"
@@ -193,7 +193,7 @@ def test_expired_chain_and_unsupported_requests():
     from aj_llm_layer.gateway.responses import ResponsesError
     with pytest.raises(ResponsesError):
         svc.respond({"previous_response_id": first["id"], "input": "again"}, app="aj")
-    for bad in ({"input": "x", "stream": True}, {"input": []}, {"input": [{"type": "computer_call"}]},
+    for bad in ({"input": []}, {"input": [{"type": "computer_call"}]},
                 {"input": "x", "tools": "nope"}):
         with pytest.raises(ResponsesError) as exc:
             svc.respond(bad, app="aj")
