@@ -65,6 +65,11 @@ class Conversation:
                 chunks.append(item.output)
         return "\n".join(chunks)[-limit:]
 
+    def chars(self) -> int:
+        """Length of everything a model has to read, however long, tool calls included."""
+        return sum(sum(len(p.text) for p in i.parts if isinstance(p, Text)) if isinstance(i, Msg)
+                   else len(i.output) if isinstance(i, Result) else len(i.arguments) for i in self.items)
+
     def latest_user_text(self) -> str:
         for item in reversed(self.items):
             if isinstance(item, Msg) and item.role == "user":

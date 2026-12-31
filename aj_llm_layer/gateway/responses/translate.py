@@ -24,6 +24,7 @@ import json
 import re
 import secrets
 
+from ..providers.base import JSON_ONLY
 from .items import Call, Conversation, Image, Msg, Result, Text, to_responses_items
 
 WEB_SEARCH_TYPES = ("web_search", "web_search_preview", "web_search_2025_08_26")
@@ -67,6 +68,10 @@ def wants_json(text_cfg) -> bool:
 # ---------------------------------------------------------------- OpenAI ----
 def openai_request(model: str, instructions: str | None, convo: Conversation, req: dict) -> dict:
     body = {"model": model, "input": to_responses_items(convo), "store": False}
+    fmt = (req.get("text") or {}).get("format") if isinstance(req.get("text"), dict) else None
+    if isinstance(fmt, dict) and fmt.get("type") == "json_object" and "json" not in json.dumps(body["input"]).lower():
+        # JSON mode is refused (400) unless the word is in the input itself; the instructions don't count.
+        body["input"].insert(0, {"role": "developer", "content": [{"type": "input_text", "text": JSON_ONLY}]})
     if instructions:
         body["instructions"] = instructions
     for key in ("tools", "tool_choice", "max_output_tokens", "temperature", "top_p", "text",
@@ -159,7 +164,7 @@ def anthropic_request(model: str, instructions: str | None, convo: Conversation,
     if instructions:
         system.insert(0, instructions)
     if wants_json(req.get("text")):
-        system.append("Respond with a single valid JSON object and nothing else.")
+        system.append(JSON_ONLY)
     body = {"model": model, "messages": messages,
             "max_tokens": int(req.get("max_output_tokens") or 4096)}
     if system:

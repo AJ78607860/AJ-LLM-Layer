@@ -4,7 +4,7 @@ from pydantic import BaseModel, Field
 
 from .ranking import Candidate, rank
 
-app = FastAPI(title="AJ LLM Layer", version="0.1.0", docs_url=None, redoc_url=None)
+app = FastAPI(title="AJ LLM Layer", version="0.1.0", docs_url=None, redoc_url=None, openapi_url=None)
 
 
 @app.get("/healthz")

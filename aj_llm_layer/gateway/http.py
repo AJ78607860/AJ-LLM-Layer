@@ -9,16 +9,21 @@ from __future__ import annotations
 import base64
 import binascii
 import ipaddress
+import json
 import logging
+import math
 import os
 import secrets
 import threading
-from typing import Literal
+from contextlib import closing
+from functools import partial
+from typing import Iterator, Literal
 
+import anyio
+from anyio.to_thread import run_sync
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
-from starlette.concurrency import run_in_threadpool
 
 from .appkeys import MIN_KEY_CHARS, parse_app_keys, skipped_app
 from .errors import ErrorKind, GatewayError
@@ -30,6 +35,13 @@ from .usage import ORIGIN
 router = APIRouter()
 log = logging.getLogger("aj.llm_layer.gateway.http")
 MAX_BODY_BYTES = 2_000_000
+MAX_RESPONSES_BYTES = 8_000_000
+
+# Model calls get threads of their own. In the shared pool (40), that many slow answers left none for health checks,
+# the dashboard or anything else, and the whole service froze. A call beyond this many is told to come back.
+MAX_CALLS = 200
+BUSY_RETRY = 5          # seconds
+_slots: anyio.CapacityLimiter | None = None
 
 _gateway: Gateway | None = None
 _lock = threading.Lock()
@@ -130,15 +142,16 @@ def require_admin(authorization: str | None = Header(default=None)) -> None:
 BODY_ENCODING_HEADER = "x-aj-body-encoding"
 
 
-async def _read_body(request: Request) -> bytes:
+async def _read_body(request: Request, most: int | None = None) -> bytes:
+    most = most or MAX_BODY_BYTES
     body = bytearray()
     async for chunk in request.stream():
         body.extend(chunk)
-        if len(body) > MAX_BODY_BYTES * 4 // 3 + 4:
+        if len(body) > most * 4 // 3 + 4:
             raise HTTPException(status_code=413, detail="request too large")
     encoding = (request.headers.get(BODY_ENCODING_HEADER) or "").strip().lower()
     if not encoding:
-        if len(body) > MAX_BODY_BYTES:
+        if len(body) > most:
             raise HTTPException(status_code=413, detail="request too large")
         return bytes(body)
     if encoding != "base64":
@@ -147,7 +160,7 @@ async def _read_body(request: Request) -> bytes:
         decoded = base64.b64decode(bytes(body), validate=True)
     except (binascii.Error, ValueError):
         raise HTTPException(status_code=400, detail="body is not valid base64") from None
-    if len(decoded) > MAX_BODY_BYTES:
+    if len(decoded) > most:
         raise HTTPException(status_code=413, detail="request too large")
     return decoded
 
@@ -182,6 +195,28 @@ def _invalid(exc: ValidationError, app: str) -> JSONResponse:
     return JSONResponse(status_code=422, content={"error": "invalid_request", "details": errors})
 
 
+def _call_slots() -> anyio.CapacityLimiter:
+    global _slots
+    if _slots is None:      # made on first use: a limiter belongs to a running event loop
+        _slots = anyio.CapacityLimiter(MAX_CALLS)
+    return _slots
+
+
+def _retry_header(seconds: float | None) -> dict[str, str]:
+    return {} if seconds is None else {"Retry-After": str(max(1, math.ceil(seconds)))}
+
+
+def _busy(app: str) -> dict[str, str] | None:
+    """The headers of a "come back shortly" answer when every slot is taken, else None."""
+    if _call_slots().available_tokens >= 1:
+        return None
+    log.warning("llm_busy app=%s calls=%d", app, MAX_CALLS)
+    return _retry_header(BUSY_RETRY)
+
+
+_BUSY_TEXT = "the Layer is answering as many calls as it can; try again shortly"
+
+
 @router.post("/v1/complete")
 async def complete(request: Request, app: str = Depends(caller)):
     _note_origin(request)
@@ -190,10 +225,13 @@ async def complete(request: Request, app: str = Depends(caller)):
         parsed = CompletionRequest.model_validate_json(body)
     except ValidationError as exc:
         return _invalid(exc, app)
+    if busy := _busy(app):
+        return JSONResponse(status_code=503, headers=busy, content={
+            "error": ErrorKind.UNAVAILABLE.value, "message": _BUSY_TEXT, "attempts": []})
     try:
-        result = await run_in_threadpool(get_gateway().complete, parsed, app=app)
+        result = await run_sync(partial(get_gateway().complete, parsed, app=app), limiter=_call_slots())
     except GatewayError as exc:
-        return JSONResponse(status_code=_STATUS.get(exc.kind, 502), content={
+        return JSONResponse(status_code=_STATUS.get(exc.kind, 502), headers=_retry_header(exc.retry_after), content={
             "error": exc.kind.value, "message": str(exc),
             "attempts": [a.model_dump() for a in exc.attempts]})
     return result.model_dump()
@@ -210,18 +248,34 @@ async def complete_stream(request: Request, app: str = Depends(caller)):
         parsed = CompletionRequest.model_validate_json(body)
     except ValidationError as exc:
         return _invalid(exc, app)
+    if busy := _busy(app):
+        return JSONResponse(status_code=503, headers=busy, content={
+            "error": ErrorKind.UNAVAILABLE.value, "message": _BUSY_TEXT, "attempts": []})
     gateway = get_gateway()
 
     def events():
         try:
-            for event in gateway.stream(parsed, app=app):
-                yield f"event: {event.type}\ndata: {event.model_dump_json(exclude_defaults=True)}\n\n"
+            with closing(gateway.stream(parsed, app=app)) as stream:
+                for event in stream:
+                    yield f"event: {event.type}\ndata: {event.model_dump_json(exclude_defaults=True)}\n\n"
         except Exception:  # noqa: BLE001 — the stream has started: report the failure as an event, never a trace
             log.exception("llm_stream_failed app=%s", app)
             yield 'event: error\ndata: {"type": "error", "error": "unavailable", "text": "the Layer failed mid-stream"}\n\n'
 
-    return StreamingResponse(events(), media_type="text/event-stream",
+    return StreamingResponse(_in_slots(events()), media_type="text/event-stream",
                              headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+
+
+async def _in_slots(events: Iterator[str]):
+    """Run a stream's blocking steps on the model calls' own threads. If the app hangs up, the stream is closed at
+    once, so the provider stops writing and what it wrote so far is counted."""
+    end = object()
+    try:
+        while (item := await run_sync(next, events, end, limiter=_call_slots())) is not end:
+            yield item
+    finally:
+        with anyio.CancelScope(shield=True):
+            await run_sync(events.close, limiter=_call_slots())
 
 
 class Feedback(BaseModel):
@@ -252,27 +306,29 @@ async def responses(request: Request, app: str = Depends(caller),
     choice of models in `X-AJ-Model-Pool: private | all | open` (missing = the app's own rule)."""
     from .responses import ResponsesError
     _note_origin(request)
-    body = bytearray()
-    async for chunk in request.stream():
-        body.extend(chunk)
-        if len(body) > 8_000_000:
-            return JSONResponse(status_code=413, content={"error": {
-                "message": "request too large", "type": "invalid_request_error", "code": "request_too_large"}})
     try:
-        import json as _json
-        payload = _json.loads(bytes(body) or b"{}")
+        body = await _read_body(request, MAX_RESPONSES_BYTES)
+    except HTTPException as exc:
+        code = "request_too_large" if exc.status_code == 413 else "invalid_body"
+        return JSONResponse(status_code=exc.status_code, content={"error": {
+            "message": exc.detail, "type": "invalid_request_error", "code": code}})
+    try:
+        payload = json.loads(body or b"{}")
     except ValueError:
         return JSONResponse(status_code=400, content={"error": {
             "message": "body must be JSON", "type": "invalid_request_error", "code": "invalid_json"}})
     pool = (x_aj_model_pool or "").strip().lower() or None
     if pool not in (None, "private", "all", "open"):
         pool = "private"       # a choice we can't read is taken as the careful one
+    if busy := _busy(app):
+        return JSONResponse(status_code=503, headers=busy, content={"error": {
+            "message": _BUSY_TEXT, "type": "server_error", "code": "upstream_unavailable"}})
     try:
-        return await run_in_threadpool(get_responses().respond, payload, app=app,
-                                       data_class=(x_aj_data_class or "personal").strip().lower(),
-                                       model_pool=pool)
+        return await run_sync(partial(get_responses().respond, payload, app=app,
+                                      data_class=(x_aj_data_class or "personal").strip().lower(),
+                                      model_pool=pool), limiter=_call_slots())
     except ResponsesError as exc:
-        return JSONResponse(status_code=exc.status, content=exc.body())
+        return JSONResponse(status_code=exc.status, headers=_retry_header(exc.retry_after), content=exc.body())
 
 
 @router.post("/v1/feedback")

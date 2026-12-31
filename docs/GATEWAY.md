@@ -82,6 +82,10 @@ After that come **stronger tiers as backup**, never weaker ones. A model that fa
 
 The gateway tries the list in order. If a model fails in a way another model could fix (out of credit, rate limit, bad key, outage, unknown model), it moves to the next one. Bad requests and content refusals come back straight away.
 
+**Time limit.** One call gets 110 seconds over all its attempts, because `LLMClient` gives up after 120. A call whose `timeout_seconds` is longer gets that long. No attempt starts with under 5 seconds left.
+
+**Tool conversations stay on one model.** When an app sends tool results back, the model that asked for the tools goes first, if it may still answer.
+
 High-stakes task families (`financial_analysis`) never get promoted on evidence. The engine keeps them for restricted, owner-approved models (roadmap decision D3). Until that exists they use the untested order.
 
 ## Every model on the market (v0.7)
@@ -125,7 +129,7 @@ Built in: `quadrahelm`, `quadrahelm_qa` and `qa` (its code review) compare, `aj_
 **OpenRouter.** Every call sends `provider: {"zdr": true, "data_collection": "deny"}`, unless the app's rule and the call both allow all models and the data is non-personal. On the private pool the list leaves out models that no zero-retention host sells. Costs are what OpenRouter reports for each call.
 
 OpenRouter can answer `402` while the account has credit. The Layer tells the cases apart:
-- too much running at once: OpenRouter rests for 20 seconds, like any rate limit;
+- too much running at once: OpenRouter rests for a few seconds, like any rate limit;
 - one call that could cost more than it allows at once: only that call moves to the next model (`too_costly`);
 - no credit, or the key's own limit used up: OpenRouter rests as out of credit.
 
@@ -141,9 +145,9 @@ The log line `provider_refused` gives any company's own code for a refusal, neve
 
 ## How it learns which model is best
 
-- **Every call is measured automatically:** success or failure, timeouts, latency and real cost, recorded for each task family and model.
+- **Every call is measured automatically:** success or failure, timeouts, latency and real cost, recorded for each task family and model. Failures count over the latest 200 tries. Refusals about our own account (no credit, a bad key, too many requests) never count against a model.
 - **Correctness comes from grading.** Each reply includes a `call_id`. Send `POST /v1/feedback {"call_id": "...", "correct": true|false}` from the app's own checks, from a user's thumbs up or down, or from an evaluation run. A call can be graded once, and only by the app that made it.
-- **Objective checks grade automatically.** If an answer was asked for as JSON and isn't valid JSON, it is graded wrong.
+- **Objective checks grade automatically.** If an answer was asked for as JSON and isn't valid JSON, it is graded wrong. A code fence round valid JSON is fine, and `/v1/complete` removes it.
 - **`GET /v1/models?task_family=coding`** is the leaderboard. For each model it shows price, calls, graded answers, accuracy and its lower bound, failure rate, p95 latency and cost per correct answer.
 
 - **It tests models itself (v0.8).** See the next section. Self-tests count until a model has 30 real grades for that kind of task. After that only real grades do.
@@ -187,10 +191,12 @@ OpenAI and Anthropic don't offer an API to read a prepaid balance, so the Layer 
    - The bench lasts 10 min, then 30 min, 2 h and 6 h on repeat failures.
    - While benched, calls skip it without wasting a round trip.
    - After each bench expires, one real call checks whether credit is back. A success clears the bench.
-   - A bad key benches the same way. Rate limits bench for 20 s only.
+   - A bad key benches the same way. A rate limit benches for as long as the provider asks, up to 2 minutes. If it doesn't say, that is 2 s, then 5, 10 and 20 s.
+   - If nobody else may answer, a call waits up to 8 s for a rate limit to pass. Otherwise the error carries `Retry-After`.
    - Outages and timeouts don't bench. The gateway retries, then falls back.
 2. **Proactive spend limit (optional).** Set `AJ_LLM_SPEND_LIMITS` a little under your prepaid balance for each provider. Spend is counted from token usage at catalogue prices. Once a provider reaches its limit for the month, it is skipped before it runs dry. A limit set on the company's own account works too: when the company says it is reached, the call goes to the next allowed company and the full one is rested.
 3. **Shared state.** With `AJ_LLM_STATE_REDIS_URL` set, every worker and replica sees the same benches, spend and evidence. Without it, each process tracks its own. If Redis goes down, the gateway falls back to memory and never blocks a reply.
+   To move to another Redis, set `AJ_LLM_STATE_REDIS_MOVE_TO` to its address and leave `AJ_LLM_STATE_REDIS_URL` alone. The next start copies everything across, once, and uses the new one. The old one is only read, and stays in use if the copy fails. Calls answered by the old version while the new one starts are missing from the new history. The log says `history_moved keys=N`.
 4. **Topped up?** `POST /v1/admin/providers/<name>/reset` with the admin key (`AJ_LLM_ADMIN_KEY`) puts the provider back in use immediately.
 
 ## Using it
@@ -214,6 +220,7 @@ POST /v1/complete      {"messages":[...], "system":"...", "task_family":"writing
   → 200 {"text","provider","model","selection","call_id","usage","cost_usd","latency_ms",
          "fallback_used","attempts"}
   → 503 {"error":"quota","attempts":[...]}   (also 400/422/429/502/504 by failure kind)
+       503 with `Retry-After: 5` when 200 calls are already being answered
 POST /v1/feedback      {"call_id","correct"}
 GET  /v1/models        leaderboard
 GET  /v1/supermarket   every model this app may choose, with price and privacy rating
@@ -259,7 +266,7 @@ event: error      {"type":"error","error":"quota","attempts":[...]}
 
 Selection, gates, retry and fallback work as on `/v1/complete` until the first word is sent. After that a
 failure ends the stream with an `error` event: the caller has already shown those words, so no other model
-takes over mid-answer. An invalid request or bad key gets the usual JSON error before any event.
+takes over mid-answer. A stream that is cut off, or that the app stops, is counted with estimated tokens. An invalid request or bad key gets the usual JSON error before any event.
 `LLMClient.stream(request)` and `Gateway.stream(request, app=...)` yield the same events.
 
 ## The owner's dashboard
@@ -381,6 +388,7 @@ AJ approved OpenAI, Anthropic and xAI for private source code on 27 December 202
 | `AJ_LLM_BRAIN_USD_PER_DAY` | Most the brain may spend a day on checks and self-tests. 0 switches them off | 0.50 |
 | `AJ_LLM_ALERT_URL` | https webhook for alerts, Slack-compatible | no alerts |
 | `AJ_LLM_STATE_REDIS_URL` | Share credit, health, evidence and usage history across replicas and restarts | in-memory |
+| `AJ_LLM_STATE_REDIS_MOVE_TO` | Another Redis to copy that history to, once, and then use | none |
 | `AJ_LLM_ADMIN_KEY` | Owner key for the dashboard, its endpoints and the reset endpoint (32+ chars) | all of them off (503) |
 | `AJ_LLM_PROVIDER_ORDER` | Loads only these companies, in this order for `ordered` mode | every company with a key |
 | `AJ_LLM_<PROVIDER>_MODEL_<TIER>` | `ordered` mode only | cheapest in the tier |

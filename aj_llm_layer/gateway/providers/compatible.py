@@ -29,12 +29,11 @@ import httpx
 
 from ..errors import ErrorKind, ProviderError
 from ..types import CompletionRequest, Message, Replay, ToolCall, Usage
-from .base import Delta, RawCompletion, StreamItem, generic_status, parse_arguments, post_json, stream_sse
+from .base import JSON_ONLY, Delta, RawCompletion, StreamItem, generic_status, parse_arguments, post_json, stream_sse
 from .openai import _EFFORT, _finish, _messages
 
 log = logging.getLogger(__name__)
 
-JSON_ONLY = "Respond with a single valid JSON object and nothing else."
 _NO_CREDIT = ("insufficient_quota", "balance", "credit", "arrear", "recharge", "spending limit", "exceeded_current_quota")
 _NO_MODEL = ("not found", "not_found", "not exist", "not a valid model")
 _FREE_USED = "allocationquota.freetieronly"          # Alibaba: free quota used, and paying is switched off

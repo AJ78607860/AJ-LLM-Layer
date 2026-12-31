@@ -32,12 +32,20 @@ def test_quota_bench_escalates_and_success_clears_it():
     assert health.blocked("openai") is None and health.status("openai")["benched"] is None
 
 
-def test_rate_limit_is_short_and_does_not_escalate():
+def test_rate_limit_is_short_and_grows_only_when_it_keeps_happening():
     clock = Clock()
     health = ProviderHealth(MemoryStore(), clock=clock)
-    for _ in range(3):
+    for _ in range(5):                      # refused together: one strike
         health.record_failure("anthropic", ErrorKind.RATE_LIMIT)
-    assert health.status("anthropic")["benched"]["seconds_left"] == 20
+    assert health.wait("anthropic") == 2
+    for seconds in (5, 10, 20, 20):         # refused again after each wait
+        clock.now += health.wait("anthropic")
+        health.record_failure("anthropic", ErrorKind.RATE_LIMIT)
+        assert health.wait("anthropic") == seconds
+    health.record_failure("openai", ErrorKind.RATE_LIMIT, retry_after=33)   # the provider's own figure wins
+    assert health.wait("openai") == 33
+    health.record_failure("xai", ErrorKind.RATE_LIMIT, retry_after=9999)
+    assert health.wait("xai") == 120
 
 
 def test_outages_do_not_bench():
