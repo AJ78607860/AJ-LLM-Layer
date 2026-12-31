@@ -8,7 +8,7 @@ whether each remaining point is met. An answer is right only if all of them are.
 Three things keep this honest:
 * **No model marks its own maker's work.** The judge always comes from a different company than the model it marks.
 * **A judge sits an exam first.** It must mark `EXAM`, good and flawed answers whose verdict is known, without more than
-  one mistake. One that fails isn't used, and one that passes is examined again after 30 days.
+  one mistake, and give a verdict every time. One that fails isn't used, and either way it is examined again after 30 days.
 * **It is only a stand-in.** Like every self-test, it stops counting once a model has 30 real grades for that work.
 
 As in practice.py, every task is made up: nothing comes from a platform, a user or a real document.

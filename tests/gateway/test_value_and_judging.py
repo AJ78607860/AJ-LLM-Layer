@@ -5,7 +5,8 @@ import random
 
 import pytest
 
-from aj_llm_layer.gateway import judging
+from aj_llm_layer.gateway import ErrorKind, judging
+from aj_llm_layer.gateway.errors import ProviderError
 from aj_llm_layer.gateway.insight import standing
 from aj_llm_layer.gateway.providers import RawCompletion
 from aj_llm_layer.gateway.types import Usage
@@ -155,8 +156,9 @@ def test_a_reseller_is_not_the_maker():
 
 class Judge:
     """Answers tasks, and marks answers: exam answers rightly unless told not to, pupils' by whether they say "good"."""
-    def __init__(self, name, *, answers="good", fair=True, garbled=False):
+    def __init__(self, name, *, answers="good", fair=True, garbled=False, silent_on=None):
         self.name, self.answers, self.fair, self.garbled, self.judged = name, answers, fair, garbled, []
+        self.silent_on = silent_on              # the exam answer it runs out of room on
 
     def complete(self, request, model):
         prompt = request.messages[-1].content
@@ -167,7 +169,8 @@ class Judge:
             self.judged.append((model, answer))
             good = known[answer] == self.fair if answer in known else answer.startswith("good")
             needs = prompt.split("a list of ")[1].split()[0]
-            text = "hm" if self.garbled and answer not in known else json.dumps({"met": [good] * int(needs)})
+            silent = self.silent_on is not None and answer == judging.EXAM[self.silent_on][1]
+            text = "" if silent else "hm" if self.garbled and answer not in known else json.dumps({"met": [good] * int(needs)})
         return RawCompletion(text=text, finish_reason="stop", usage=Usage(input_tokens=200, output_tokens=100))
 
 
@@ -202,6 +205,31 @@ def test_a_judge_that_fails_its_exam_never_marks_anyone():
     assert len(staff["openai"].judged) == judging.PASS + 1                 # stopped as soon as it had failed
     assert not [m for m in gw.ledger.models("writing") if m.startswith("claude") and gw.ledger.summary("writing", m)["self_tests"]]
     assert gw.ledger.summary("writing", "gpt-6.1-terra")["self_tests"]     # the other judge passed
+
+
+def test_a_judge_that_gives_no_verdict_in_its_exam_fails_it_at_once(caplog):
+    gw, staff, _ = school(rounds=20, openai={"silent_on": 2})
+    assert len(staff["openai"].judged) == 3                                # one silence is enough, unlike one mistake
+    assert "passed=False" in caplog.text
+    assert gw.ledger.summary("writing", "gpt-6.1-terra")["self_tests"]     # the other judge passed
+
+
+def test_a_judge_that_cannot_be_reached_has_not_failed_its_exam():
+    gw, _, brain, clock = setup()
+    judge = next(m for m in gw.catalog.models if m.provider == "anthropic")
+    staff = Judge("anthropic")
+    working, calls = staff.complete, []
+
+    def flaky(request, model):
+        calls.append(model)
+        if len(calls) == 3:
+            raise ProviderError(ErrorKind.TIMEOUT, "anthropic", "slow")
+        return working(request, model)
+    staff.complete = flaky
+    gw._providers["anthropic"] = staff
+    assert not brain._examined(judge) and len(calls) == 3
+    clock.now += 2 * 3600
+    assert brain._examined(judge) and len(staff.judged) == len(judging.EXAM)      # it went on where it stopped
 
 
 def test_a_garbled_verdict_does_not_count_against_the_model(caplog):

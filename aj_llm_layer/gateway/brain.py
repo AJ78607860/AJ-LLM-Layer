@@ -247,7 +247,7 @@ class Brain:
 
     def _examined(self, m) -> bool:
         """Whether this judge has marked enough known answers rightly. An exam the day's budget cuts short goes on later."""
-        store, key = self.gw.ledger.store, f"judge:2:{m.id}"     # 2: the way judges are asked, so a change means a new exam
+        store, key = self.gw.ledger.store, f"judge:3:{m.id}"     # 3: the way judges are asked and marked, so a change means a new exam
         marked, mistakes = map(int, (store.fetch(key) or "0:0").split(":"))
         while marked < len(judging.EXAM) and mistakes <= judging.PASS:
             t, answer, good = judging.EXAM[marked]
@@ -256,7 +256,8 @@ class Brain:
             said = self._verdict(m, t, answer)
             if said is None and ("judging", m.id) in self._leave and self._leave["judging", m.id] > self.gw.wall():
                 return False                        # it couldn't be reached: not a mistake
-            marked, mistakes = marked + 1, mistakes + (said is not good)
+            # One that gives no verdict on a short, plain answer won't give one on real work: that fails it outright.
+            marked, mistakes = marked + 1, judging.PASS + 1 if said is None else mistakes + (said is not good)
             store.put(key, f"{marked}:{mistakes}", JUDGED_FOR)
             if marked == len(judging.EXAM) or mistakes > judging.PASS:
                 log.warning("judge_examined model=%s passed=%s mistakes=%d", m.id, mistakes <= judging.PASS, mistakes)
