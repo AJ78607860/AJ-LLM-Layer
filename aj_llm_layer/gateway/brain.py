@@ -109,6 +109,7 @@ class Brain:
             raise
         cost = gw._cost(m.id, raw.usage, m.provider) if raw.cost_usd is None else raw.cost_usd
         gw.health.record_success(m.provider, cost)
+        log.warning("company_answered provider=%s model=%s for=%s", m.provider, m.id, kind)
         gw.health.note(m.provider, m.id, None)
         gw.usage.brain_spent(kind, cost or 0.0)
         return raw, cost, int((gw._clock() - t0) * 1000)
