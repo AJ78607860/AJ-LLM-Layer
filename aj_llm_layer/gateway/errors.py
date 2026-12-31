@@ -23,6 +23,9 @@ FALLBACK_KINDS = frozenset({ErrorKind.QUOTA, ErrorKind.RATE_LIMIT, ErrorKind.AUT
                             ErrorKind.TOO_COSTLY})
 # Failures worth one quick retry on the same provider before moving on.
 RETRY_KINDS = frozenset({ErrorKind.TIMEOUT, ErrorKind.UNAVAILABLE})
+# Failures that say something about the model itself. The others are about our account (credit, key, limits) or the
+# request, and must not count against a model's record.
+MODEL_FAULTS = frozenset({ErrorKind.TIMEOUT, ErrorKind.UNAVAILABLE, ErrorKind.NOT_CONFIGURED})
 # Benching durations for quota/auth/rate-limit failures live in health.py.
 
 
@@ -31,6 +34,7 @@ class ProviderError(Exception):
 
     def __init__(self, kind: ErrorKind, provider: str, detail: str = "", status: int | None = None):
         self.kind = kind
+        self.retry_after: float | None = None   # seconds the provider asked us to wait, where it said
         self.provider = provider
         self.detail = detail
         self.status = status
@@ -40,7 +44,8 @@ class ProviderError(Exception):
 class GatewayError(Exception):
     """No provider produced an answer. Carries the content-free attempt trail."""
 
-    def __init__(self, kind: ErrorKind, attempts: tuple, message: str):
+    def __init__(self, kind: ErrorKind, attempts: tuple, message: str, *, retry_after: float | None = None):
         self.kind = kind
+        self.retry_after = retry_after          # seconds after which trying again makes sense, where we know
         self.attempts = attempts
         super().__init__(message)

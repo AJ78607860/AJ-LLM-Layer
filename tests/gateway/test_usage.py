@@ -68,7 +68,7 @@ def test_a_fallback_and_a_failure_say_so_and_why():
     gw, _, _ = gateway(openai=[ErrorKind.QUOTA])
     gw.complete(ask(), app="calibre")
     assert today(gw)["calibre", "anthropic", "claude-sonnet-5-5"]["fallback"] == 1
-    gw, _, _ = gateway(openai=[ErrorKind.TIMEOUT] * 2, anthropic=[ErrorKind.RATE_LIMIT])
+    gw, _, _ = gateway(openai=[ErrorKind.TIMEOUT] * 2, anthropic=[ErrorKind.RATE_LIMIT] * 3)
     with pytest.raises(GatewayError):
         gw.complete(ask(), app="calibre")
     row = today(gw)["calibre", "anthropic", "claude-sonnet-5-5"]
@@ -112,7 +112,7 @@ def test_streamed_calls_are_counted_and_so_is_hanging_up():
     next(events)
     events.close()
     row = today(gw)["calibre", "openai", "gpt-test"]
-    assert row["calls"] == 1 and row["in"] == 10
+    assert row["calls"] == 2 and row["stopped"] == 1 and row["in"] > 10 and row["out"] == 5 + 1   # the cut one is estimated
     stopped = [c for c in gw.usage.calls() if c["error"] == "stopped"]
     assert len(stopped) == 1 and sum(r.get("failed", 0) for r in today(gw).values()) == 0
 

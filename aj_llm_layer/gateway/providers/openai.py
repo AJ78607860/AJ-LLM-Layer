@@ -8,7 +8,8 @@ import httpx
 
 from ..errors import ErrorKind, ProviderError
 from ..types import CompletionRequest, ToolCall, Usage
-from .base import Delta, RawCompletion, StreamItem, generic_status, parse_arguments, post_json, stream_sse
+from .base import (JSON_ONLY, Delta, RawCompletion, StreamItem, cached_tokens, generic_status, parse_arguments, post_json,
+                   stream_sse)
 
 NAME = "openai"
 DEFAULT_BASE_URL = "https://api.openai.com/v1"
@@ -61,6 +62,9 @@ class OpenAIProvider:
             messages.append({"role": "system", "content": request.system})
         for m in request.messages:
             messages += _messages(m)
+        if request.json_mode and not any("json" in str(m.get("content") or "").lower() for m in messages):
+            # JSON mode is refused (400) unless the word is in the messages.
+            messages.insert(1 if request.system else 0, {"role": "system", "content": JSON_ONLY})
         body: dict = {"model": model, "messages": messages,
                       "max_completion_tokens": request.max_tokens}
         if request.temperature is not None:
@@ -79,7 +83,7 @@ class OpenAIProvider:
     @staticmethod
     def usage(raw: dict) -> Usage:
         return Usage(input_tokens=int(raw.get("prompt_tokens") or 0),
-                     output_tokens=int(raw.get("completion_tokens") or 0))
+                     output_tokens=int(raw.get("completion_tokens") or 0), cached_tokens=cached_tokens(raw))
 
     def complete(self, request: CompletionRequest, model: str) -> RawCompletion:
         payload = post_json(self._client, self.name, self._url, headers=self._headers,
@@ -106,11 +110,12 @@ class OpenAIProvider:
 
     def stream(self, request: CompletionRequest, model: str) -> Iterator[StreamItem]:
         body = {**self.body(request, model), "stream": True, "stream_options": {"include_usage": True}}
-        text, finish, used = [], "stop", {}
+        text, finish, used, done = [], "", {}, False
         pending: dict[int, dict] = {}
         for _event, data in stream_sse(self._client, self.name, self._url, headers=self._headers, body=body,
                                        timeout=request.timeout_seconds, classify=self.classify):
             if data.get("type") == "[DONE]":
+                done = True
                 break
             if data.get("error"):    # OpenAI nests it; xAI may send plain text
                 raise self.classify(500, data)
@@ -127,6 +132,9 @@ class OpenAIProvider:
                     slot["name"] = fn.get("name") or slot["name"]
                     slot["arguments"] += str(fn.get("arguments") or "")
                 finish = choice.get("finish_reason") or finish
+        if not (finish or done):     # the connection dropped: half an answer must not pass for a whole one
+            raise ProviderError(ErrorKind.UNAVAILABLE, self.name, "stream ended early")
+        finish = finish or "stop"
         calls = []
         for i in sorted(pending):
             slot = pending[i]

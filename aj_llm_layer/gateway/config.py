@@ -12,6 +12,8 @@ AJ_LLM_SELECTION                        "routed" (default: evidence + price deci
 AJ_LLM_PROVIDER_ORDER                   providers to load (and their order in "ordered" mode)
 AJ_LLM_<PROVIDER>_MODEL_<TIER>          "ordered" mode only: model per tier (default: cheapest
                                         catalogued model of that provider in the tier)
+<PROVIDER KEY>_2                        a second account at such a company, e.g. OPENROUTER_API_KEY_2; used when the
+                                        first is out of credit, at its limit or refused (not OpenAI, Anthropic, xAI)
 <PROVIDER KEY>                          any company in providers.json, e.g. OPENROUTER_API_KEY; loaded once
                                         its key is set
 AJ_LLM_CUSTOM_PROVIDERS                 optional JSON {"name": "https://host/v1"}: any other service with an
@@ -21,6 +23,10 @@ AJ_LLM_APP_MODELS                       optional JSON {"calibre": "private", "qu
 AJ_LLM_PRIVATE_PROVIDERS                providers the owner confirms as private, on top of those rated private
 AJ_LLM_AUTO_PROVIDERS                   providers the Layer may pick by itself for an app on private models,
                                         default "openai,anthropic"; others need naming in the request
+AJ_LLM_OFF_PROVIDERS                    companies not used even with a key set, default "qwen,moonshot,zai" (their models
+                                        come from OpenRouter); "none" to use every company with a key
+AJ_LLM_BACKUP_PROVIDERS                 private providers used for a private call only once those have all failed,
+                                        default "openrouter"; "none" for no backup
 AJ_LLM_PERSONAL_DATA_PROVIDERS          providers approved for personal data, default "openai"
                                         (ADR-025). Add "anthropic" only after owner approval + DPA.
 AJ_LLM_CODE_PROVIDERS                   providers approved for private source code (data_class "code").
@@ -62,6 +68,13 @@ PRIVATE_RATINGS = frozenset({"private", "routed"})
 # Picked by the Layer itself for an app on private models. Any other company is used only by a request that names
 # it in `providers`, so adding a key doesn't send an app's existing traffic to a new company.
 AUTO_PROVIDERS = ("openai", "anthropic")
+# Asked on a private call only when every company above has failed. It must be rated private, and the call's data must
+# be approved for it as usual. Owner's choice, 31 Dec 2026.
+BACKUP_PROVIDERS = ("openrouter",)
+# Not called directly even with a key set: these accounts hold no credit, and OpenRouter sells the same models.
+# Owner's choice, 31 Dec 2026.
+OFF_PROVIDERS = ("qwen", "moonshot", "zai")
+SWITCHED_OFF = "switched_off"
 ONLY_WHEN_NAMED = "only_when_named"
 NOT_PRIVATE = "not_private"
 NOT_OPEN = "not_open"          # the call asked for published weights, and this model has none we know of
@@ -87,6 +100,7 @@ class ProviderConfig:
     private: bool = True
     auto: bool | None = None            # None: whether AUTO_PROVIDERS lists it
     spec: dict = field(default_factory=dict)
+    spare_key: str = field(default="", repr=False)      # a second account at the same company
 
     def refuses(self, request, model: str | None = None) -> str | None:
         """Why this provider may not take the request whatever its state, or None. `request.model_pool` is the
@@ -118,6 +132,7 @@ class GatewayConfig:
     app_weekly_limits: dict[str, float] = field(default_factory=dict)
     app_models: dict[str, str] = field(default_factory=lambda: dict(APP_MODELS))
     missing: dict[str, str] = field(default_factory=dict)   # known companies not loaded, and why
+    backups: tuple[str, ...] = BACKUP_PROVIDERS
 
     def pool(self, app: str, asked: str | None) -> str:
         """The models this call may use. The app's rule is the ceiling: a call can narrow it, never widen it."""
@@ -148,10 +163,19 @@ def load_config(env: dict[str, str] | None = None) -> GatewayConfig:
     code = set(_csv(env.get("AJ_LLM_CODE_PROVIDERS"), ",".join(personal)))
     confirmed = set(_csv(env.get("AJ_LLM_PRIVATE_PROVIDERS"), ""))
     auto = set(_csv(env.get("AJ_LLM_AUTO_PROVIDERS"), ",".join(AUTO_PROVIDERS)))
+    off = set(_csv(env.get("AJ_LLM_OFF_PROVIDERS"), ",".join(OFF_PROVIDERS)))
     providers, missing = [], {}
     for name in order:
+        if name in off:
+            missing[name] = SWITCHED_OFF
+            continue
         spec, upper = specs[name], name.upper()
-        key = next((v for k in (f"AJ_LLM_{upper}_API_KEY", *spec["keys"]) if (v := (env.get(k) or "").strip())), "")
+        names = (f"AJ_LLM_{upper}_API_KEY", *spec["keys"])
+        key = next((v for k in names if (v := (env.get(k) or "").strip())), "")
+        spare = ""
+        if name not in CORE_PROVIDERS:
+            spare = next((v for k in names if (v := (env.get(k + "_2") or "").strip())), "")
+            key, spare = key or spare, spare if key and spare != key else ""
         base_url = (env.get(f"AJ_LLM_{upper}_BASE_URL") or "").strip() or None
         if name not in CORE_PROVIDERS:
             base_url = base_url or spec["base_url"]
@@ -166,12 +190,13 @@ def load_config(env: dict[str, str] | None = None) -> GatewayConfig:
         providers.append(ProviderConfig(
             name=name, api_key=key, models=models,
             personal_data_approved=name in personal, code_approved=name in code, base_url=base_url,
-            private=spec["privacy"] in PRIVATE_RATINGS or name in confirmed, auto=name in auto, spec=spec))
+            private=spec["privacy"] in PRIVATE_RATINGS or name in confirmed, auto=name in auto, spec=spec, spare_key=spare))
     return GatewayConfig(providers=tuple(providers), prices=_prices(env.get("AJ_LLM_PRICES")),
                          spend_limits=_limits(env.get("AJ_LLM_SPEND_LIMITS")),
                          app_budgets=_budgets(env.get("AJ_LLM_APP_BUDGETS")),
                          app_weekly_limits=_weekly(env.get("AJ_LLM_APP_WEEKLY_LIMITS")),
                          app_models=_app_models(env.get("AJ_LLM_APP_MODELS")), missing=missing,
+                         backups=tuple(_csv(env.get("AJ_LLM_BACKUP_PROVIDERS"), ",".join(BACKUP_PROVIDERS))),
                          selection="ordered" if (env.get("AJ_LLM_SELECTION") or "").strip().lower()
                          == "ordered" else "routed")
 

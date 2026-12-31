@@ -177,10 +177,12 @@ class Source(NamedTuple):
     read: Callable[[Ask, str, str], dict]
     needs: str = ""                                      # another key, by its variable's name. "": the key calls use
     headers: Callable[[str], dict[str, str]] = _bearer
+    second: bool = False                                 # asked with the key of our second account there
 
 
 SOURCES = (
     Source("openrouter", ("limit", "spend"), _openrouter_key),
+    Source("openrouter", ("limit", "spend"), _openrouter_key, second=True),
     Source("openrouter", ("balance",), _openrouter_credits, "OPENROUTER_MANAGEMENT_KEY"),
     Source("openai", ("spend",), _openai_costs, "OPENAI_ADMIN_KEY"),
     Source("openai", ("limit",), _openai_limit, "OPENAI_ADMIN_KEY"),
@@ -204,24 +206,32 @@ def refresh(gateway, client: httpx.Client) -> None:
 
     def read(s: Source) -> dict[str, dict]:
         cfg = configs[s.company]
+        key = cfg.spare_key if s.second else cfg.api_key
         try:
-            found = s.read(Ask(client, s.headers(_extra(s.needs) if s.needs else cfg.api_key), now),
-                           (cfg.base_url or "").rstrip("/"), cfg.api_key)
+            found = s.read(Ask(client, s.headers(_extra(s.needs) if s.needs else key), now),
+                           (cfg.base_url or "").rstrip("/"), key)
             return {f: {**found[f], "at": int(now.timestamp()), "error": ""} for f in s.gives}
         except Exception as exc:  # noqa: BLE001 - one company's odd answer must not hide the others
-            log.warning("balance_not_read company=%s figures=%s error=%s", s.company, ",".join(s.gives),
-                        exc if type(exc) is ValueError and str(exc).startswith("status ") else type(exc).__name__)
-            return {f: {"error": "refused" if isinstance(exc, Refused) else "failed"} for f in s.gives}
+            error = "refused" if isinstance(exc, Refused) else "failed"
+            if any(kept.get(f"{_row(s)}:{f}", {}).get("error") != error for f in s.gives):      # once, not every few minutes
+                log.warning("balance_not_read company=%s figures=%s error=%s", _row(s), ",".join(s.gives),
+                            exc if type(exc) is ValueError and str(exc).startswith("status ") else type(exc).__name__)
+            return {f: {"error": error} for f in s.gives}
 
-    due = [s for s in SOURCES if s.company in configs and (not s.needs or _extra(s.needs))]
+    kept = _kept(gateway)
+    due = [s for s in SOURCES if s.company in configs and (not s.needs or _extra(s.needs))
+           and (not s.second or configs[s.company].spare_key)]
     if not due:
         return
-    kept = _kept(gateway)
     with ThreadPoolExecutor(max_workers=len(due)) as pool:
         results = list(pool.map(read, due))
     gateway.usage.store.apply([], [
-        Put("balances:now", f"{s.company}:{name}", json.dumps({**kept.get(f"{s.company}:{name}", {}), **figure} if figure["error"] else figure), KEEP)
+        Put("balances:now", f"{_row(s)}:{name}", json.dumps({**kept.get(f"{_row(s)}:{name}", {}), **figure} if figure["error"] else figure), KEEP)
         for s, result in zip(due, results) for name, figure in result.items()])
+
+
+def _row(s: Source) -> str:
+    return s.company + ("/2" if s.second else "")
 
 
 def _kept(gateway) -> dict[str, dict]:
@@ -231,16 +241,17 @@ def _kept(gateway) -> dict[str, dict]:
 # -- for the page ----------------------------------------------------------------------------------------------------------
 def accounts(gateway) -> dict[str, dict[str, dict]]:
     """Company -> balance, limit and spend, each with a `state`: "known", "none" (no limit is set), "needs_key" (and
-    which), "refused", "failed", "waiting" (not read yet) or "not_shared". Nothing is fetched."""
+    which), "refused", "failed", "waiting" (not read yet) or "not_shared". Nothing is fetched. A company where we have a
+    second account also has `second`, with the same figures for that one."""
     kept, month = _kept(gateway), datetime.fromtimestamp(gateway.wall(), timezone.utc).strftime("%Y-%m")
 
-    def figure(company: str, name: str) -> dict:
-        source = next((s for s in SOURCES if s.company == company and name in s.gives), None)
+    def figure(company: str, name: str, second: bool = False) -> dict:
+        source = next((s for s in SOURCES if s.company == company and s.second == second and name in s.gives), None)
         if source is None:
             return {"state": "not_shared"}
         if source.needs and not _extra(source.needs):
             return {"state": "needs_key", "key": source.needs}
-        found = kept.get(f"{company}:{name}")
+        found = kept.get(f"{_row(source)}:{name}")
         if not found:
             return {"state": "waiting"}
         old_month = name == "spend" and "at" in found and datetime.fromtimestamp(found["at"], timezone.utc).strftime("%Y-%m") != month
@@ -248,4 +259,5 @@ def accounts(gateway) -> dict[str, dict[str, dict]]:
             return {"state": found["error"] or "waiting"}
         old = gateway.wall() - found["at"] > OLD
         return {**found, "error": found["error"] or ("failed" if old else ""), "state": "none" if found.get("none") else "known"}
-    return {p.name: {name: figure(p.name, name) for name in FIGURES} for p in gateway.config.providers if p.api_key}
+    return {p.name: {**{name: figure(p.name, name) for name in FIGURES},
+                     **({"second": {name: figure(p.name, name, True) for name in FIGURES}} if p.spare_key else {})} for p in gateway.config.providers if p.api_key}

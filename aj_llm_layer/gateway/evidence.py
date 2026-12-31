@@ -2,7 +2,8 @@
 
 Two kinds of evidence, kept per (task family, model):
 
-* **Measured automatically on every call:** attempts, provider failures, timeouts,
+* **Measured automatically on every call:** attempts, the model's failures and timeouts (last 200 tries; never
+  our own credit, key or rate limit trouble),
   latency (last 500 calls, for p95) and real cost.
 * **Graded correctness:** how many answers were checked and how many were right.
   Grades come from `POST /v1/feedback` (an app's validator, a user's thumbs up or
@@ -20,7 +21,7 @@ import secrets
 import time
 from decimal import Decimal
 from math import ceil
-from typing import Callable
+from typing import Callable, NamedTuple
 
 from ..routing.contracts import Evidence
 from ..routing.eligibility import quality_lower
@@ -30,7 +31,26 @@ LATENCY_WINDOW = 500
 CALL_TTL = 7 * 86400
 ENOUGH_REAL = 30     # graded real calls after which self-tests (practice.py) stop counting
 PRACTICE_KEPT = 60   # latest self-test results kept for each model and kind of task, so old behaviour fades
+OK, FAILED, TIMED_OUT = 0.0, 1.0, 2.0    # how a try ended, in the `tries:` list
+ENOUGH_TRIES = 30    # tries after which the latest alone say how reliable a model is, not its whole history
 RECENT = 200         # with more grades than this, only the latest count: a model that gets worse is noticed
+
+
+# Self-tests of these kinds of work are kept under a new name, so marks given before a fault in the marking was fixed
+# no longer count. Writing: "six days" was marked wrong where the task said 6 days (31 Dec 2026).
+_MARKED_AGAIN = {"writing": "practice2"}
+
+
+def tests_name(family: str) -> str:
+    return _MARKED_AGAIN.get(family, "practice")
+
+
+class Tokens(NamedTuple):
+    """What a model used and cost on the answered calls whose price is known."""
+    calls: int
+    input: float
+    output: float
+    cost: float
 
 
 def _p95(samples: list[float]) -> int:
@@ -53,15 +73,21 @@ class EvidenceLedger:
 
     # -- automatic measurement -------------------------------------------------
     def record_attempt(self, family: str, model: str, *, ok: bool, timeout: bool,
-                       latency_ms: int, cost_usd: float | None) -> None:
+                       latency_ms: int, cost_usd: float | None, usage=None) -> None:
+        """`usage` is the answer's token counts (types.Usage). With them, value.py can forecast the next call's cost."""
         key = self._key(family, model)
         self.store.hincr(key, "calls", 1)
+        self.store.push_capped(f"tries:{family}:{model}", OK if ok else TIMED_OUT if timeout else FAILED, RECENT)
         if not ok:
             self.store.hincr(key, "timeouts" if timeout else "failures", 1)
         else:
             self.store.push_capped(f"lat:{family}:{model}", float(latency_ms), LATENCY_WINDOW)
         if cost_usd:
             self.store.hincr(key, "cost", cost_usd)
+        if ok and usage is not None and cost_usd is not None:
+            for field, amount in (("priced", 1), ("priced_cost", cost_usd), ("tokens_in", usage.input_tokens),
+                                  ("tokens_out", usage.output_tokens)):
+                self.store.hincr(key, field, amount)
 
     def new_call(self, *, family: str, model: str, provider: str, app: str) -> str:
         call_id = "call_" + secrets.token_hex(12)
@@ -79,33 +105,41 @@ class EvidenceLedger:
         self.store.push_capped(f"recent:{family}:{model}", float(correct), RECENT)
         self.store.put(f"lastgrade:{family}:{model}", str(int(self._clock())), 180 * 86400)
 
-    def grade_call(self, call_id: str, correct: bool, *, app: str) -> dict:
-        """Grade a previous call once. Only the app that made the call may grade it."""
+    def grade_call(self, call_id: str, correct: bool, *, app: str, new: bool = False) -> dict:
+        """Grade a previous call once. Only the app that made the call may grade it. `new`: the call was made a moment
+        ago, so nobody can have graded it and there is nothing to ask the store."""
         raw = self.store.fetch(f"call:{call_id}")
         if raw is None:
             raise KeyError("unknown or expired call")
         call = json.loads(raw)
         if call.get("app") != app:
             raise PermissionError("call belongs to another app")
-        if self.store.fetch(f"graded:{call_id}") is not None:
+        if not new and self.store.fetch(f"graded:{call_id}") is not None:
             raise ValueError("call already graded")
         self.store.put(f"graded:{call_id}", "1", CALL_TTL)
         self.grade(call["family"], call["model"], correct)
-        if self.on_grade:
-            self.on_grade(call_id, call, correct)
+        if self.on_grade:       # counted behind the scenes: a failed check happens while an app waits for its answer
+            self.store.later(lambda: self.on_grade(call_id, call, correct))
         return call
 
     def practised(self, family: str, model: str, correct: bool, *, latency_ms: int, cost_usd: float | None) -> None:
         """A self-test result. Kept apart from real calls, which replace it as they are graded."""
-        key = self._key(family, model)
-        self.store.hincr(key, "practice", 1)
+        key, tests = self._key(family, model), tests_name(family)
+        self.store.hincr(key, tests, 1)
         if cost_usd:
-            self.store.hincr(key, "practice_cost", cost_usd)
-        self.store.push_capped(f"practice:{family}:{model}", float(correct), PRACTICE_KEPT)
+            self.store.hincr(key, tests + "_cost", cost_usd)
+        self.store.push_capped(f"{tests}:{family}:{model}", float(correct), PRACTICE_KEPT)
         self.store.push_capped(f"practice_lat:{family}:{model}", float(latency_ms), PRACTICE_KEPT)
         self.store.put(f"lastgrade:{family}:{model}", str(int(self._clock())), 180 * 86400)
 
     # -- read side -------------------------------------------------------------
+    def tokens(self, family: str, model: str) -> Tokens:
+        h = self.store.hgetall(self._key(family, model))
+        return Tokens(int(h.get("priced", 0)), h.get("tokens_in", 0.0), h.get("tokens_out", 0.0), h.get("priced_cost", 0.0))
+
+    def latencies(self, family: str, model: str, *, practice: bool) -> list[float]:
+        return self.store.get_list(f"{'practice_lat' if practice else 'lat'}:{family}:{model}")
+
     def _results(self, family: str, model: str, h: dict) -> tuple[int, int, int]:
         """(graded, correct, how many of those were self-tests)"""
         graded, correct = int(h.get("graded", 0)), int(h.get("correct", 0))
@@ -113,10 +147,18 @@ class EvidenceLedger:
             recent = self.store.get_list(f"recent:{family}:{model}")
             if len(recent) >= RECENT:
                 return len(recent), int(sum(recent)), 0
-        if graded >= ENOUGH_REAL or not h.get("practice"):
+        if graded >= ENOUGH_REAL or not h.get(tests_name(family)):
             return graded, correct, 0
-        tests = self.store.get_list(f"practice:{family}:{model}")
+        tests = self.store.get_list(f"{tests_name(family)}:{family}:{model}")
         return graded + len(tests), correct + int(sum(tests)), len(tests)
+
+    def _reliability(self, family: str, model: str, h: dict) -> tuple[float, float]:
+        """(failure rate, timeout rate) of the latest tries, so an old outage stops counting."""
+        tries = self.store.get_list(f"tries:{family}:{model}")
+        if len(tries) >= ENOUGH_TRIES:
+            return tries.count(FAILED) / len(tries), tries.count(TIMED_OUT) / len(tries)
+        calls = max(int(h.get("calls", 0)), 1)
+        return min(1.0, h.get("failures", 0) / calls), min(1.0, h.get("timeouts", 0) / calls)
 
     def _latency(self, family: str, model: str, h: dict) -> list[float]:
         return self.store.get_list(f"lat:{family}:{model}" if h.get("calls") else f"practice_lat:{family}:{model}")
@@ -124,17 +166,17 @@ class EvidenceLedger:
     def evidence(self, family: str, model: str) -> Evidence | None:
         h = self.store.hgetall(self._key(family, model))
         graded, correct, _ = self._results(family, model, h)
-        calls = max(int(h.get("calls", 0)), 1)
         if graded == 0:
             return None
+        failures, timeouts = self._reliability(family, model, h)
         return Evidence(
             version=f"ledger-{family}", model_version=self.catalog_version,
             families=frozenset({family}), source="independent", samples=graded,
             successes=min(correct, graded),
             observed_at=int(self.store.fetch(f"lastgrade:{family}:{model}") or 0),
             latency_p95_ms=_p95(self._latency(family, model, h)),
-            failure_rate=min(1.0, h.get("failures", 0) / calls),
-            timeout_rate=min(1.0, h.get("timeouts", 0) / calls),
+            failure_rate=failures,
+            timeout_rate=timeouts,
             measured_cost=Decimal(str(round(h.get("cost", 0.0), 8))), currency="USD")
 
     def turns(self, family: str, model: str) -> int:
@@ -153,11 +195,11 @@ class EvidenceLedger:
         ev = self.evidence(family, model)
         cost, priced = h.get("cost", 0.0), calls
         if tests:
-            cost, priced = cost + h.get("practice_cost", 0.0), calls + int(h.get("practice", 0))
+            cost, priced = cost + h.get(tests_name(family) + "_cost", 0.0), calls + int(h.get(tests_name(family), 0))
         return {"calls": calls, "graded": graded, "self_tests": tests, "correct": correct,
                 "accuracy": round(correct / graded, 4) if graded else None,
                 "accuracy_lower_bound": round(quality_lower(_as_model(ev)), 4) if ev else None,
-                "failure_rate": round((h.get("failures", 0) + h.get("timeouts", 0)) / calls, 4) if calls else None,
+                "failure_rate": round(sum(self._reliability(family, model, h)), 4) if calls else None,
                 "latency_p95_ms": _p95(self._latency(family, model, h)) if priced else None,
                 "cost_usd": round(h.get("cost", 0.0), 6),
                 "cost_per_correct_usd": round(cost * (graded / priced) / correct, 6)

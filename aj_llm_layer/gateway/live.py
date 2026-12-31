@@ -103,7 +103,8 @@ class LiveCalls:
         if self._clock() - self._began > RECENT:
             return
         try:
-            rows = [r for r in usage.calls(limit=MOST_DONE) if self._clock() - RECENT < r["at"] < self._began]
+            found = usage.find(since=self._clock() - RECENT, limit=MOST_DONE)["calls"]     # not the whole log: it can be a month
+            rows = [r for r in found if self._clock() - RECENT < r["at"] < self._began]
             before = [{**{k: r.get(k) for k in _ROW}, "purpose": r.get("purpose") or ""} for r in rows]   # newest first
             with self._lock:
                 self._done.extendleft(before[:MOST_DONE - len(self._done)])

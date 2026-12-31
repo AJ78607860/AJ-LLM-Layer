@@ -38,6 +38,12 @@ class CatalogModel:
     private_host: bool = True    # False: no host that keeps nothing sells it, so only a non-personal call on all models may use it
     open: bool = False           # its weights are published. An alias such as `-latest` stays False: what it points to can change
 
+    def rates(self, input_tokens: float) -> tuple[float, float]:
+        """List price of input and output, in dollars per million tokens, for a call this long."""
+        if self.long_above is not None and input_tokens > self.long_above:
+            return self.long_input, self.long_output
+        return self.input, self.output
+
     def cost(self, input_tokens: int, output_tokens: int, cached_tokens: int = 0) -> float:
         inp, cac, out = self.input, self.cached, self.output
         if self.long_above is not None and input_tokens > self.long_above:
@@ -82,7 +88,8 @@ def _parse(data: dict, disabled: set[str]) -> Catalog:
             long_cached=float(long.get("cached", long.get("input"))) if long else None,
             long_output=float(long["output"]) if long else None,
             price_verified=bool(raw.get("price_verified", False)),
-            price_checked=str(raw.get("price_checked", "")), open=raw.get("open") is True))
+            price_checked=str(raw.get("price_checked", "")), open=raw.get("open") is True,
+            private_host=raw.get("private_host") is not False))
     if len({m.id for m in models}) != len(models):
         raise ValueError("duplicate model id in catalog")
     return Catalog(version=str(data.get("version", "unversioned")), models=tuple(models))

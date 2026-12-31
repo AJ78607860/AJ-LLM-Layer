@@ -25,7 +25,7 @@ from typing import Callable
 import httpx
 
 from .catalog import Catalog
-from .config import CORE_PROVIDERS, PRIVATE_RATINGS, SPECS, GatewayConfig
+from .config import CORE_PROVIDERS, PRIVATE_RATINGS, SPECS, SWITCHED_OFF, GatewayConfig
 
 log = logging.getLogger("aj_llm_layer.gateway")
 FRESH = 6 * 3600          # how long a company's own list is used before it is read again
@@ -102,6 +102,8 @@ class Market:
         self._client = client
         self._clock = clock
         self.prices = price_list()        # replaced each day by prices.py
+        self.priced_on = ""               # the day that last worked
+        self.off_sale: dict = {}          # catalogue models taken off the shelf because their seller stopped listing them
         self._live: dict[str, dict[str, Listing]] = {}
         self._due: dict[str, float] = {}
         self._lock = threading.Lock()
@@ -192,6 +194,8 @@ class Market:
     def companies(self) -> dict[str, dict]:
         out = {}
         for name in dict.fromkeys((*SPECS, *self._configs)):
+            if self._missing.get(name) == SWITCHED_OFF:
+                continue
             cfg = self._configs.get(name)
             spec = cfg.spec if cfg and cfg.spec else SPECS.get(name, {})
             state = self._missing.get(name) or ("ready" if cfg and cfg.api_key else "no_api_key")

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import time
 from dataclasses import dataclass
 from typing import Iterator, Protocol, Union
 
@@ -31,6 +32,17 @@ class Delta:
 StreamItem = Union[Delta, ToolCall, RawCompletion]   # deltas and tool calls in order, then one RawCompletion
 
 
+def cached_tokens(usage: dict) -> int:
+    """Input tokens billed at the lower price for text the company had just read. Each has its own name for them."""
+    for field in ("prompt_tokens_details", "input_tokens_details"):
+        if isinstance(usage.get(field), dict):
+            return max(0, int(usage[field].get("cached_tokens") or 0))
+    return max(0, int(usage.get("prompt_cache_hit_tokens") or 0))        # DeepSeek
+
+
+JSON_ONLY = "Respond with a single valid JSON object and nothing else."
+
+
 class Provider(Protocol):
     name: str
 
@@ -52,6 +64,26 @@ def parse_arguments(raw: str | dict | None) -> dict | None:
     return value if isinstance(value, dict) else None
 
 
+def _refused(response: httpx.Response, classify) -> ProviderError:
+    """The classified error for an HTTP error answer, with how long the provider asked us to wait."""
+    try:
+        payload = response.json()
+    except ValueError:
+        payload = {}
+    if isinstance(payload, list) and payload:    # Gemini wraps an error in a one-item list
+        payload = payload[0]
+    exc = classify(response.status_code, payload if isinstance(payload, dict) else {})
+    for header, unit in (("retry-after-ms", 1000), ("retry-after", 1)):
+        try:
+            seconds = float(response.headers[header]) / unit
+        except (KeyError, ValueError):           # missing, or a date: rare, and not worth a guess
+            continue
+        if 0 <= seconds < float("inf"):
+            exc.retry_after = seconds
+            break
+    return exc
+
+
 def stream_sse(client: httpx.Client, provider: str, url: str, *, headers: dict, body: dict,
                timeout: float, classify) -> Iterator[tuple[str, dict]]:
     """POST and yield (event name, parsed data) for each server-sent event, or raise a classified ProviderError.
@@ -62,13 +94,7 @@ def stream_sse(client: httpx.Client, provider: str, url: str, *, headers: dict, 
         with client.stream("POST", url, headers=headers, json=body, timeout=timeout) as response:
             if response.status_code >= 400:
                 response.read()
-                try:
-                    payload = response.json()
-                except ValueError:
-                    payload = {}
-                if isinstance(payload, list) and payload:
-                    payload = payload[0]
-                raise classify(response.status_code, payload if isinstance(payload, dict) else {})
+                raise _refused(response, classify)
             event, data = "", []
             for line in response.iter_lines():
                 if line.startswith(":"):
@@ -104,21 +130,32 @@ def _sse_data(raw: str) -> dict:
 
 def post_json(client: httpx.Client, provider: str, url: str, *, headers: dict, body: dict,
               timeout: float, classify) -> dict:
-    """POST and return parsed JSON, or raise a classified ProviderError."""
+    """POST and return parsed JSON, or raise a classified ProviderError. `timeout` covers the whole answer: httpx
+    alone only limits the gap between two pieces, and some hosts send blank lines to keep a slow call open."""
+    ends = time.monotonic() + timeout
     try:
-        response = client.post(url, headers=headers, json=body, timeout=timeout)
+        with client.stream("POST", url, headers=headers, json=body, timeout=timeout) as streamed:
+            content = bytearray()
+            for piece in streamed.iter_bytes():
+                content += piece
+                if time.monotonic() > ends:
+                    raise ProviderError(ErrorKind.TIMEOUT, provider, "request timed out")
+        # Already decompressed, so the headers that describe the wire form no longer apply.
+        response = httpx.Response(streamed.status_code, content=bytes(content), headers=[
+            (k, v) for k, v in streamed.headers.multi_items()
+            if k.lower() not in ("content-encoding", "content-length", "transfer-encoding")])
     except httpx.TimeoutException:
         raise ProviderError(ErrorKind.TIMEOUT, provider, "request timed out") from None
     except httpx.HTTPError:
         raise ProviderError(ErrorKind.UNAVAILABLE, provider, "network error") from None
+    if response.status_code >= 400:
+        raise _refused(response, classify)
     try:
         payload = response.json()
     except ValueError:
         payload = {}
-    if isinstance(payload, list) and payload:    # Gemini wraps an error in a one-item list
+    if isinstance(payload, list) and payload:
         payload = payload[0]
-    if response.status_code >= 400:
-        raise classify(response.status_code, payload if isinstance(payload, dict) else {})
     if not isinstance(payload, dict):
         raise ProviderError(ErrorKind.UNAVAILABLE, provider, "malformed response", response.status_code)
     return payload

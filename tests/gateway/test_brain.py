@@ -192,7 +192,7 @@ def test_a_failed_question_says_nothing_about_quality_and_is_not_repeated_at_onc
     for _ in range(40):
         clock.now += 300
         brain.practice()
-    tried = [(m, r.task_family) for m, r in pupils["openai"].seen]
+    tried = [(m, r.task_family) for m, r in pupils["openai"].seen if not r.system]     # not as a judge
     assert tried and len(tried) == len(set(tried))
     assert not any(m.startswith("gpt") for f in practice.MAKERS for m in gw.ledger.models(f))
 
@@ -204,7 +204,7 @@ def test_a_call_too_large_for_the_account_does_not_stop_the_company():
         clock.now += 300
         brain.practice()
         assert not gw.health.blocked("openai")
-    tried = [(m, r.task_family) for m, r in pupils["openai"].seen]
+    tried = [(m, r.task_family) for m, r in pupils["openai"].seen if not r.system]     # not as a judge
     assert len(tried) > 1 and len(tried) == len(set(tried))
 
 
@@ -214,7 +214,7 @@ def test_too_much_at_once_is_tried_again_within_the_day():
     for _ in range(40):
         clock.now += 300
         brain.practice()
-    tried = [(m, r.task_family) for m, r in pupils["openai"].seen]
+    tried = [(m, r.task_family) for m, r in pupils["openai"].seen if not r.system]     # not as a judge
     assert len(tried) > len(set(tried))
 
 
@@ -249,6 +249,14 @@ def test_an_hourly_check_finds_an_empty_balance_and_a_top_up():
     clock.now += 3600
     brain.checks()
     assert gw.health.blocked("openai") is None and gw.status()["openai"]["last_check"]["error"] == ""
+
+
+def test_a_check_logs_which_companies_answered(caplog):
+    gw, pupils, brain, _ = setup()
+    pupils["openai"].fail = ErrorKind.QUOTA
+    with caplog.at_level("WARNING"):
+        brain.checks()
+    assert "company_answered provider=anthropic" in caplog.text and "company_answered provider=openai" not in caplog.text
 
 
 def test_each_alert_is_sent_once_and_holds_no_words(monkeypatch):

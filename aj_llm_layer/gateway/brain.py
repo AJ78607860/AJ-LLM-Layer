@@ -7,8 +7,8 @@ One background thread wakes every few minutes and does whatever is due:
 * **Checks**, once an hour: a one-word question to every connected company, so an outage, an empty balance or a refused
   key is known before a platform runs into it, and a topped-up company is back in use within the hour.
 * **Practice**, a few questions at a time: ask the models the brain knows least about something it can mark itself
-  (practice.py), and feed the result to the same ranking real grades feed. That closes the loop: ask, mark, rank,
-  route, and ask again where it is still unsure.
+  (practice.py) or another company's strong model can mark (judging.py), and feed the result to the same ranking real
+  grades feed. That closes the loop: ask, mark, rank, route, and ask again where it is still unsure.
 * **Balances**, every few minutes: what each company says we have left, our key's limit and the spend (balances.py). Free.
 * **News**, once an hour and last of all: read the AI companies' news and the public rankings (news.py). It is free.
 * **Alerts**, if `AJ_LLM_ALERT_URL` is set: budgets, limits, empty balances, refused keys, outages.
@@ -28,12 +28,12 @@ from typing import Callable
 
 import httpx
 
-from . import balances, newcomers, news, practice, prices
+from . import balances, judging, newcomers, news, practice, prices
 from .appkeys import parse_app_keys
 from .brain_settings import BrainSettings
 from .catalog import disabled_models
-from .errors import ErrorKind, ProviderError
-from .evidence import ENOUGH_REAL
+from .errors import RETRY_KINDS, ErrorKind, ProviderError
+from .evidence import ENOUGH_REAL, tests_name
 from .health import Put
 from .insight import overview
 from .types import CompletionRequest, Message
@@ -44,7 +44,10 @@ HOUR = 3600
 FIRST, EVERY = 30.0, 300.0       # seconds: before the first round, and between rounds
 QUESTIONS = 5                    # at most this many practice questions a round
 TESTS = 30                       # questions before a model is known well enough in one kind of task
+JUDGED_FOR = 30 * DAY            # how long a judge's exam result lasts
 AGAIN = 3 * DAY                  # then one more this often, so a model that gets worse is noticed
+PASSING = RETRY_KINDS | {ErrorKind.RATE_LIMIT}      # failures that clear by themselves, so a judge is tried again soon
+FOR_CHECKS = .1                  # share of the day's allowance self-tests leave alone, so the hourly checks never stop
 CHECK = CompletionRequest(messages=(Message(role="user", content="Reply with one word: ready"),), tier="fast",
                           task_family="conversation", data_class="non_personal", max_tokens=64, timeout_seconds=20)
 
@@ -57,6 +60,8 @@ class Brain:
         self.client = client or httpx.Client()
         self.rng = rng or random.Random()
         self._priced = ""                                        # the day this process last read prices
+        self._price_again = 0.0                                  # after a failed read, when to try again
+        self._unsent: set[str] = set()                           # alerts that couldn't be delivered yet
         self._leave: dict[tuple[str, str], float] = {}           # (family, model) not to ask again before then
 
     # -- the loop ------------------------------------------------------------------
@@ -95,6 +100,10 @@ class Brain:
     def left(self) -> float:
         return self.settings.usd_per_day - self.gw.usage.brain_day()["cost"]
 
+    def spare(self) -> float:
+        """What self-tests may still spend today."""
+        return self.left() - FOR_CHECKS * self.settings.usd_per_day
+
     def _ask(self, m, request: CompletionRequest, kind: str):
         """One paid question. Its cost counts towards the company's limit and the brain's own."""
         gw, t0 = self.gw, self.gw._clock()
@@ -107,20 +116,28 @@ class Brain:
             raise
         cost = gw._cost(m.id, raw.usage, m.provider) if raw.cost_usd is None else raw.cost_usd
         gw.health.record_success(m.provider, cost)
+        log.warning("company_answered provider=%s model=%s for=%s", m.provider, m.id, kind)
         gw.health.note(m.provider, m.id, None)
         gw.usage.brain_spent(kind, cost or 0.0)
         return raw, cost, int((gw._clock() - t0) * 1000)
 
     # -- once a day ------------------------------------------------------------------
     def prices(self) -> None:
-        """Every replica reads its own: the catalogue is in memory, and the read is free."""
-        today = day_of(self.gw.wall())
-        if self._priced != today:
-            self._priced = today
+        """Every replica reads its own: the catalogue is in memory, and the read is free. A failed one is tried again in
+        an hour."""
+        now, market = self.gw.wall(), self.gw.market
+        today = day_of(now)
+        if self._priced != today and now >= self._price_again:
             changes = prices.refresh(self.gw, self.client, today)
             if not os.getenv("AJ_LLM_CATALOG_PATH"):         # an owner's own catalogue is left as they wrote it
                 newcomers.refresh(self.gw, disabled_models(dict(os.environ)))
-            self.gw.usage.note_prices(changes)
+            if market.priced_on == today:
+                self.gw.usage.note_prices(changes)
+            seller = newcomers.SELLER
+            if market.priced_on == today and (seller not in self.gw.selector.available or market.live(seller)):
+                self._priced = today
+            else:
+                self._price_again = now + HOUR
 
     # -- once an hour ------------------------------------------------------------------
     def checks(self) -> None:
@@ -152,10 +169,11 @@ class Brain:
     def _next(self, left: float):
         """The model and kind of task the brain knows least about, cheapest first among equals."""
         gw, now = self.gw, self.gw.wall()
-        used = {f for f in practice.MAKERS
+        families = (*practice.MAKERS, *judging.MAKERS)
+        used = {f for f in families
                 if any(gw.ledger.store.hgetall(f"ev:{f}:{m.id}").get("calls") for m in gw.catalog.models)}
         due = []
-        for family in practice.MAKERS:
+        for family in families:
             for m in gw.catalog.models:
                 most = min(practice.MAX_TOKENS, m.output_limit)
                 worst = m.cost(1500, most)
@@ -163,7 +181,7 @@ class Brain:
                         or gw.health.blocked(m.provider) or gw.health.resting(m.provider, m.id)):
                     continue
                 h = gw.ledger.store.hgetall(f"ev:{family}:{m.id}")
-                tests = int(h.get("practice", 0))
+                tests = int(h.get(tests_name(family), 0))
                 if h.get("graded", 0) >= ENOUGH_REAL:
                     continue                                     # real grades say it better
                 if tests >= TESTS:
@@ -179,26 +197,87 @@ class Brain:
     def practice(self) -> None:
         if not self.settings.usd_per_day or not self._claim("practice", int(self.gw.wall() // EVERY), HOUR):
             return
-        learned = set()
-        for _ in range(QUESTIONS):
-            pick = self._next(self.left())
-            if pick is None:
-                break
+        learned, asked, results = set(), 0, []
+        while asked < QUESTIONS and (pick := self._next(self.spare())) is not None:
             family, m, most = pick
-            q = practice.question(family, m.tier, self.rng)
+            judge = None
+            if family in judging.MAKERS:
+                judge = self._judge(m)
+                if judge is None:
+                    self._leave[family, m.id] = self.gw.wall() + HOUR
+                    continue
+                q = judging.task(family, m.tier, self.rng)
+            else:
+                q = practice.question(family, m.tier, self.rng)
+            asked += 1
             request = CompletionRequest(messages=(Message(role="user", content=q.prompt),), tier=m.tier,
                                         task_family=family, data_class="non_personal", max_tokens=most,
-                                        json_mode=q.json_mode, model_pool="all")
+                                        json_mode=judge is None and q.json_mode, model_pool="all")
             try:
                 raw, cost, ms = self._ask(m, request, "practice")
             except ProviderError as exc:
                 wait = HOUR if exc.kind is ErrorKind.RATE_LIMIT else DAY
                 self._leave[family, m.id] = self.gw.wall() + wait  # says nothing about how good its answers are
                 continue
-            self.gw.ledger.practised(family, m.id, q.right(raw.text), latency_ms=ms, cost_usd=cost)
+            right = q.right(raw.text) if judge is None else self._marked(judge, q, raw.text)
+            if right is None:                       # the judge failed, not the model
+                self._leave[family, m.id] = self.gw.wall() + HOUR
+                continue
+            self.gw.ledger.practised(family, m.id, right, latency_ms=ms, cost_usd=cost)
             learned.add(family)
+            results.append(f"{family}/{m.id}:{'right' if right else 'wrong'}" + ("" if judge is None else f":by:{judge.id}" if q.passes_checks(raw.text) else ":by:checks"))
+        if results:
+            log.warning("self_tests asked=%d results=%s", asked, ",".join(results))
         for family in learned:
             self.gw.learn(family)
+
+    # -- judging -------------------------------------------------------------------------
+    def _judge(self, pupil):
+        """The cheapest strong model from another maker that has passed its exam, or None. Examines those that haven't."""
+        gw, mine = self.gw, judging.maker(pupil.provider, pupil.id)
+        able = [m for m in gw.catalog.models if m.tier == "smart" and m.provider in gw.selector.available
+                and judging.maker(m.provider, m.id) != mine and self._leave.get(("judging", m.id), 0) <= gw.wall()
+                and not gw.health.blocked(m.provider) and not gw.health.resting(m.provider, m.id)]
+        for m in sorted(able, key=lambda m: (m.cost(800, 400), m.id)):
+            if self._examined(m):
+                # Room for the pupil's question and for marking it, or neither is asked.
+                need = m.cost(1500, judging.VERDICT_TOKENS) + pupil.cost(1500, min(practice.MAX_TOKENS, pupil.output_limit))
+                return m if need <= self.spare() else None
+        return None
+
+    def _examined(self, m) -> bool:
+        """Whether this judge has marked enough known answers rightly. An exam the day's budget cuts short goes on later."""
+        store, key = self.gw.ledger.store, f"judge:3:{m.id}"     # 3: the way judges are asked and marked, so a change means a new exam
+        marked, mistakes = map(int, (store.fetch(key) or "0:0").split(":"))
+        while marked < len(judging.EXAM) and mistakes <= judging.PASS:
+            t, answer, good = judging.EXAM[marked]
+            if m.cost(800, judging.VERDICT_TOKENS) > self.spare():
+                return False
+            said = self._verdict(m, t, answer)
+            if said is None and ("judging", m.id) in self._leave and self._leave["judging", m.id] > self.gw.wall():
+                return False                        # it couldn't be reached: not a mistake
+            # One that gives no verdict on a short, plain answer won't give one on real work: that fails it outright.
+            marked, mistakes = marked + 1, judging.PASS + 1 if said is None else mistakes + (said is not good)
+            store.put(key, f"{marked}:{mistakes}", JUDGED_FOR)
+            if marked == len(judging.EXAM) or mistakes > judging.PASS:
+                log.warning("judge_examined model=%s passed=%s mistakes=%d", m.id, mistakes <= judging.PASS, mistakes)
+        return mistakes <= judging.PASS
+
+    def _verdict(self, judge, t, answer: str) -> bool | None:
+        try:
+            raw, _, _ = self._ask(judge, judging.verdict_request(t, answer), "judging")
+        except ProviderError as exc:
+            self._leave["judging", judge.id] = self.gw.wall() + (HOUR if exc.kind in PASSING else DAY)
+            return None
+        said = judging.verdict(t, raw.text)
+        if said is None:
+            log.warning("verdict_unreadable model=%s finish=%s out_tokens=%d", judge.id, raw.finish_reason,
+                        raw.usage.output_tokens)
+        return said
+
+    def _marked(self, judge, t, text: str) -> bool | None:
+        """Right, wrong, or None if the judge couldn't say."""
+        return self._verdict(judge, t, text) if t.passes_checks(text) else False
 
     def balances(self) -> None:
         if self._claim("balances", int(self.gw.wall() // EVERY), HOUR):
@@ -211,17 +290,18 @@ class Brain:
         today = day_of(self.gw.wall())
         apps, skipped = parse_app_keys(os.getenv("AJ_LLM_GATEWAY_KEYS"))
         for key, text in messages(overview(self.gw, apps=list(apps), skipped=skipped), today):
-            if self._claim("alert", key, 32 * DAY):
-                self._send(text)
+            if key in self._unsent or self._claim("alert", key, 32 * DAY):
+                (self._unsent.discard if self._send(text) else self._unsent.add)(key)
 
-    def _send(self, text: str) -> None:
+    def _send(self, text: str) -> bool:
         for _ in range(2):
             try:
                 if self.client.post(self.settings.alert_url, json={"text": "AJ-LLM: " + text}, timeout=10).is_success:
-                    return
+                    return True
             except httpx.HTTPError:
                 pass
         log.warning("alert_not_delivered")          # never the address: a webhook's address is its password
+        return False
 
 
 def messages(o: dict, today: str) -> list[tuple[str, str]]:

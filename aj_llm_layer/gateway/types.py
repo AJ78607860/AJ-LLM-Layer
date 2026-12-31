@@ -103,7 +103,7 @@ class CompletionRequest(_Strict):
     # Kind of work, from the routing taxonomy (aj_llm_layer.routing.tasks.FAMILIES), or
     # "auto" to let the Layer read the question. Evidence of which model is best is kept per family.
     task_family: str = "auto"
-    strategy: Literal["cost_efficient", "quality_first", "balanced", "latency_sensitive"] | None = None
+    strategy: Literal["best_value", "cost_efficient", "quality_first", "balanced", "latency_sensitive"] | None = None
     tier: Tier = "auto"  # "auto": the Layer reads the question and decides (understand.py)
     data_class: DataClass = "personal"  # fail safe: assume personal unless the app says otherwise
     max_tokens: int = Field(default=1024, ge=1, le=64_000)
@@ -120,6 +120,9 @@ class CompletionRequest(_Strict):
     model_pool: ModelPool | None = None
     # Set by the gateway when the choice is "open", because it then settles `model_pool` to the app's "all" or "private".
     open_only: bool = False
+
+    # Set by the gateway for /v1/responses, whose conversation can be longer than what is copied here for routing.
+    input_chars: int = Field(default=0, ge=0)
 
     @property
     def wants_open(self) -> bool:
@@ -167,6 +170,9 @@ class CompletionRequest(_Strict):
 class Usage(_Strict):
     input_tokens: int = 0
     output_tokens: int = 0
+    # How many of the input tokens the company had kept from earlier calls and bills at its lower price. Left out of
+    # what apps receive, because an app holding an older copy of this class refuses fields it doesn't know.
+    cached_tokens: int = Field(default=0, exclude=True)
 
 
 class Attempt(_Strict):

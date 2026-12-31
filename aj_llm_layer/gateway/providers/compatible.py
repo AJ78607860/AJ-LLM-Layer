@@ -21,20 +21,27 @@ from __future__ import annotations
 
 import logging
 import re
+import time
+from contextlib import closing
 from typing import Iterator
 
 import httpx
 
 from ..errors import ErrorKind, ProviderError
 from ..types import CompletionRequest, Message, Replay, ToolCall, Usage
-from .base import Delta, RawCompletion, StreamItem, generic_status, parse_arguments, post_json, stream_sse
+from .base import (JSON_ONLY, Delta, RawCompletion, StreamItem, cached_tokens, generic_status, parse_arguments, post_json,
+                   stream_sse)
 from .openai import _EFFORT, _finish, _messages
 
 log = logging.getLogger(__name__)
 
-JSON_ONLY = "Respond with a single valid JSON object and nothing else."
 _NO_CREDIT = ("insufficient_quota", "balance", "credit", "arrear", "recharge", "spending limit", "exceeded_current_quota")
 _NO_MODEL = ("not found", "not_found", "not exist", "not a valid model")
+_FREE_USED = "allocationquota.freetieronly"          # Alibaba: free quota used, and paying is switched off
+# Refusals that are about one account, so a second one may do better: seconds the refused one goes to the back. Mildest
+# first: when both refuse, the mildest is reported, so a company that can still take small calls isn't paused.
+_ACCOUNT = {ErrorKind.TOO_COSTLY: 600, ErrorKind.RATE_LIMIT: 20, ErrorKind.QUOTA: 600, ErrorKind.AUTH: 600}
+_ONE_MODEL = ("model.accessdenied", "endpoint.accessdenied")    # Alibaba: the key works, but not for this model
 _NO_SIGNATURE = {"google": {"thought_signature": "skip_thought_signature_validator"}}
 
 
@@ -82,22 +89,41 @@ def _label(value) -> str:
     """A company's short code, fit for the log. Anything that could be a sentence, a name or a key becomes `other`."""
     if value in (None, ""):
         return "-"
-    return str(value) if re.fullmatch(r"[A-Za-z_]{1,40}|\d{1,5}", str(value)) else "other"
+    return str(value) if re.fullmatch(r"[A-Za-z_]{1,40}(\.[A-Za-z_]{1,40}){0,2}|\d{1,5}", str(value)) else "other"
 
 
 class CompatibleProvider:
-    def __init__(self, name: str, spec: dict, api_key: str, *, base_url: str, client: httpx.Client | None = None):
+    def __init__(self, name: str, spec: dict, api_key: str, *, base_url: str, client: httpx.Client | None = None,
+                 spare_key: str = "", clock=time.monotonic):
         self.name = name
         self._spec = spec
-        self._key = api_key
+        self._keys = [k for k in (api_key, spare_key) if k]
+        self._rest = [0.0] * len(self._keys)        # when each account is first choice again
+        self._clock = clock
         self._base = base_url.rstrip("/")
         self._url = self._base + "/chat/completions"
         self._client = client or httpx.Client()
 
-    @property
-    def _headers(self) -> dict:
+    def _headers(self, key: str) -> dict:
         header = self._spec.get("auth_header")
-        return {header: self._key} if header else {"Authorization": f"Bearer {self._key}"}
+        return {header: key} if header else {"Authorization": f"Bearer {key}"}
+
+    # -- two accounts ----------------------------------------------------------------
+    def _accounts(self) -> list[int]:
+        """The accounts in the order to try them: the first, unless it has just turned a call down."""
+        now = self._clock()
+        return sorted(range(len(self._keys)), key=lambda i: (self._rest[i] > now, i))
+
+    def _turned_down(self, account: int, exc: ProviderError) -> bool:
+        """Whether the other account may take the call that this one refused. It then goes first for a while."""
+        if len(self._keys) < 2 or exc.kind not in _ACCOUNT:
+            return False
+        now, seconds = self._clock(), _ACCOUNT[exc.kind]
+        if self._rest[account] <= now:
+            log.warning("account_resting provider=%s account=%s reason=%s seconds=%s", self.name, account + 1,
+                        exc.kind.value, seconds)
+        self._rest[account] = now + seconds
+        return True
 
     # -- errors --------------------------------------------------------------------
     def classify(self, status: int, payload: dict) -> ProviderError:
@@ -128,11 +154,13 @@ class CompatibleProvider:
             return failed(ErrorKind.RATE_LIMIT, "too much running at once")
         if status == 402 and (meta.get("reason") == "weight_exceeds_budget" or "fewer max_tokens" in text):
             return failed(ErrorKind.TOO_COSTLY, "call too large")
-        if status == 402 or code == "1113" or (status == 403 and budget) or (status == 400 and "arrear" in text) \
+        if status == 402 or code == "1113" or code.lower() == _FREE_USED or (status == 403 and budget) or (status == 400 and "arrear" in text) \
                 or (status in (403, 429) and any(w in text for w in _NO_CREDIT)):
             return failed(ErrorKind.QUOTA, "out of credits")
         if status == 404 or (status in (400, 403, 422) and "model" in text and any(w in text for w in _NO_MODEL)):
             return failed(ErrorKind.NOT_CONFIGURED, "model not found")
+        if status == 403 and code.lower() in _ONE_MODEL:
+            return failed(ErrorKind.NOT_CONFIGURED, "model not allowed for this key")
         if status == 400 and ("api key" in text or "api_key" in text):
             return failed(ErrorKind.AUTH, "authentication failed")
         if status == 403 and self._spec.get("kind") == "gateway":
@@ -193,7 +221,7 @@ class CompatibleProvider:
         """Reasoning is billed as output, but some companies count it beside `completion_tokens`: take whichever is
         larger, the reported count or everything in the total that wasn't the prompt."""
         prompt, completion = int(raw.get("prompt_tokens") or 0), int(raw.get("completion_tokens") or 0)
-        return Usage(input_tokens=prompt, output_tokens=max(completion, int(raw.get("total_tokens") or 0) - prompt))
+        return Usage(input_tokens=prompt, output_tokens=max(completion, int(raw.get("total_tokens") or 0) - prompt), cached_tokens=cached_tokens(raw))
 
     def _cost(self, raw: dict) -> float | None:
         cost = raw.get("cost")
@@ -224,7 +252,34 @@ class CompatibleProvider:
                              usage=self.usage(usage), cost_usd=self._cost(usage))
 
     def complete(self, request: CompletionRequest, model: str) -> RawCompletion:
-        payload = post_json(self._client, self.name, self._url, headers=self._headers,
+        refused = []
+        for account in self._accounts():
+            try:
+                return self._complete(request, model, self._keys[account])
+            except ProviderError as exc:
+                if not self._turned_down(account, exc):
+                    raise
+                refused.append(exc)
+        raise min(refused, key=lambda exc: list(_ACCOUNT).index(exc.kind))
+
+    def stream(self, request: CompletionRequest, model: str) -> Iterator[StreamItem]:
+        refused = []
+        for account in self._accounts():
+            started = False
+            try:
+                with closing(self._stream(request, model, self._keys[account])) as items:
+                    for item in items:
+                        started = True
+                        yield item
+                return
+            except ProviderError as exc:
+                if started or not self._turned_down(account, exc):
+                    raise
+                refused.append(exc)
+        raise min(refused, key=lambda exc: list(_ACCOUNT).index(exc.kind))
+
+    def _complete(self, request: CompletionRequest, model: str, key: str) -> RawCompletion:
+        payload = post_json(self._client, self.name, self._url, headers=self._headers(key),
                             body=self.body(request, model), timeout=request.timeout_seconds, classify=self.classify)
         if not payload.get("choices"):
             self._raise_error(payload)
@@ -239,7 +294,7 @@ class CompatibleProvider:
         text = visible.feed(_text(message.get("content"))) + visible.end()
         return self._result(message, text, finish, payload.get("usage") or {}, model)
 
-    def stream(self, request: CompletionRequest, model: str) -> Iterator[StreamItem]:
+    def _stream(self, request: CompletionRequest, model: str, key: str) -> Iterator[StreamItem]:
         body = {**self.body(request, model), "stream": True}
         if self._spec.get("stream_usage", True):
             body["stream_options"] = {"include_usage": True}
@@ -248,7 +303,7 @@ class CompatibleProvider:
         details: list = []
         pending: dict[int, dict] = {}
         thinking = done = False
-        for _event, data in stream_sse(self._client, self.name, self._url, headers=self._headers, body=body,
+        for _event, data in stream_sse(self._client, self.name, self._url, headers=self._headers(key), body=body,
                                        timeout=request.timeout_seconds, classify=self.classify):
             if data.get("type") == "[DONE]":
                 done = True
