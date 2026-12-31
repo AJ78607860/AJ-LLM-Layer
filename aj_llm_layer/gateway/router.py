@@ -29,6 +29,7 @@ from typing import Callable, Iterator
 
 import httpx
 
+from .app_limits import TRIES, AppLimits, cost_of
 from .catalog import Catalog, load_catalog
 from .config import CORE_PROVIDERS, NOT_OPEN, ONLY_WHEN_NAMED, GatewayConfig, ProviderConfig, load_config
 from .errors import FALLBACK_KINDS, RETRY_KINDS, ErrorKind, GatewayError, ProviderError
@@ -40,7 +41,7 @@ from .market import Market
 from .providers import AnthropicProvider, CompatibleProvider, OpenAIProvider, Provider, XAIProvider
 from .selector import Candidate, Selector, SelectorSettings
 from .providers.base import Delta
-from .types import Attempt, CompletionRequest, CompletionResult, StreamEvent, ToolCall
+from .types import Attempt, CompletionRequest, CompletionResult, StreamEvent, ToolCall, Usage
 from .understand import resolve
 from .usage import Billed, Call, UsageLedger, call_log_seconds
 
@@ -66,6 +67,8 @@ class Run:
     waited: float = 0.0                 # seconds spent waiting for providers; the rest of a call is the Layer's own
     tools: tuple = ()                   # (name, definition) of each tool the app sent
     live: str = ""                      # its id on the Live page (live.py)
+    held: float | None = None           # set aside against the app's weekly limit (app_limits.py); None: it has none
+    worst: dict[tuple[str, str], float] = field(default_factory=dict)   # the most one try of each model can cost
 
 
 class Gateway:
@@ -94,6 +97,7 @@ class Gateway:
                                                clock=wall)
         self.usage = usage or UsageLedger(self.health.store, clock=wall,
                                             keep_calls=call_log_seconds(dict(os.environ) if from_env else {}))
+        self.app_limits = AppLimits(self.config.app_weekly_limits, self.health.store, clock=wall)
         self.live = LiveCalls(clock=wall)
         self.ledger.on_grade = self._graded
         self.wall = wall
@@ -165,6 +169,30 @@ class Gateway:
                 usable.append(Candidate(name, model, "ordered"))
         return usable, skipped, {}
 
+    # -- the app's own weekly limit ------------------------------------------
+    def admit(self, run: Run, attempts: list[Attempt], started: float, *, chars: int | None = None,
+              tokens_out: int | None = None) -> None:
+        """Hold the most this call can cost against its app's weekly limit, or refuse it before anyone is asked."""
+        if not self.app_limits.limited(run.app):
+            return
+        # Two characters to a token, twice the usual estimate: code and other scripts take more tokens than prose.
+        tokens = Usage(input_tokens=(len(run.request.model_dump_json()) if chars is None else chars) // 2 + 1,
+                       output_tokens=tokens_out or run.request.max_tokens)
+        for cand in list(run.candidates):
+            cost = self._cost(cand.model, tokens, cand.provider)
+            if cost is None:
+                run.candidates.remove(cand)
+                attempts.append(Attempt(provider=cand.provider, model=cand.model, outcome="skipped:no_price"))
+            else:
+                run.worst[cand.provider, cand.model] = cost
+        hold = TRIES * max(run.worst.values(), default=0.0)
+        if self.app_limits.hold(run.app, hold):
+            run.held = hold
+            return
+        self._finish(run, tuple(attempts), ErrorKind.APP_LIMIT.value, None, started)
+        raise GatewayError(ErrorKind.APP_LIMIT, tuple(attempts),
+                           "this app has reached its weekly spending limit in the AJ LLM Layer")
+
     # -- execution -----------------------------------------------------------
     def resolve(self, request: CompletionRequest, app: str = "unknown") -> tuple[CompletionRequest, dict]:
         """Fill in task_family / tier the app left as "auto" by reading the question, and settle which models may
@@ -182,6 +210,7 @@ class Gateway:
         run = Run(app, request, candidates, tuple(attempts), understanding["tier_source"] == "app", clock=self._clock,
                   started=started, tools=tuple((t.name, (t.description, t.parameters)) for t in request.tools), live=self.now_live(app, request))
         with self._always_counted(run, attempts, started):
+            self.admit(run, attempts, started)
             return self._complete(run, attempts, understanding, started)
 
     def _complete(self, run: Run, attempts: list[Attempt], understanding: dict, started: float) -> CompletionResult:
@@ -308,6 +337,11 @@ class Gateway:
         run = Run(app, request, candidates, tuple(attempts), understanding["tier_source"] == "app", clock=self._clock,
                   started=started, tools=tuple((t.name, (t.description, t.parameters)) for t in request.tools), live=self.now_live(app, request))
         with self._always_counted(run, attempts, started):
+            try:
+                self.admit(run, attempts, started)
+            except GatewayError as exc:
+                yield StreamEvent(type="error", error=exc.kind.value, attempts=exc.attempts, text=str(exc))
+                return
             yield from self._stream(run, attempts, understanding, started)
 
     def _stream(self, run: Run, attempts: list[Attempt], understanding: dict, started: float) -> Iterator[StreamEvent]:
@@ -501,6 +535,9 @@ class Gateway:
               fallback: bool = False, error: str = "", call_id: str = "", tools_used: tuple[str, ...] = ()) -> None:
         """Put one finished call in the usage ledger. Never raises."""
         run.counted = True
+        if run.held is not None:
+            held, run.held = run.held, None
+            self.app_limits.settle(run.app, held, cost_of(run.billed, attempts, run.worst))
         own = None if run.started is None else max(0.0, (run.clock() - run.started - run.waited) * 1000)
         try:
             tried = [a for a in attempts if not a.outcome.startswith("skipped:")]

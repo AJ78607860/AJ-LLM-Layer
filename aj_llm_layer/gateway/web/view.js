@@ -45,9 +45,9 @@ const inWords = (n) => ['no', 'one', 'two', 'three', 'four', 'five', 'six', 'sev
 const familyName = (f) => plain(f);
 const provider = (p) => ({ openai: 'OpenAI', anthropic: 'Anthropic', xai: 'xAI', openrouter: 'OpenRouter', deepseek: 'DeepSeek', qwen: 'Alibaba Qwen', moonshot: 'Moonshot', zai: 'Z.ai', gemini: 'Google Gemini', bedrock: 'Amazon Bedrock', minimax: 'MiniMax' }[p] || plain(p));
 const unbroken = (id) => id.replace(/-/g, '\u2060-\u2060');
-const ENDED = { timeout: 'timed out', rate_limit: 'rate limited', unavailable: 'provider outage', quota: 'out of credit', auth: 'provider refused our key', refused: 'refused', bad_request: 'request not accepted', not_configured: 'no model available', too_costly: 'too large a call for the account', internal: 'gateway fault' };
+const ENDED = { timeout: 'timed out', rate_limit: 'rate limited', unavailable: 'provider outage', quota: 'out of credit', auth: 'provider refused our key', refused: 'refused', bad_request: 'request not accepted', not_configured: 'no model available', too_costly: 'too large a call for the account', app_limit: 'over its weekly limit', internal: 'gateway fault' };
 const ended = (k) => ENDED[k] || plain(k).toLowerCase();
-const MOSTLY = { timeout: 'timeouts', rate_limit: 'rate limits', unavailable: 'provider outages', refused: 'refusals', bad_request: 'requests not accepted', too_costly: 'calls too large for the account', internal: 'gateway faults' };
+const MOSTLY = { timeout: 'timeouts', rate_limit: 'rate limits', unavailable: 'provider outages', refused: 'refusals', bad_request: 'requests not accepted', too_costly: 'calls too large for the account', app_limit: 'calls over its weekly limit', internal: 'gateway faults' };
 const mostly = (k) => MOSTLY[k] || ended(k);
 
 function viewModel(d, ui) {

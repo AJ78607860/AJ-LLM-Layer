@@ -34,16 +34,21 @@ OPENROUTER_MANAGEMENT_KEY / OPENAI_ADMIN_KEY / ANTHROPIC_ADMIN_KEY
 AJ_LLM_APP_BUDGETS                      optional JSON {"aj_assistant": 300, "calibre": 420} USD per month
                                         for each app; only raises an alert on the dashboard, never
                                         blocks a call
+AJ_LLM_APP_WEEKLY_LIMITS                {"quadrahelm":250} USD per week for each app;
+                                        stops its calls (app_limits.py)
 AJ_LLM_STATE_REDIS_URL                  optional; shares credit/health state across replicas
 """
 from __future__ import annotations
 
 import json
+import logging
 import os
 import re
 from dataclasses import dataclass, field
 from fnmatch import fnmatch
 from importlib import resources
+
+log = logging.getLogger("aj.llm_layer.gateway.config")
 
 TIERS = ("fast", "standard", "smart")
 CORE_PROVIDERS = ("openai", "anthropic", "xai")
@@ -110,6 +115,7 @@ class GatewayConfig:
     spend_limits: dict[str, float] = field(default_factory=dict)
     selection: str = "routed"
     app_budgets: dict[str, float] = field(default_factory=dict)
+    app_weekly_limits: dict[str, float] = field(default_factory=dict)
     app_models: dict[str, str] = field(default_factory=lambda: dict(APP_MODELS))
     missing: dict[str, str] = field(default_factory=dict)   # known companies not loaded, and why
 
@@ -164,6 +170,7 @@ def load_config(env: dict[str, str] | None = None) -> GatewayConfig:
     return GatewayConfig(providers=tuple(providers), prices=_prices(env.get("AJ_LLM_PRICES")),
                          spend_limits=_limits(env.get("AJ_LLM_SPEND_LIMITS")),
                          app_budgets=_budgets(env.get("AJ_LLM_APP_BUDGETS")),
+                         app_weekly_limits=_weekly(env.get("AJ_LLM_APP_WEEKLY_LIMITS")),
                          app_models=_app_models(env.get("AJ_LLM_APP_MODELS")), missing=missing,
                          selection="ordered" if (env.get("AJ_LLM_SELECTION") or "").strip().lower()
                          == "ordered" else "routed")
@@ -215,6 +222,25 @@ def _budgets(raw: str | None) -> dict[str, float]:
     for app, usd in (data.items() if isinstance(data, dict) else ()):
         if isinstance(usd, (int, float)) and not isinstance(usd, bool) and 0 < usd < float("inf"):
             out[str(app).strip()] = float(usd)
+    return out
+
+
+def _weekly(raw: str | None) -> dict[str, float]:
+    """Weekly limits that stop an app. An app whose amount can't be read gets 0, so it stops rather than runs free. If
+    the whole setting can't be read, no app can be named: that is logged, and `/v1/limit` tells each app it has none."""
+    try:
+        data = json.loads(raw or "{}")
+    except ValueError:
+        data = None
+    if not isinstance(data, dict):
+        log.error("AJ_LLM_APP_WEEKLY_LIMITS can't be read: no app has a weekly limit")
+        return {}
+    out = {}
+    for app, usd in data.items():
+        good = isinstance(usd, (int, float)) and not isinstance(usd, bool) and 0 <= usd < float("inf")
+        if not good:
+            log.error("AJ_LLM_APP_WEEKLY_LIMITS: the amount for %s can't be read, so its calls are stopped", app)
+        out[str(app).strip().lower()] = float(usd) if good else 0.0
     return out
 
 

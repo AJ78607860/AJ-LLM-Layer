@@ -14,6 +14,7 @@ class ErrorKind(str, Enum):
     REFUSED = "refused"          # content policy refusal
     NOT_CONFIGURED = "not_configured"
     TOO_COSTLY = "too_costly"    # this one call could cost more than the company allows at once; smaller ones still work
+    APP_LIMIT = "app_limit"      # the app has used its own weekly limit (app_limits.py); no company was asked
 
 
 # Failures where trying the next provider is worthwhile.
