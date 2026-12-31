@@ -19,6 +19,7 @@ from ..errors import FALLBACK_KINDS, MODEL_FAULTS, RETRY_KINDS, ErrorKind, Provi
 from ..types import Attempt, CompletionRequest, Message, Usage
 from .items import Conversation, UnsupportedInput, parse_input
 from ..router import _FALLBACK_SKIPS, Run
+from ..selector import BACKUP
 from ..usage import Billed
 from .store import ResponseStore
 from .translate import (anthropic_output, anthropic_request, can_serve, items_to_conversation, new_id,
@@ -147,6 +148,7 @@ class ResponsesService:
 
         request, understanding = self.gw.resolve(self._routing_request(body, convo, data_class, model_pool), app)
         candidates, attempts, _ = self.gw.ready(request, app)
+        candidates = [c for c in candidates if c.selection != BACKUP]      # a gateway can't take this API's calls
         if previous is not None:   # keep a tool loop on the model that started it, when it's still usable
             sticky = [c for c in candidates if (c.provider, c.model) == (previous.provider, previous.model)]
             candidates = sticky + [c for c in candidates if c not in sticky]

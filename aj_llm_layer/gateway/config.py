@@ -23,6 +23,8 @@ AJ_LLM_APP_MODELS                       optional JSON {"calibre": "private", "qu
 AJ_LLM_PRIVATE_PROVIDERS                providers the owner confirms as private, on top of those rated private
 AJ_LLM_AUTO_PROVIDERS                   providers the Layer may pick by itself for an app on private models,
                                         default "openai,anthropic"; others need naming in the request
+AJ_LLM_BACKUP_PROVIDERS                 private providers used for a private call only once those have all failed,
+                                        default "openrouter"; "none" for no backup
 AJ_LLM_PERSONAL_DATA_PROVIDERS          providers approved for personal data, default "openai"
                                         (ADR-025). Add "anthropic" only after owner approval + DPA.
 AJ_LLM_CODE_PROVIDERS                   providers approved for private source code (data_class "code").
@@ -59,6 +61,9 @@ PRIVATE_RATINGS = frozenset({"private", "routed"})
 # Picked by the Layer itself for an app on private models. Any other company is used only by a request that names
 # it in `providers`, so adding a key doesn't send an app's existing traffic to a new company.
 AUTO_PROVIDERS = ("openai", "anthropic")
+# Asked on a private call only when every company above has failed. It must be rated private, and the call's data must
+# be approved for it as usual. Owner's choice, 31 Dec 2026.
+BACKUP_PROVIDERS = ("openrouter",)
 ONLY_WHEN_NAMED = "only_when_named"
 NOT_PRIVATE = "not_private"
 NOT_OPEN = "not_open"          # the call asked for published weights, and this model has none we know of
@@ -115,6 +120,7 @@ class GatewayConfig:
     app_budgets: dict[str, float] = field(default_factory=dict)
     app_models: dict[str, str] = field(default_factory=lambda: dict(APP_MODELS))
     missing: dict[str, str] = field(default_factory=dict)   # known companies not loaded, and why
+    backups: tuple[str, ...] = BACKUP_PROVIDERS
 
     def pool(self, app: str, asked: str | None) -> str:
         """The models this call may use. The app's rule is the ceiling: a call can narrow it, never widen it."""
@@ -173,6 +179,7 @@ def load_config(env: dict[str, str] | None = None) -> GatewayConfig:
                          spend_limits=_limits(env.get("AJ_LLM_SPEND_LIMITS")),
                          app_budgets=_budgets(env.get("AJ_LLM_APP_BUDGETS")),
                          app_models=_app_models(env.get("AJ_LLM_APP_MODELS")), missing=missing,
+                         backups=tuple(_csv(env.get("AJ_LLM_BACKUP_PROVIDERS"), ",".join(BACKUP_PROVIDERS))),
                          selection="ordered" if (env.get("AJ_LLM_SELECTION") or "").strip().lower()
                          == "ordered" else "routed")
 

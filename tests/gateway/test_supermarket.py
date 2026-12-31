@@ -68,9 +68,10 @@ def test_a_company_loads_only_with_its_key_and_a_missing_one_says_why():
 @pytest.mark.parametrize("app", ["calibre", "caliber", "an_app_nobody_listed"])
 @pytest.mark.parametrize("asked", [None, "all", "private"])
 def test_a_private_app_never_reaches_a_company_that_is_not_private(app, asked):
-    gw, fakes = build(fail=("openai", "anthropic"))
+    gw, fakes = build(fail=("openai", "anthropic", "openrouter"))
     refused(gw, app, model_pool=asked)
-    for name in ("deepseek", "openrouter", "qwen", "meta"):
+    assert set(fakes["openrouter"].pools) == {"private"}               # the backup, on hosts that keep nothing
+    for name in ("deepseek", "qwen", "meta"):
         assert fakes[name].calls == []
     assert refused(gw, app, model_pool=asked, providers=("deepseek",)) == ["skipped:not_private"] * 1
     assert refused(gw, app, model_pool=asked, providers=("deepseek",), model="deepseek-flash") == ["skipped:not_private"]

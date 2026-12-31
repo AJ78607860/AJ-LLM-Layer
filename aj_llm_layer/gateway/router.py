@@ -43,7 +43,7 @@ from .insight import snapshot, standing
 from .live import LiveCalls
 from .market import Market
 from .providers import AnthropicProvider, CompatibleProvider, OpenAIProvider, Provider, XAIProvider
-from .selector import Candidate, Selector, SelectorSettings, estimated_input_tokens
+from .selector import BACKUP, Candidate, Selector, SelectorSettings, estimated_input_tokens
 from .providers.base import Delta
 from .types import Attempt, CompletionRequest, CompletionResult, StreamEvent, ToolCall, Usage
 from .understand import resolve
@@ -190,7 +190,19 @@ class Gateway:
             if wait is not None and wait <= MOST_WAIT:
                 self._pause(wait)
                 found = self._candidates(request, app)
-        return self._same_model(request, app, found[0]), found[1], found[2]
+        return self._same_model(request, app, found[0]) + self._backups(request, *found[:2]), found[1], found[2]
+
+    def _backups(self, request: CompletionRequest, first: list[Candidate], skipped: list[Attempt]) -> list[Candidate]:
+        """Models to ask last on a private call, after every company the Layer picks from by itself has failed. A call
+        that names a company or model, or asks for open models, gets no backup."""
+        if request.model_pool != "private" or request.model or request.providers or request.wants_open \
+                or not (first or any(a.outcome.startswith(_FALLBACK_SKIPS) for a in skipped)):
+            return []
+        names = tuple(n for n in self.config.backups if n in self._providers and n not in {c.provider for c in first})
+        if not names:
+            return []
+        found = self.selector.shortlist(request.model_copy(update={"providers": names}))[0]
+        return [replace(c, selection=BACKUP) for c in found]
 
     def retry_after(self, attempts) -> float | None:
         """Seconds until the first of these providers that said "too many requests" may be asked again."""
@@ -204,7 +216,7 @@ class Gateway:
     def wait_for(self, name: str, others: list[Candidate], left: float) -> float | None:
         """How long to wait before asking `name` again after "too many requests"; None to move on instead, because
         someone else can answer now or the wait is too long."""
-        if any(c.provider != name and not self.health.blocked(c.provider) for c in others):
+        if any(c.provider != name and c.selection != BACKUP and not self.health.blocked(c.provider) for c in others):
             return None
         wait = self.health.wait(name)
         return None if wait is None or wait > MOST_WAIT or wait * 1.25 + LEAST_LEFT > left else wait
@@ -267,6 +279,8 @@ class Gateway:
             name, model = cand.provider, cand.model
             if escalate_above is not None and rank.get(tier_of.get(model, ""), -1) <= rank[escalate_above]:
                 continue
+            if cand.selection == BACKUP and (held is not None or rejected):
+                break                     # a first choice did answer, or the request itself is wrong
             if name in rejected:
                 attempts.append(Attempt(provider=name, model=model, outcome="skipped:bad_request"))
                 continue
@@ -416,6 +430,8 @@ class Gateway:
         rejected: set[str] = set()
         for place, cand in enumerate(candidates):
             name, model = cand.provider, cand.model
+            if cand.selection == BACKUP and rejected:
+                break                     # the request itself is wrong
             if name in rejected:
                 attempts.append(Attempt(provider=name, model=model, outcome="skipped:bad_request"))
                 continue
