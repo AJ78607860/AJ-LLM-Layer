@@ -88,7 +88,8 @@ def test_a_short_rate_limit_is_waited_out_rather_than_sent_to_the_backup():
             exc.retry_after = 1
             raise exc
         return RawCompletion(text="ok", finish_reason="stop", usage=Usage())
-    fakes["openai"].complete, fakes["anthropic"].fail = busy, ErrorKind.QUOTA
+    fakes["openai"].complete = busy
+    gw.health.record_failure("anthropic", ErrorKind.QUOTA)        # already resting, so only OpenAI is left
     assert gw.complete(ask(), app="calibre").provider == "openai" and not fakes["openrouter"].calls
 
 
