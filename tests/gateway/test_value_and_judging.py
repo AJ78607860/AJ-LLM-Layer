@@ -204,9 +204,10 @@ def test_a_judge_that_fails_its_exam_never_marks_anyone():
     assert gw.ledger.summary("writing", "gpt-6.1-terra")["self_tests"]     # the other judge passed
 
 
-def test_a_garbled_verdict_does_not_count_against_the_model():
+def test_a_garbled_verdict_does_not_count_against_the_model(caplog):
     gw, _, _ = school(rounds=20, openai={"garbled": True}, anthropic={"garbled": True})
     assert all(not gw.ledger.summary(f, m.id)["graded"] for f in judging.MAKERS for m in gw.catalog.models)
+    assert "verdict_unreadable model=" in caplog.text and "finish=stop" in caplog.text
 
 
 def test_marking_stays_inside_the_days_budget():

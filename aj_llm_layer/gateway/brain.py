@@ -233,7 +233,7 @@ class Brain:
 
     def _examined(self, m) -> bool:
         """Whether this judge has marked enough known answers rightly. An exam the day's budget cuts short goes on later."""
-        store, key = self.gw.ledger.store, f"judge:{m.id}"
+        store, key = self.gw.ledger.store, f"judge:2:{m.id}"     # 2: the way judges are asked, so a change means a new exam
         marked, mistakes = map(int, (store.fetch(key) or "0:0").split(":"))
         while marked < len(judging.EXAM) and mistakes <= judging.PASS:
             t, answer, good = judging.EXAM[marked]
@@ -254,7 +254,11 @@ class Brain:
         except ProviderError as exc:
             self._leave["judging", judge.id] = self.gw.wall() + (HOUR if exc.kind in PASSING else DAY)
             return None
-        return judging.verdict(t, raw.text)
+        said = judging.verdict(t, raw.text)
+        if said is None:
+            log.warning("verdict_unreadable model=%s finish=%s out_tokens=%d", judge.id, raw.finish_reason,
+                        raw.usage.output_tokens)
+        return said
 
     def _marked(self, judge, t, text: str) -> bool | None:
         """Right, wrong, or None if the judge couldn't say."""
