@@ -33,9 +33,9 @@ from .openai import _EFFORT, _finish, _messages
 log = logging.getLogger(__name__)
 
 JSON_ONLY = "Respond with a single valid JSON object and nothing else."
-_NO_CREDIT = ("insufficient_quota", "balance", "credit", "arrear", "recharge", "spending limit", "exceeded_current_quota",
-              "freetieronly")                              # Alibaba: free quota used, and paying is switched off
+_NO_CREDIT = ("insufficient_quota", "balance", "credit", "arrear", "recharge", "spending limit", "exceeded_current_quota")
 _NO_MODEL = ("not found", "not_found", "not exist", "not a valid model")
+_FREE_USED = "allocationquota.freetieronly"          # Alibaba: free quota used, and paying is switched off
 _ONE_MODEL = ("model.accessdenied", "endpoint.accessdenied")    # Alibaba: the key works, but not for this model
 _NO_SIGNATURE = {"google": {"thought_signature": "skip_thought_signature_validator"}}
 
@@ -130,7 +130,7 @@ class CompatibleProvider:
             return failed(ErrorKind.RATE_LIMIT, "too much running at once")
         if status == 402 and (meta.get("reason") == "weight_exceeds_budget" or "fewer max_tokens" in text):
             return failed(ErrorKind.TOO_COSTLY, "call too large")
-        if status == 402 or code == "1113" or (status == 403 and budget) or (status == 400 and "arrear" in text) \
+        if status == 402 or code == "1113" or code.lower() == _FREE_USED or (status == 403 and budget) or (status == 400 and "arrear" in text) \
                 or (status in (403, 429) and any(w in text for w in _NO_CREDIT)):
             return failed(ErrorKind.QUOTA, "out of credits")
         if status == 404 or (status in (400, 403, 422) and "model" in text and any(w in text for w in _NO_MODEL)):
