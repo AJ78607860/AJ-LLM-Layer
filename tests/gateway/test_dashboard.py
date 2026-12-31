@@ -697,3 +697,77 @@ def test_the_models_page_lists_every_model_and_says_which_company_is_failing(cli
     page = fill(o)["models"]
     assert f"{len(o['shelf']['models']):,} models" in page and "Needs a key" in page and "No credit" in page
     assert "Yes, fast" in page and "No, by name" in page and "Reading each company" not in page
+
+
+# -- the health bar ------------------------------------------------------------------------------------
+LIGHTS = ("Gateway", "AI companies", "Platforms", "Budgets", "Keys", "History")
+
+
+def light(data, name, view="platforms"):
+    """What one light on the bar says, read from the page as it is filled in."""
+    out = subprocess.run([shutil.which("node") or pytest.skip("needs node"), "-e", """
+        const vm = require('vm'), fs = require('fs'), [web, name, stale] = process.argv.slice(1), f = () => {};
+        vm.runInThisContext(fs.readFileSync(web + '/view.js', 'utf8') + ';globalThis.viewModel = viewModel');
+        const ui = { view: 'platforms', app: '', family: '', light: false, stale: !!stale, filters: {}, shelfFor: {}, newsUi: {}, go: f, unread: f, isUnread: f };
+        const h = viewModel(JSON.parse(fs.readFileSync(0, 'utf8')), ui).health, p = h.parts.find((x) => x.name === name);
+        console.log(JSON.stringify([p.level, p.says, h.cls.split(' ')[1], h.text]));""", str(WEB), name, "1" if view == "stale" else ""],
+        input=json.dumps(data), capture_output=True, text=True, timeout=30)
+    assert out.returncode == 0, out.stderr
+    return json.loads(out.stdout)
+
+
+def test_the_health_bar_is_on_every_page(figures):
+    for view, words in fill(figures).items():
+        assert all(name in words for name in LIGHTS) and "24 hours" in words, view
+
+
+def test_each_light_says_what_is_wrong(figures):
+    assert light(figures, "Platforms")[:3] == ["warn", "1 platform with more errors", "warn"]
+    assert light(figures, "Budgets")[:2] == ["warn", "1 platform over budget"]
+    assert light(figures, "Keys")[:2] == ["warn", "1 entry skipped"]
+    assert light(figures, "Gateway")[:2] == ["good", "Answering"]
+    calm = overview(demo_gateway(calm=True), apps=list(APPS))
+    assert light(calm, "Platforms") == ["good", "Getting answers", "good", "All quiet"]
+
+
+def test_a_gateway_that_cannot_be_reached_turns_the_bar_red_and_hides_old_news(figures):
+    assert light(figures, "Gateway", "stale") == ["bad", "Can’t be reached", "bad", "Can’t reach the gateway"]
+    assert light(figures, "Platforms", "stale")[:2] == ["none", "Not known just now"]
+
+
+def test_the_ai_companies_light(monkeypatch):
+    gw = fresh()
+    assert light(overview(gw, apps=["calibre"]), "AI companies")[:2] == ["none", "Not checked yet"]
+    checked(gw, monkeypatch, openai="", anthropic="auth")
+    assert light(overview(gw, apps=["calibre"]), "AI companies")[:2] == ["warn", "1 of 2 working"]
+    checked(gw, monkeypatch, openai="timeout", anthropic="auth")
+    assert light(overview(gw, apps=["calibre"]), "AI companies")[:3] == ["bad", "0 of 2 working", "bad"]
+
+
+def test_a_platform_with_no_answers_turns_the_bar_red():
+    gw = fresh()
+    add(gw, 5, ok=False)
+    assert light(overview(gw, apps=["calibre"]), "Platforms")[:3] == ["bad", "1 platform getting no answers", "bad"]
+
+
+@pytest.mark.parametrize("ok, bad, state", [(0, 0, "none"), (1, 0, "good"), (100, 2, "good"), (100, 3, "good"), (50, 3, "warn"),
+                                            (0, 1, "warn"), (3, 3, "bad"), (0, 4, "bad")])
+def test_an_hour_is_judged_by_its_failures(ok, bad, state):
+    gw = fresh()
+    for n, good in ((ok, True), (bad, False)):
+        if n:
+            add(gw, n, ok=good)
+    hours = overview(gw, apps=["calibre"])["hours"]
+    assert len(hours) == 24 and hours[-1] == {"at": NOW - NOW % 3600, "answered": ok, "failed": bad, "state": state}
+    assert {h["state"] for h in hours[:-1]} == {"none"}
+
+
+def test_the_24_hours_reach_into_yesterday_and_leave_out_calls_the_app_stopped():
+    gw = fresh()
+    call = dict(app="calibre", family="writing", tier="fast", personal=False, selection="proven", first_pick=H, provider="anthropic",
+                model=H, fallback=False, latency_ms=900)
+    hour = NOW - NOW % 3600
+    for at, ok, error in ((hour - 23 * 3600, True, ""), (hour - 23 * 3600 - 1, True, ""), (hour, False, "stopped")):
+        gw.usage.store.apply(increments(Call(**call, ok=ok, error=error), at))
+    hours = overview(gw, apps=["calibre"])["hours"]
+    assert hours[0]["answered"] == 1 and sum(h["answered"] + h["failed"] for h in hours) == 1

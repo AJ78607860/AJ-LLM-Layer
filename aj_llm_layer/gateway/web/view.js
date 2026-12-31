@@ -322,10 +322,29 @@ function viewModel(d, ui) {
   const sb = SUB[view] || SUB.brain, isBrain = view === 'brain' || view === 'choose', is = {};
   ['platforms', 'live', 'platform', 'compare', 'calls', 'models', 'choose', 'brain', 'efficiency', 'keys', 'budgets', 'companies', 'news'].forEach((v) => { is[v] = v === view; });
 
+  /* the health bar: one line for how things are, a light for each part, and the last 24 hours. While the gateway can't be reached
+     only its own light says anything, because the rest would be old news */
+  const LIGHT = { good: 'sq', warn: 'sq w', bad: 'sq b', none: 'sq o' }, RANK = ['none', 'good', 'warn', 'bad'], tally = (...ks) => d.attention.filter((n) => ks.includes(n.kind)).length;
+  const spentUp = tally('over_budget'), capped = tally('provider_limit'), erring = apps.filter(bad).length;
+  const parts = [
+    ['Gateway', ui.stale ? 'bad' : 'good', ui.stale ? 'Can’t be reached' : 'Answering', go.platforms],
+    ['AI companies', !asked || (!works && failing.length) ? 'bad' : failing.length || capped ? 'warn' : works ? 'good' : 'none', !asked ? 'No key set' : works || failing.length ? `${works} of ${asked} working` : 'Not checked yet', go.companies],
+    ['Platforms', silent.length ? 'bad' : erring ? 'warn' : T.calls ? 'good' : 'none', silent.length ? count(silent.length, 'platform') + ' getting no answers' : erring ? count(erring, 'platform') + ' with more errors' : T.calls ? 'Getting answers' : 'No calls ' + YET, go.compare],
+    ['Budgets', spentUp || capped ? 'warn' : 'good', spentUp || capped ? [spentUp && count(spentUp, 'platform') + ' over budget', capped && count(capped, 'AI company', 'AI companies') + ' at the limit'].filter(Boolean).join(', ') : 'Nothing over', go.budgets],
+    ['Keys', K.skipped.length ? 'warn' : 'good', K.skipped.length ? count(K.skipped.length, 'entry', 'entries') + ' skipped' : 'All in order', go.keys],
+    ['History', tally('storage_down', 'storage_memory') ? 'warn' : 'good', tally('storage_down') ? 'Can’t be reached' : tally('storage_memory') ? 'Not being kept' : 'Being kept', go.compare],
+  ].map(([name, level, says, pick], i) => { const l = ui.stale && i ? 'none' : level; return { name, level: l, sq: LIGHT[l], says: ui.stale && i ? 'Not known just now' : says, pick, cls: l === 'warn' || l === 'bad' ? l : '' }; });
+  const worst = parts.reduce((w, x) => RANK.indexOf(x.level) > RANK.indexOf(w) ? x.level : w, 'none'), H24 = d.hours, sumOf = (k) => H24.reduce((n, h) => n + h[k], 0), answers = sumOf('answered'), fails = sumOf('failed');
+  const health = { parts, cls: 'health ' + worst, sq: LIGHT[worst],
+    text: ui.stale ? 'Can’t reach the gateway' : silent.length ? nameOf(silent[0].id) + ' isn’t getting answers' : !T.calls ? 'No calls ' + YET : calm ? 'All quiet' : 'All platforms answering',
+    more: ui.stale ? 'trying again' : calm ? 'nothing needs you' : N === 1 && needs[0].company ? (failing.length === 1 ? provider(failing[0].id) + ' is down' : failing.length + ' AI companies down') : count(N, 'thing needs a look', 'things need a look'), moreCls: calm && !ui.stale ? 'dim' : 'amber',
+    hours: H24.map((h) => ({ cls: h.state, title: `${clock(h.at)} to ${clock(h.at + 3600)}: ` + (h.state === 'none' ? 'no calls recorded' : `${num(h.answered)} answered, ${num(h.failed)} failed`) })),
+    hoursLabel: 'The last 24 hours, one bar an hour: ' + (answers + fails ? `${num(answers)} answered, ${num(fails)} failed.` : 'no calls recorded.') };
+
   return { market, news, note, set, go, periods, HEAD, SPAN, head2: monthly ? 'calls' : 'this month', co, value,  split, kpis, dots: { kept: 'background:' + TINTS.kept[0], free: 'background:' + TINTS.free[0] }, tags, cards, record, p, all, side, plan, moreSavings: d.plan.steps.length > 4 || findings.length > 2 || nots.length > 2, savingsText: all4 ? 'Show fewer' : 'Show all', flipSavings: flipAll('efficiency'), models, tops, how, steps, dec, why: whyRows, learn, mind, isBrain, board, findings: all4 ? findings : findings.slice(0, 2), nots: all4 ? nots : nots.slice(0, 2), hasNots: nots.length > 0, orbApps, is, notLive: !is.live, isSub: !!SUB[view], calm, alerts: alerts.length ? alerts : [{ lg: HIDE, when: '', t: 'No alerts this month.' }],
     nowHour: (now % 86400) / 3600, orbLabel: `${count(apps.length, 'glass lobe')}, one for each platform, turning slowly inside a ring split by share of spend ${SPAN}. A bigger lobe has made more calls. Blue may only use private companies, violet may use every company. Amber means errors or overspend.`,
     core: { v: view === 'platform' ? p.spend : money(T.spend), l: SPAN, calls: count(T.calls, 'call') }, sw: { c: view === 'choose' ? 'on' : '', b: view === 'brain' ? 'on' : '' }, flip: ui.flip, signOut: ui.signOut, flipLabel: light ? 'Switch to dark' : 'Switch to light',
-    updated: (ui.stale ? 'Can’t refresh, from ' : 'Updated ') + clock(now), status: { text: silent.length ? nameOf(silent[0].id) + ' isn’t getting answers' : !T.calls ? 'No calls ' + YET : calm ? 'All quiet' : 'All platforms answering', more: calm ? 'nothing needs you' : N === 1 && needs[0].company ? (failing.length === 1 ? provider(failing[0].id) + ' is down' : failing.length + ' AI companies down') : count(N, 'thing needs a look', 'things need a look'), moreCls: calm ? 'dim' : 'amber' },
+    updated: (ui.stale ? 'Can’t refresh, from ' : 'Updated ') + clock(now), health,
     goHome: go.platforms,
     nav: [['platforms', 'Platforms'], ['live', 'Live'], ['models', 'Models'], ['choose', 'Brain'], ['efficiency', 'Savings'], ['keys', 'Keys'], ['budgets', 'Budgets'], ['news', 'News']].map(([v, name]) => { const on = v === view || (v === 'platforms' && (is.platform || is.compare || is.calls)) || (v === 'choose' && is.brain) || (v === 'models' && is.companies); return { name, on, count: v === 'news' && !on && ui.unreadNow ? String(ui.unreadNow) : '', cls: on ? 'on' : '', go: go[v] }; }),
     totals: [...headline(T.calls, T.spend, T.spend_month).map(([v, l]) => ({ v, l })), { v: T.calls ? pct(T.failed / T.calls) : '–', l: 'errors' }],
