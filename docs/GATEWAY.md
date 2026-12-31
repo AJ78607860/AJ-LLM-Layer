@@ -151,7 +151,8 @@ OpenRouter can answer `402` while the account has credit. The Layer tells the ca
 **Two accounts at one company.** Add `_2` to a key's name, such as `OPENROUTER_API_KEY_2`, for a second account. The first is used until it turns a call down for credit, a limit or its key. The same call then goes to the second at once, which stays first choice for 10 minutes (20 seconds after a rate limit). The company rests only when both refuse. This works for every company except OpenAI, Anthropic and xAI. The Budgets page shows both OpenRouter accounts.
 
 The log line `provider_refused` gives any company's own code for a refusal, never its message. `company_answered` names each
-company and model that answered one of the brain's own test questions.
+company and model that answered one of the brain's own test questions. Each model is also asked one word a week, and
+`model_check_failed` names any that can't answer.
 
 **Good to know**
 - The same open model at two hosts keeps two records, named `host/model`.

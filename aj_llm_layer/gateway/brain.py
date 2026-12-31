@@ -158,6 +158,23 @@ class Brain:
             except ProviderError as exc:
                 log.warning("company_check_failed provider=%s model=%s error=%s", name, m.id, exc.kind.value)
                 self.gw.usage.checked(name, m.id, exc.kind.value, None)
+        self._greet()
+
+    def _greet(self) -> None:
+        """The same one-word question to each model once a week. Self-tests take the cheapest models first, so without
+        this a dearer one that can't be reached would go unnoticed for days. One that fails is asked again next day."""
+        gw = self.gw
+        for m in sorted(gw.catalog.models, key=lambda m: (m.cost(20, CHECK.max_tokens), m.id)):
+            key, cost = f"greeted:{m.provider}:{m.id}", m.cost(20, CHECK.max_tokens)
+            if m.provider not in gw.selector.available or gw.health.blocked(m.provider) or cost > self.spare() \
+                    or gw.ledger.store.fetch(key):
+                continue
+            try:
+                self._ask(m, CHECK, "checks")
+                gw.ledger.store.put(key, "ok", 7 * DAY)
+            except ProviderError as exc:
+                log.warning("model_check_failed provider=%s model=%s error=%s", m.provider, m.id, exc.kind.value)
+                gw.ledger.store.put(key, exc.kind.value, DAY)
 
     # -- news --------------------------------------------------------------------------
     def news(self) -> None:
