@@ -97,7 +97,7 @@ def demo_gateway(*, calm: bool = False, now: float = NOW, extra: dict | None = N
                 for part in range(20):   # a spread of speeds: most near typical, a slow tail
                     ms = round(typical * (.6 + .05 * part) if part < 18 else typical * (2.4 + .7 * (part - 18)))
                     # the calls come through the day so far
-                    hour = at - (now % DAY) * (part * 7 % 20 / 20) if not back else at
+                    hour = at - (now % DAY) * (part * 7 % 20 / 20) if not back else at + (DAY - 1 - now % DAY) * (part / 19) if back == 1 else at
                     scaled(increments(Call(**base, ok=True, fallback=False, error="", latency_ms=ms, billed=paid), hour),
                            (n - lost - second) / 20)
                 if second:

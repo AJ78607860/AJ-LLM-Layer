@@ -183,10 +183,31 @@ def overview(gateway, *, apps: list[str], skipped: tuple[SkippedEntry, ...] = ()
                                if failed.get(UNMATCHED) else None}},
         "findings": findings, "not_suggested": rejected,
         "spend_by_month": [{"month": m, "spend": sum(v.get("cost", 0) for v in months[m].values())} for m in month_names],
-        "alerts": _alerts(platforms, providers, days, in_month, gateway)}
+        "alerts": _alerts(platforms, providers, days, in_month, gateway), "hours": _hours(usage, now)}
     out["storage"] = usage.store.describe()
     out["plan"] = _plan(out)
     out["attention"] = _attention(out)
+    return out
+
+
+def _hours(usage, now: datetime) -> list[dict]:
+    """Calls answered and failed, by every platform, in each of the last 24 clock hours, oldest first. The last is the
+    hour now running. `state` is "good", "warn", "bad", or "none" when no call was recorded."""
+    this = now.replace(minute=0, second=0, microsecond=0)
+    wanted = [this - timedelta(hours=n) for n in range(23, -1, -1)]
+    by_day = {}
+    for date in {_iso(h) for h in wanted}:
+        counts = by_day[date] = {"ok": {}, "bad": {}}
+        for (_, kind), row in usage.detail([date]).items():
+            for hour, n in row.items() if kind in counts else ():
+                counts[kind][hour] = counts[kind].get(hour, 0) + n
+    out = []
+    for h in wanted:
+        ok, bad = (int(by_day[_iso(h)][kind].get(str(h.hour), 0)) for kind in ("ok", "bad"))
+        many = bad >= ERROR_CALLS
+        state = ("none" if not ok + bad else "bad" if many and bad >= ok else
+                 "warn" if not ok or (many and bad / (ok + bad) > ERROR_SHARE) else "good")
+        out.append({"at": int(h.timestamp()), "answered": ok, "failed": bad, "state": state})
     return out
 
 

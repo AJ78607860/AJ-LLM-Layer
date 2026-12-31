@@ -6,7 +6,8 @@ for the task and where the call came from (`ORIGIN`). No prompt, answer or key i
 What is kept (all days are UTC, all keys carry their own expiry):
 
 * `use:calls:<day>`   one row per call, 30 days (AJ_LLM_CALL_LOG_DAYS)
-* `use:detail:<day>`  per app: calls by task family, by selection reason and by quarter hour, 62 days
+* `use:detail:<day>`  per app: calls by task family, by selection reason and by quarter hour,
+                        and how many were answered or failed in each hour, 62 days
 * `use:auth:<day>`    failed sign-ins per app, 62 days
 * `use:day:<day>`     daily totals per app, provider and model, 430 days (more than 13 months)
 * `use:month:<month>` monthly totals per app, provider, model and task family, 430 days
@@ -184,6 +185,8 @@ def increments(call: Call, at: float) -> list[Add]:
     detail = {f"{app}{SEP}family{SEP}{call.family}": 1.0, f"{app}{SEP}slot{SEP}{int(at % DAY // 900)}": 1.0}
     if call.selection:
         detail[f"{app}{SEP}sel{SEP}{call.selection}"] = 1.0
+    if call.ok or call.error != "stopped":
+        detail[f"{app}{SEP}{'ok' if call.ok else 'bad'}{SEP}{int(at % DAY // 3600)}"] = 1.0
     return [Add(f"use:day:{day_of(at)}", day, KEEP_TOTALS), Add(f"use:month:{month_of(at)}", month, KEEP_TOTALS),
             Add(f"use:detail:{day_of(at)}", detail, KEEP_DETAIL)]
 
@@ -369,7 +372,7 @@ class UsageLedger:
         return {m: _split(row, 4) for m, row in zip(months, self.store.read_many([f"use:month:{m}" for m in months]))}
 
     def detail(self, dates: Iterable[str]) -> dict:
-        """(app, "family" | "slot" | "sel") -> {name: calls}, over these days"""
+        """(app, "family" | "slot" | "sel" | "ok" | "bad") -> {name: calls}, over these days"""
         out: dict[tuple, dict[str, float]] = {}
         for day in self.store.read_many([f"use:detail:{d}" for d in dates]):
             for key, row in _split(day, 2).items():
