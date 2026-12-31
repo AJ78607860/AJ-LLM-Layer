@@ -247,7 +247,7 @@ function viewModel(d, ui) {
     fact('Balance left', own.balance, (f) => (f.also || []).map((b) => 'and ' + cash(b)).join(' ')),
     fact('Limit', own.limit, (f) => [f.left != null && cash(f, f.left) + ' left', whose(f) + ', ' + (EVERY[f.every] || 'in total')].filter(Boolean).join(', ')),
     fact('Spent this month', own.spend, whose), { l: 'Through the Layer', v: which ? 'Counted above' : spent(x.spend_month), cls: which ? 'dim' : 'mono', ink: which ? 'var(--ink3)' : 'inherit', sub: '' }] })));
-  const wanting = [...new Set(d.providers.flatMap((x) => Object.values(x.account || {})).filter((f) => f.state === 'needs_key').map((f) => f.key))];
+  const wanting = [...new Set(d.providers.flatMap((x) => [...Object.values(x.account || {}), ...Object.values((x.account || {}).second || {})]).filter((f) => f.state === 'needs_key').map((f) => f.key))];
   const balanceKeys = { some: wanting.length > 0, text: `To fill in “Needs a key”, add ${wanting.join(', ')} to the gateway’s settings. They only read these figures and are never used for a call.` };
 
   /* the full list on the Models page: what can be called now, and what only needs a key */

@@ -269,7 +269,7 @@ def test_each_alert_is_sent_once_and_holds_no_words(monkeypatch):
     gw, pupils, brain, clock = setup(alert="https://hooks.example/x", handler=hook,
                                      env={"AJ_LLM_APP_BUDGETS": '{"calibre": 0.001}'})
     brain.alerts()
-    assert sent == []
+    assert len(sent) == 1 and "alerts are on" in sent.pop()
     gw.complete(ask(messages=(Message(role="user", content="SECRET"),)), app="calibre")
     pupils["openai"].fail = ErrorKind.QUOTA
     brain.checks()

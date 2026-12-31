@@ -181,7 +181,7 @@ One background thread (`brain.py`) wakes every 5 minutes. No call ever waits for
 | **New models:** good new models on OpenRouter's list join the ones it picks from (`newcomers.py`), and leave when they stop passing | daily | free |
 | **Checks:** asks every connected company for one word, so an outage, an empty balance or a refused key is known early, and a topped-up company is back within the hour | hourly | paid |
 | **Self-tests:** asks the models it knows least about a question it can mark itself, then re-ranks | up to 5 every 5 minutes | paid |
-| **Alerts:** posts `{"text": ...}` to `AJ_LLM_ALERT_URL`: a budget or limit at 80% and 100%, no credit, a refused key, more errors than usual, an outage, history storage down. Each is sent once | as they happen | free |
+| **Alerts:** posts `{"text": ...}` to `AJ_LLM_ALERT_URL`: a budget or limit at 80% and 100%, credit running low (see [below](#a-warning-before-credit-runs-out)), no credit, a refused key, more errors than usual, an outage, history storage down. Each is sent once | as they happen | free |
 | **Balances:** asks each company for our balance, limit and spend, where it shares them (`balances.py`) | every 5 minutes | free |
 | **News:** reads the AI companies' news feeds, OpenRouter's public list and the public rankings for the dashboard's News page (`news.py`) | hourly | free |
 
@@ -215,6 +215,21 @@ OpenAI and Anthropic don't offer an API to read a prepaid balance, so the Layer 
 3. **Shared state.** With `AJ_LLM_STATE_REDIS_URL` set, every worker and replica sees the same benches, spend and evidence. Without it, each process tracks its own. If Redis goes down, the gateway falls back to memory and never blocks a reply.
    To move to another Redis, set `AJ_LLM_STATE_REDIS_MOVE_TO` to its address and leave `AJ_LLM_STATE_REDIS_URL` alone. The next start copies everything across, once, and uses the new one. The old one is only read, and stays in use if the copy fails. Calls answered by the old version while the new one starts are missing from the new history. The log says `history_moved keys=N`.
 4. **Topped up?** `POST /v1/admin/providers/<name>/reset` with the admin key (`AJ_LLM_ADMIN_KEY`) puts the provider back in use immediately.
+
+### A warning before credit runs out
+
+With `AJ_LLM_ALERT_URL` set, `credit.py` checks the companies' own figures every 5 minutes. It warns twice at most, and starts afresh after a top-up or when a limit starts again:
+
+| | Low | Nearly gone |
+|---|---|---|
+| Credit left | `AJ_LLM_LOW_CREDIT_USD` ($10), or 3 days at the recent pace | a quarter of that, or 1 day |
+| A key's own limit (OpenRouter) | 20% left | 5% left |
+
+- **Watched:** DeepSeek with the key calls use. OpenRouter needs a management key for each account; without one only the key's own limit is watched.
+- **Can't be watched:** OpenAI and Anthropic don't share a prepaid balance. The alert comes once a call or the hourly check has been refused, so switch on automatic top-up there.
+- **Two accounts:** when one turns a call down over credit or its limit and the other takes over, that is reported once a week.
+- **The first message** after switching on says what is and isn't watched. It comes again if that changes.
+- **To get them in Slack:** create a Slack app with an incoming webhook, choose where it posts, and put its address in `AJ_LLM_ALERT_URL`. The address is a password: keep it out of chats and code.
 
 ## Using it
 
@@ -337,14 +352,14 @@ With a `period`, the calls endpoint returns only the calls in it, and how many m
 
 | Company | Balance | Limit | Spend this month |
 |---|---|---|---|
-| OpenRouter | needs `OPENROUTER_MANAGEMENT_KEY` | each key's own, and what is left of it | each key's |
+| OpenRouter | needs `OPENROUTER_MANAGEMENT_KEY`, and `OPENROUTER_MANAGEMENT_KEY_2` for the second account | each key's own, and what is left of it | each key's |
 | OpenAI | not shared | needs `OPENAI_ADMIN_KEY`: the key's own limit, or the account's | needs `OPENAI_ADMIN_KEY`: the whole account's |
 | Anthropic | not shared | not shared | needs `ANTHROPIC_ADMIN_KEY`: the whole account's, up to a day behind |
 | DeepSeek, Moonshot | yes | not shared | not shared |
 | Portkey | not shared | not shared | yes, if the key may read analytics |
 | Every other company | not read | not read | not read: only what the Layer counted |
 
-The three extra keys can manage an account, so give each the least it needs. OpenRouter's can be limited to Billing, read only ([create it here](https://openrouter.ai/settings/management-keys)). [OpenAI's](https://platform.openai.com/settings/organization/admin-keys) and [Anthropic's](https://platform.claude.com/keys/admin-keys) are full admin keys, and Anthropic's needs an organisation, not an individual account. The Layer only reads with them, sends each to its own company alone, and never uses them for a call. If a company fails to answer, its last figures stay, with their time.
+The extra keys can manage an account, so give each the least it needs. OpenRouter's can be limited to Billing, read only ([create it here](https://openrouter.ai/settings/management-keys)). [OpenAI's](https://platform.openai.com/settings/organization/admin-keys) and [Anthropic's](https://platform.claude.com/keys/admin-keys) are full admin keys, and Anthropic's needs an organisation, not an individual account. The Layer only reads with them, sends each to its own company alone, and never uses them for a call. If a company fails to answer, its last figures stay, with their time.
 
 **What is recorded** (`usage.py`): app, provider, model, task family, tier, tokens in and out, cost, latency, how the call ended, why that model was chosen, and the grade once there is one. Each call's row also keeps the app's short `purpose` label and where the call came from: the `X-AJ-Source` header, the client program and the address. Never a prompt, an answer or a key.
 
@@ -402,11 +417,12 @@ AJ approved OpenAI, Anthropic and xAI for private source code on 27 December 202
 | `AJ_LLM_CODE_PROVIDERS` | Providers approved for private source code (`data_class: "code"`). Separate from personal data | same as `AJ_LLM_PERSONAL_DATA_PROVIDERS` |
 | `AJ_LLM_SPEND_LIMITS` | `{"openai":20,"anthropic":50}` USD per month | no limit |
 | `AJ_LLM_APP_BUDGETS` | `{"aj_assistant":320,"calibre":420}` USD per month for each app. Raises an alert on the dashboard; never blocks a call | no budgets |
-| `OPENROUTER_MANAGEMENT_KEY`, `OPENAI_ADMIN_KEY`, `ANTHROPIC_ADMIN_KEY` | Read the account's balance, limit and spend for the dashboard. Never used for a call | those figures say which key they need |
+| `OPENROUTER_MANAGEMENT_KEY`, `OPENROUTER_MANAGEMENT_KEY_2`, `OPENAI_ADMIN_KEY`, `ANTHROPIC_ADMIN_KEY` | Read the account's balance, limit and spend for the dashboard and alerts. Never used for a call | those figures say which key they need |
 | `AJ_LLM_CALL_LOG_DAYS` | Days each call's row is kept, 1 to 90 | 30 |
 | `AJ_LLM_KEY_NOTES` | JSON notes shown beside each key, such as `{"qa": "Code review on GitHub"}` | none |
 | `AJ_LLM_BRAIN_USD_PER_DAY` | Most the brain may spend a day on checks and self-tests. 0 switches them off | 0.50 |
 | `AJ_LLM_ALERT_URL` | https webhook for alerts, Slack-compatible | no alerts |
+| `AJ_LLM_LOW_CREDIT_USD` | Dollars left at a company that count as low | `10` |
 | `AJ_LLM_STATE_REDIS_URL` | Share credit, health, evidence and usage history across replicas and restarts | in-memory |
 | `AJ_LLM_STATE_REDIS_MOVE_TO` | Another Redis to copy that history to, once, and then use | none |
 | `AJ_LLM_ADMIN_KEY` | Owner key for the dashboard, its endpoints and the reset endpoint (32+ chars) | all of them off (503) |
