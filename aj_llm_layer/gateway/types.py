@@ -170,6 +170,9 @@ class CompletionRequest(_Strict):
 class Usage(_Strict):
     input_tokens: int = 0
     output_tokens: int = 0
+    # How many of the input tokens the company had kept from earlier calls and bills at its lower price. Left out of
+    # what apps receive, because an app holding an older copy of this class refuses fields it doesn't know.
+    cached_tokens: int = Field(default=0, exclude=True)
 
 
 class Attempt(_Strict):

@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from ..errors import ErrorKind, ProviderError
 from ..types import Usage
-from .base import generic_status
+from .base import cached_tokens, generic_status
 from .openai import OpenAIProvider
 
 NAME = "xai"
@@ -40,4 +40,4 @@ class XAIProvider(OpenAIProvider):
         """xAI may count reasoning beside `completion_tokens`, not inside it. It is billed as output either way, so
         take whichever is larger: the reported count, or everything in the total that wasn't the prompt."""
         prompt, completion = int(raw.get("prompt_tokens") or 0), int(raw.get("completion_tokens") or 0)
-        return Usage(input_tokens=prompt, output_tokens=max(completion, int(raw.get("total_tokens") or 0) - prompt))
+        return Usage(input_tokens=prompt, output_tokens=max(completion, int(raw.get("total_tokens") or 0) - prompt), cached_tokens=cached_tokens(raw))

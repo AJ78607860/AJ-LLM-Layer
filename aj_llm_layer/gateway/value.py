@@ -50,7 +50,7 @@ def forecasts(ledger: EvidenceLedger, family: str, models: Iterable[CatalogModel
             listed = (u.input * rate_in + u.output * rate_out) / 1e6
             bills = u.cost / listed if listed else 1.0
         rate_in, rate_out = (r * bills for r in m.rates(input_tokens))
-        tokens = written * wordy
+        tokens = min(written * wordy, max_tokens or float("inf"))
         out[m.id] = Forecast(rate_in, rate_out, tokens, (input_tokens * rate_in + tokens * rate_out) / 1e6)
     return out
 

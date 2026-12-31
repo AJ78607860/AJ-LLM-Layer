@@ -32,6 +32,14 @@ class Delta:
 StreamItem = Union[Delta, ToolCall, RawCompletion]   # deltas and tool calls in order, then one RawCompletion
 
 
+def cached_tokens(usage: dict) -> int:
+    """Input tokens billed at the lower price for text the company had just read. Each has its own name for them."""
+    for field in ("prompt_tokens_details", "input_tokens_details"):
+        if isinstance(usage.get(field), dict):
+            return max(0, int(usage[field].get("cached_tokens") or 0))
+    return max(0, int(usage.get("prompt_cache_hit_tokens") or 0))        # DeepSeek
+
+
 JSON_ONLY = "Respond with a single valid JSON object and nothing else."
 
 

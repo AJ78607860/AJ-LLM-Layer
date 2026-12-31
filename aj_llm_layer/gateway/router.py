@@ -77,6 +77,7 @@ class Run:
     waited: float = 0.0                 # seconds spent waiting for providers; the rest of a call is the Layer's own
     tools: tuple = ()                   # (name, definition) of each tool the app sent
     live: str = ""                      # its id on the Live page (live.py)
+    asking: tuple[str, str] = ("", "")  # the company and model answering now, for a call that ends without an outcome
 
 
 class Gateway:
@@ -295,6 +296,7 @@ class Gateway:
                 break
             provider = self._providers[name]
             self.live.trying(run.live, name, self.label(name, model), attempts)
+            run.asking = (name, model)
             for attempt_no in (1, 2, 3):
                 t0 = self._clock()
                 try:
@@ -448,6 +450,7 @@ class Gateway:
                 attempts.append(Attempt(provider=name, model=model, outcome="skipped:no_streaming"))
                 continue
             self.live.trying(run.live, name, self.label(name, model), attempts)
+            run.asking = (name, model)
             for attempt_no in (1, 2, 3):
                 t0 = self._clock()
                 sent = False                  # has the caller seen any of this answer yet?
@@ -592,7 +595,7 @@ class Gateway:
             return round((usage.input_tokens * price[0] + usage.output_tokens * price[1]) / 1_000_000, 8)
         entry = self.catalog.get(model)
         if entry and provider in (None, entry.provider):
-            return entry.cost(usage.input_tokens, usage.output_tokens)
+            return entry.cost(usage.input_tokens, usage.output_tokens, usage.cached_tokens)
         return self.market.cost(provider, model, usage.input_tokens, usage.output_tokens) if provider else None
 
     def use_catalog(self, catalog: Catalog) -> None:
@@ -640,7 +643,9 @@ class Gateway:
         own = None if run.started is None else max(0.0, (run.clock() - run.started - run.waited) * 1000)
         try:
             tried = [a for a in attempts if not a.outcome.startswith("skipped:")]
-            if error and tried:
+            if error in ("stopped", "internal") and run.asking[1]:
+                provider, model = run.asking
+            elif error and tried:
                 provider, model = tried[-1].provider, tried[-1].model
             model = self.label(provider, model) if model else model
             self.live.end(run.live, provider=provider, model=model, error=error, fallback=fallback, latency_ms=latency_ms)

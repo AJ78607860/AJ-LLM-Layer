@@ -112,7 +112,7 @@ def test_streamed_calls_are_counted_and_so_is_hanging_up():
     next(events)
     events.close()
     row = today(gw)["calibre", "openai", "gpt-test"]
-    assert row["calls"] == 1 and row["in"] > 10 and row["out"] == 5 + 1   # the cut one is estimated
+    assert row["calls"] == 2 and row["stopped"] == 1 and row["in"] > 10 and row["out"] == 5 + 1   # the cut one is estimated
     stopped = [c for c in gw.usage.calls() if c["error"] == "stopped"]
     assert len(stopped) == 1 and sum(r.get("failed", 0) for r in today(gw).values()) == 0
 

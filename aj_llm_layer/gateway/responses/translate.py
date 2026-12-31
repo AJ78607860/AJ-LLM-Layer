@@ -24,7 +24,7 @@ import json
 import re
 import secrets
 
-from ..providers.base import JSON_ONLY
+from ..providers.base import JSON_ONLY, cached_tokens
 from .items import Call, Conversation, Image, Msg, Result, Text, to_responses_items
 
 WEB_SEARCH_TYPES = ("web_search", "web_search_preview", "web_search_2025_08_26")
@@ -86,7 +86,8 @@ def openai_output(payload: dict) -> tuple[list[dict], dict, str]:
     items = [i for i in (payload.get("output") or []) if isinstance(i, dict) and i.get("type") != "reasoning"]
     usage = payload.get("usage") or {}
     return items, {"input_tokens": int(usage.get("input_tokens") or 0),
-                   "output_tokens": int(usage.get("output_tokens") or 0)}, str(payload.get("status") or "completed")
+                   "output_tokens": int(usage.get("output_tokens") or 0),
+                   "cached_tokens": cached_tokens(usage)}, str(payload.get("status") or "completed")
 
 
 # ------------------------------------------------------------- Anthropic ----

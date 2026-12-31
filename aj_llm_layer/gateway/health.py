@@ -282,7 +282,11 @@ class RedisStore:
         return known[0]
 
     def _reload(self, key, op, fallback):
-        value = self._safe(op, fallback)
+        def last_known():
+            with self._memo_lock:       # this process's own counts alone would forget the history and the month's spend
+                known = self._memo.get(key)
+            return known[0] if known else fallback()
+        value = self._safe(op, last_known)
         with self._memo_lock:
             self._memo[key] = (value, time.monotonic())
         return value

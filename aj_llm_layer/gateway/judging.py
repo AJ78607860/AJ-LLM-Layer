@@ -40,6 +40,7 @@ class Task:
     def passes_checks(self, text: str) -> bool:
         text = (text or "").strip()
         plain = "".join(str(int(c)) if c.isdecimal() else c for c in text).lower()     # 42 in any script's digits
+        plain += " " + " ".join(n for w, n in _NUMBER_WORDS.items() if re.search(rf"\b{w}\b", plain))     # "six days" is 6 days
         return bool(text) and all(f.lower() in plain for f in self.facts) \
             and (self.most_words is None or len(text.split()) <= self.most_words)
 
@@ -72,6 +73,8 @@ _WHO = ("a curious seven-year-old", "a new colleague", "someone who left school 
         "a grandparent", "a busy manager", "a traveller", "a cook")
 _TWIST = ("end with one simple thing they could try or notice for themselves", "use one everyday comparison",
           "clear up one common misunderstanding about it", "say briefly why it matters in daily life")
+_NUMBER_WORDS = dict(zip(("zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen").split(),
+                         map(str, range(16))))
 _LANGUAGES = ("French", "Spanish", "German", "Italian", "Portuguese", "Arabic", "Hindi", "Dutch", "Turkish", "Polish")
 
 

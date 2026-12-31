@@ -212,15 +212,17 @@ def refresh(gateway, client: httpx.Client) -> None:
                            (cfg.base_url or "").rstrip("/"), key)
             return {f: {**found[f], "at": int(now.timestamp()), "error": ""} for f in s.gives}
         except Exception as exc:  # noqa: BLE001 - one company's odd answer must not hide the others
-            log.warning("balance_not_read company=%s figures=%s error=%s", _row(s), ",".join(s.gives),
-                        exc if type(exc) is ValueError and str(exc).startswith("status ") else type(exc).__name__)
-            return {f: {"error": "refused" if isinstance(exc, Refused) else "failed"} for f in s.gives}
+            error = "refused" if isinstance(exc, Refused) else "failed"
+            if any(kept.get(f"{_row(s)}:{f}", {}).get("error") != error for f in s.gives):      # once, not every few minutes
+                log.warning("balance_not_read company=%s figures=%s error=%s", _row(s), ",".join(s.gives),
+                            exc if type(exc) is ValueError and str(exc).startswith("status ") else type(exc).__name__)
+            return {f: {"error": error} for f in s.gives}
 
+    kept = _kept(gateway)
     due = [s for s in SOURCES if s.company in configs and (not s.needs or _extra(s.needs))
            and (not s.second or configs[s.company].spare_key)]
     if not due:
         return
-    kept = _kept(gateway)
     with ThreadPoolExecutor(max_workers=len(due)) as pool:
         results = list(pool.map(read, due))
     gateway.usage.store.apply([], [

@@ -18,7 +18,7 @@ import time
 from ..errors import FALLBACK_KINDS, MODEL_FAULTS, RETRY_KINDS, ErrorKind, ProviderError
 from ..types import Attempt, CompletionRequest, Message, Usage
 from .items import Conversation, UnsupportedInput, parse_input
-from ..router import _FALLBACK_SKIPS, Run
+from ..router import _FALLBACK_SKIPS, Run, _json_in
 from ..selector import BACKUP
 from ..usage import Billed
 from .store import ResponseStore
@@ -81,6 +81,14 @@ def _checked(body: dict) -> list:
     if not isinstance(body.get("instructions") or "", str):
         raise _bad("instructions must be a string", "instructions")
     return tools
+
+
+def _unfence(output: list[dict]) -> None:
+    """The app asked for JSON: take off the code fence some models put round it, as /v1/complete does."""
+    texts = [c for i in output if i.get("type") == "message" for c in i.get("content") or []
+             if isinstance(c, dict) and c.get("type") == "output_text"]
+    if len(texts) == 1 and (found := _json_in(texts[0].get("text") or "")) is not None:
+        texts[0]["text"] = found
 
 
 def _tool_name(item: dict, ending: str = "") -> str:
@@ -187,6 +195,7 @@ class ResponsesService:
             build, path, parse = _BUILD[name]
             payload = build(model, instructions, convo, body)
             self.gw.live.trying(run.live, name, self.gw.label(name, model), attempts)
+            run.asking = (name, model)
             for attempt_no in (1, 2, 3):
                 t0 = time.monotonic()
                 try:
@@ -219,6 +228,8 @@ class ResponsesService:
                 run.waited += time.monotonic() - t0
                 ms = int((time.monotonic() - t0) * 1000)
                 attempts.append(Attempt(provider=name, model=model, outcome="ok", latency_ms=ms))
+                if wants_json(body.get("text")):
+                    _unfence(output)
                 cost = self.gw._cost(model, Usage(**usage))
                 run.billed.append(Billed(name, model, usage["input_tokens"], usage["output_tokens"], cost))
                 self.gw.health.record_success(name, cost)
@@ -249,7 +260,7 @@ class ResponsesService:
                     "model": model, "output": output, "output_text": text,
                     "usage": {"input_tokens": usage["input_tokens"], "output_tokens": usage["output_tokens"],
                               "total_tokens": usage["input_tokens"] + usage["output_tokens"],
-                              "input_tokens_details": {"cached_tokens": 0},
+                              "input_tokens_details": {"cached_tokens": usage.get("cached_tokens", 0)},
                               "output_tokens_details": {"reasoning_tokens": 0}},
                     "instructions": instructions, "tools": tools, "tool_choice": body.get("tool_choice", "auto"),
                     "parallel_tool_calls": bool(body.get("parallel_tool_calls", True)),

@@ -6,7 +6,7 @@ lists, then corrects the catalogue it routes with:
 * a price nobody has checked by hand (`price_verified: false`) takes the new one;
 * a hand-checked price stays, and the difference is reported;
 * a change of more than four times either way is reported, never taken: it is more likely a mistake in the list;
-* a model its gateway no longer sells comes off the shelf.
+* a model its gateway no longer sells comes off the shelf, and goes back on if it is sold again.
 
 Only prices and names are read, nothing is sent, and a failed read changes nothing.
 """
@@ -112,12 +112,21 @@ def refresh(gateway, client: httpx.Client, today: str) -> list[dict]:
     if isinstance(source, dict) and len(source) > 1000:       # a stub or an error page must not empty the list
         try:
             gateway.market.prices = as_listings(build(source, today)["providers"])
+            gateway.market.priced_on = today
         except Exception as exc:  # noqa: BLE001 - the list changed shape: keep yesterday's
             log.warning("price_list_unreadable error=%s", type(exc).__name__)
     else:
         log.warning("price_list_unavailable")
     gateway.market.refresh()
-    catalog, changes = corrected(gateway.catalog, gateway.market)
+    off = gateway.market.off_sale
+    back = [m for i, m in off.items() if i in gateway.market.live(m.provider)]
+    before = Catalog(gateway.catalog.version, (*(m for m in gateway.catalog.models if m.id not in {b.id for b in back}), *back))
+    catalog, changes = corrected(before, gateway.market)
+    for m in back:
+        del off[m.id]
+        changes.append({"model": m.id, "provider": m.provider, "change": "back_on_sale", "used": True})
+    gone = {c["model"] for c in changes if c["change"] == "no_longer_sold"}
+    off.update({m.id: m for m in before.models if m.id in gone})
     if any(c["used"] for c in changes):
         gateway.use_catalog(catalog)
     for c in changes:
