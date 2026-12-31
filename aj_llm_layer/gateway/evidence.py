@@ -21,7 +21,7 @@ import secrets
 import time
 from decimal import Decimal
 from math import ceil
-from typing import Callable
+from typing import Callable, NamedTuple
 
 from ..routing.contracts import Evidence
 from ..routing.eligibility import quality_lower
@@ -34,6 +34,14 @@ PRACTICE_KEPT = 60   # latest self-test results kept for each model and kind of 
 OK, FAILED, TIMED_OUT = 0.0, 1.0, 2.0    # how a try ended, in the `tries:` list
 ENOUGH_TRIES = 30    # tries after which the latest alone say how reliable a model is, not its whole history
 RECENT = 200         # with more grades than this, only the latest count: a model that gets worse is noticed
+
+
+class Tokens(NamedTuple):
+    """What a model used and cost on the answered calls whose price is known."""
+    calls: int
+    input: float
+    output: float
+    cost: float
 
 
 def _p95(samples: list[float]) -> int:
@@ -56,7 +64,8 @@ class EvidenceLedger:
 
     # -- automatic measurement -------------------------------------------------
     def record_attempt(self, family: str, model: str, *, ok: bool, timeout: bool,
-                       latency_ms: int, cost_usd: float | None) -> None:
+                       latency_ms: int, cost_usd: float | None, usage=None) -> None:
+        """`usage` is the answer's token counts (types.Usage). With them, value.py can forecast the next call's cost."""
         key = self._key(family, model)
         self.store.hincr(key, "calls", 1)
         self.store.push_capped(f"tries:{family}:{model}", OK if ok else TIMED_OUT if timeout else FAILED, RECENT)
@@ -66,6 +75,10 @@ class EvidenceLedger:
             self.store.push_capped(f"lat:{family}:{model}", float(latency_ms), LATENCY_WINDOW)
         if cost_usd:
             self.store.hincr(key, "cost", cost_usd)
+        if ok and usage is not None and cost_usd is not None:
+            for field, amount in (("priced", 1), ("priced_cost", cost_usd), ("tokens_in", usage.input_tokens),
+                                  ("tokens_out", usage.output_tokens)):
+                self.store.hincr(key, field, amount)
 
     def new_call(self, *, family: str, model: str, provider: str, app: str) -> str:
         call_id = "call_" + secrets.token_hex(12)
@@ -111,6 +124,13 @@ class EvidenceLedger:
         self.store.put(f"lastgrade:{family}:{model}", str(int(self._clock())), 180 * 86400)
 
     # -- read side -------------------------------------------------------------
+    def tokens(self, family: str, model: str) -> Tokens:
+        h = self.store.hgetall(self._key(family, model))
+        return Tokens(int(h.get("priced", 0)), h.get("tokens_in", 0.0), h.get("tokens_out", 0.0), h.get("priced_cost", 0.0))
+
+    def latencies(self, family: str, model: str, *, practice: bool) -> list[float]:
+        return self.store.get_list(f"{'practice_lat' if practice else 'lat'}:{family}:{model}")
+
     def _results(self, family: str, model: str, h: dict) -> tuple[int, int, int]:
         """(graded, correct, how many of those were self-tests)"""
         graded, correct = int(h.get("graded", 0)), int(h.get("correct", 0))

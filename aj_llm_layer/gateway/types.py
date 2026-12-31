@@ -103,7 +103,7 @@ class CompletionRequest(_Strict):
     # Kind of work, from the routing taxonomy (aj_llm_layer.routing.tasks.FAMILIES), or
     # "auto" to let the Layer read the question. Evidence of which model is best is kept per family.
     task_family: str = "auto"
-    strategy: Literal["cost_efficient", "quality_first", "balanced", "latency_sensitive"] | None = None
+    strategy: Literal["best_value", "cost_efficient", "quality_first", "balanced", "latency_sensitive"] | None = None
     tier: Tier = "auto"  # "auto": the Layer reads the question and decides (understand.py)
     data_class: DataClass = "personal"  # fail safe: assume personal unless the app says otherwise
     max_tokens: int = Field(default=1024, ge=1, le=64_000)

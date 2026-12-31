@@ -310,7 +310,7 @@ class UsageLedger:
 
     def brain_day(self) -> dict[str, float]:
         row = self.store.read_many([f"use:brain:{day_of(self._clock())}"])[0]
-        return {k: float(row.get(k, 0)) for k in ("cost", "checks", "practice")}
+        return {k: float(row.get(k, 0)) for k in ("cost", "checks", "practice", "judging")}
 
     def checked(self, provider: str, model: str, error: str, ms: int | None) -> None:
         self.store.apply([], [Put("use:checks", provider, json.dumps(

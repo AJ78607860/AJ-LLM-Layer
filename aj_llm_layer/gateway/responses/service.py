@@ -222,7 +222,7 @@ class ResponsesService:
                 self.gw.health.record_success(name, cost)
                 self.gw.health.note(name, model, None)
                 self.gw.ledger.record_attempt(request.task_family, model, ok=True, timeout=False,
-                                              latency_ms=ms, cost_usd=cost)
+                                              latency_ms=ms, cost_usd=cost, usage=Usage(**usage))
                 call_id = self.gw.ledger.new_call(family=request.task_family, model=model, provider=name, app=app)
                 response_id = new_id("resp")
                 self.store.put(response_id, app=app, data_class=data_class,
