@@ -19,6 +19,8 @@ reports_cost        `usage.cost` is what was charged, in USD
 """
 from __future__ import annotations
 
+import logging
+import re
 from typing import Iterator
 
 import httpx
@@ -27,6 +29,8 @@ from ..errors import ErrorKind, ProviderError
 from ..types import CompletionRequest, Message, Replay, ToolCall, Usage
 from .base import Delta, RawCompletion, StreamItem, generic_status, parse_arguments, post_json, stream_sse
 from .openai import _EFFORT, _finish, _messages
+
+log = logging.getLogger(__name__)
 
 JSON_ONLY = "Respond with a single valid JSON object and nothing else."
 _NO_CREDIT = ("insufficient_quota", "balance", "credit", "arrear", "recharge", "spending limit", "exceeded_current_quota")
@@ -74,6 +78,13 @@ def _text(content) -> str:
     return content if isinstance(content, str) else ""
 
 
+def _label(value) -> str:
+    """A company's short code, fit for the log. Anything that could be a sentence, a name or a key becomes `other`."""
+    if value in (None, ""):
+        return "-"
+    return str(value) if re.fullmatch(r"[A-Za-z_]{1,40}|\d{1,5}", str(value)) else "other"
+
+
 class CompatibleProvider:
     def __init__(self, name: str, spec: dict, api_key: str, *, base_url: str, client: httpx.Client | None = None):
         self.name = name
@@ -91,6 +102,18 @@ class CompatibleProvider:
     # -- errors --------------------------------------------------------------------
     def classify(self, status: int, payload: dict) -> ProviderError:
         """Works out what failed from the status and the company's wording, which is never passed on."""
+        exc = self._classify(status, payload)
+        if exc.kind in (ErrorKind.QUOTA, ErrorKind.AUTH, ErrorKind.TOO_COSTLY) or status == 402:
+            # The company's own labels, never its message: they tell an empty account from a limit on one call.
+            error = payload.get("error")
+            parts = error if isinstance(error, dict) else payload
+            meta = parts.get("metadata") if isinstance(parts.get("metadata"), dict) else {}
+            log.warning("provider_refused provider=%s status=%s kind=%s code=%s type=%s source=%s reason=%s", self.name,
+                        status, exc.kind.value, _label(parts.get("code")), _label(parts.get("type")),
+                        _label(meta.get("limit_source")), _label(meta.get("reason")))
+        return exc
+
+    def _classify(self, status: int, payload: dict) -> ProviderError:
         def failed(kind: ErrorKind, why: str) -> ProviderError:
             return ProviderError(kind, self.name, why, status)
         error = payload.get("error")
@@ -99,6 +122,12 @@ class CompatibleProvider:
         code = str(parts.get("code") or "")
         meta = parts.get("metadata") if isinstance(parts.get("metadata"), dict) else {}
         budget = bool(meta.get("limit_source")) or "limit exceeded" in text and "rate" not in text   # OpenRouter's key and budget limits
+        # OpenRouter answers 402 to accounts that do have credit: too much running at once, or one call that could cost
+        # more than it lets run at once. Neither means the account is empty.
+        if status == 402 and meta.get("limit_source") == "openrouter_in_flight_budget":
+            return failed(ErrorKind.RATE_LIMIT, "too much running at once")
+        if status == 402 and (meta.get("reason") == "weight_exceeds_budget" or "fewer max_tokens" in text):
+            return failed(ErrorKind.TOO_COSTLY, "call too large")
         if status == 402 or code == "1113" or (status == 403 and budget) or (status == 400 and "arrear" in text) \
                 or (status in (403, 429) and any(w in text for w in _NO_CREDIT)):
             return failed(ErrorKind.QUOTA, "out of credits")

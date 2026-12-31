@@ -233,6 +233,14 @@ def test_every_company_is_described_completely():
      ErrorKind.RATE_LIMIT),
     ("gemini", 400, [{"error": {"message": "API key not valid"}}], ErrorKind.AUTH),
     ("qwen", 400, {"error": {"message": "max_tokens is too large for your credit card question"}}, ErrorKind.BAD_REQUEST),
+    ("openrouter", 402, {"error": {"code": 402, "message": "card", "metadata": {
+        "limit_source": "openrouter_in_flight_budget", "reason": "in_flight_budget_exhausted"}}}, ErrorKind.RATE_LIMIT),
+    ("openrouter", 402, {"error": {"code": 402, "message": "card", "metadata": {
+        "limit_source": "openrouter_credits", "reason": "weight_exceeds_budget"}}}, ErrorKind.TOO_COSTLY),
+    ("openrouter", 402, {"error": {"code": 402, "message": "This request requires more credits, or fewer max_tokens"}},
+     ErrorKind.TOO_COSTLY),
+    ("openrouter", 402, {"error": {"code": 402, "metadata": {"limit_source": "openrouter_credits"}}}, ErrorKind.QUOTA),
+    ("openrouter", 402, {"error": {"code": 402, "metadata": {"limit_source": "openrouter_key_limit"}}}, ErrorKind.QUOTA),
     ("openrouter", 400, {"error": {"message": "foo/bar is not a valid model ID"}}, ErrorKind.NOT_CONFIGURED),
     ("openrouter", 404, {"error": {"message": "No endpoints found matching your data policy"}}, ErrorKind.NOT_CONFIGURED),
     ("openrouter", 403, {"error": {"message": "Input was flagged by moderation"}}, ErrorKind.REFUSED),
@@ -251,6 +259,16 @@ def test_errors_are_classified_and_the_companys_words_are_never_passed_on(name, 
             run(adapter(name, handler))
         assert exc.value.kind is kind and exc.value.provider == name
         assert "flagged" not in str(exc.value) and "card" not in str(exc.value)
+
+
+def test_the_log_says_why_a_company_refused_in_its_own_labels_only(caplog):
+    error = {"code": 402, "message": "Add credit at https://pay.test for sk-secret", "type": "sk-secret or a sentence",
+             "metadata": {"limit_source": "openrouter_credits", "reason": "weight_exceeds_budget"}}
+    with pytest.raises(ProviderError):
+        adapter("openrouter", lambda r: httpx.Response(402, json={"error": error})).complete(req(), "m")
+    line = next(m for m in caplog.messages if m.startswith("provider_refused"))
+    assert "code=402 type=other source=openrouter_credits reason=weight_exceeds_budget" in line
+    assert "secret" not in caplog.text and "pay.test" not in caplog.text
 
 
 def test_reasoning_left_in_the_text_is_hidden_and_counted():

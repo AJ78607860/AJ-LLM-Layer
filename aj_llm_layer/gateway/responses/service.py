@@ -43,6 +43,7 @@ _ERROR = {
     ErrorKind.UNAVAILABLE: (503, "server_error", "upstream_unavailable"),
     ErrorKind.AUTH: (503, "server_error", "upstream_auth"),        # the Layer's provider key, not the caller's
     ErrorKind.NOT_CONFIGURED: (503, "server_error", "no_provider_available"),
+    ErrorKind.TOO_COSTLY: (503, "server_error", "call_too_large"),
     ErrorKind.BAD_REQUEST: (400, "invalid_request_error", "upstream_rejected"),
     ErrorKind.REFUSED: (400, "invalid_request_error", "content_policy_violation"),
 }

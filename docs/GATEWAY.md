@@ -124,6 +124,13 @@ Built in: `quadrahelm`, `quadrahelm_qa` and `qa` (its code review) compare, `aj_
 
 **OpenRouter.** Every call sends `provider: {"zdr": true, "data_collection": "deny"}`, unless the app's rule and the call both allow all models and the data is non-personal. On the private pool the list leaves out models that no zero-retention host sells. Costs are what OpenRouter reports for each call.
 
+OpenRouter can answer `402` while the account has credit. The Layer tells the cases apart:
+- too much running at once: OpenRouter rests for 20 seconds, like any rate limit;
+- one call that could cost more than it allows at once: only that call moves to the next model (`too_costly`);
+- no credit, or the key's own limit used up: OpenRouter rests as out of credit.
+
+The log line `provider_refused` gives any company's own code for a refusal, never its message.
+
 **Good to know**
 - The same open model at two hosts keeps two records, named `host/model`.
 - Reasoning a host leaves in the answer as `<think>` text is removed.
