@@ -94,8 +94,10 @@ class SelectorSettings:
 
 
 def estimated_input_tokens(request: CompletionRequest) -> int:
-    chars = sum(len(m.content) for m in request.messages) + len(request.system or "")
-    return chars // 4 + 8 * len(request.messages)
+    """Everything the model has to read: messages, tool results and calls, instructions and tool definitions."""
+    chars = sum(m.chars() for m in request.messages) + len(request.system or "")
+    chars += sum(len(t.name) + len(t.description) + len(str(t.parameters)) for t in request.tools)
+    return max(chars, request.input_chars) // 4 + 8 * len(request.messages)
 
 
 def _money(rate: float) -> Decimal:

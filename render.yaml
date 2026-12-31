@@ -24,6 +24,9 @@ services:
       # Every other company loads once its key is set; names are in aj_llm_layer/gateway/providers.json.
       - key: OPENROUTER_API_KEY
         sync: false
+      # A second OpenRouter account, used when the first is out of credit or at its limit.
+      - key: OPENROUTER_API_KEY_2
+        sync: false
       # Which models each app may use: private, all or compare. Unlisted apps are on private.
       - key: AJ_LLM_APP_MODELS
         value: '{"calibre": "private", "quadrahelm": "compare", "aj_assistant": "all"}'

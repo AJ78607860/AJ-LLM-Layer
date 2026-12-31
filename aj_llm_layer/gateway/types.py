@@ -121,6 +121,9 @@ class CompletionRequest(_Strict):
     # Set by the gateway when the choice is "open", because it then settles `model_pool` to the app's "all" or "private".
     open_only: bool = False
 
+    # Set by the gateway for /v1/responses, whose conversation can be longer than what is copied here for routing.
+    input_chars: int = Field(default=0, ge=0)
+
     @property
     def wants_open(self) -> bool:
         return self.open_only or self.model_pool == "open"

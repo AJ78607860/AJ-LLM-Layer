@@ -15,7 +15,7 @@ from __future__ import annotations
 import logging
 import time
 
-from ..errors import FALLBACK_KINDS, RETRY_KINDS, ErrorKind, ProviderError
+from ..errors import FALLBACK_KINDS, MODEL_FAULTS, RETRY_KINDS, ErrorKind, ProviderError
 from ..types import Attempt, CompletionRequest, Message, Usage
 from .items import Conversation, UnsupportedInput, parse_input
 from ..router import _FALLBACK_SKIPS, Run
@@ -51,9 +51,10 @@ _ERROR = {
 
 class ResponsesError(Exception):
     def __init__(self, status: int, message: str, etype: str, code: str | None = None, param: str | None = None,
-                 attempts: tuple = ()):
+                 attempts: tuple = (), retry_after: float | None = None):
         super().__init__(message)
         self.status, self.etype, self.code, self.param, self.attempts = status, etype, code, param, attempts
+        self.retry_after = retry_after
 
     def body(self) -> dict:
         return {"error": {"message": str(self), "type": self.etype, "code": self.code, "param": self.param},
@@ -62,6 +63,23 @@ class ResponsesError(Exception):
 
 def _bad(message: str, param: str | None = None, code: str | None = None) -> ResponsesError:
     return ResponsesError(400, message, "invalid_request_error", code, param)
+
+
+def _checked(body: dict) -> list:
+    """The request's tools, after refusing what a provider's translation would trip over. A 400 that names the field
+    is something a caller can fix; a 500 isn't."""
+    tools = body.get("tools") or []
+    if not isinstance(tools, list) or not all(isinstance(t, dict) for t in tools):
+        raise _bad("tools must be a list of objects", "tools")
+    for i, tool in enumerate(tools):
+        if tool.get("type") == "function" and not (isinstance(tool.get("name"), str) and tool["name"]):
+            raise _bad("a function tool needs a name", f"tools[{i}].name")
+    most = body.get("max_output_tokens")
+    if most is not None and (isinstance(most, bool) or not isinstance(most, int) or most < 1):
+        raise _bad("max_output_tokens must be a whole number of at least 1", "max_output_tokens")
+    if not isinstance(body.get("instructions") or "", str):
+        raise _bad("instructions must be a string", "instructions")
+    return tools
 
 
 def _tool_name(item: dict, ending: str = "") -> str:
@@ -83,15 +101,17 @@ class ResponsesService:
                          model_pool: str | None = None) -> CompletionRequest:
         latest = convo.latest_user_text() or "(continue the task)"
         history = convo.text_for_routing()
-        messages = [Message(role="user", content=latest[:390_000])]
+        messages = [Message(role="user", content=latest[:190_000])]
         if history and history != latest:
             # Older turns count toward size/limits only; the question reader looks at the latest user text.
+            # The copies are cut to fit one request (MAX_CHARS); `input_chars` carries the real length.
             messages = [Message(role="user", content=history[:200_000]), Message(role="assistant", content="."),
                         messages[0]]
         hinted = self.gw.catalog.get(str(body.get("model") or ""))
         max_out = body.get("max_output_tokens")
         return CompletionRequest(
-            messages=tuple(messages), system=(body.get("instructions") or None) and str(body["instructions"])[:390_000],
+            messages=tuple(messages), input_chars=convo.chars() + len(str(body.get("instructions") or ""))
+            + len(str(body.get("tools") or "")), system=(body.get("instructions") or None) and str(body["instructions"])[:390_000],
             tier=hinted.tier if hinted else "auto", data_class=data_class, model_pool=model_pool,
             max_tokens=max(1, min(int(max_out), 64_000)) if isinstance(max_out, int) else 4096,
             json_mode=wants_json(body.get("text")))
@@ -122,13 +142,11 @@ class ResponsesService:
             raise _bad(str(exc), "input") from None
         if not convo.items:
             raise _bad("input is required", "input")
-        tools = body.get("tools") or []
-        if not isinstance(tools, list):
-            raise _bad("tools must be a list", "tools")
+        tools = _checked(body)
         instructions = body.get("instructions")
 
         request, understanding = self.gw.resolve(self._routing_request(body, convo, data_class, model_pool), app)
-        candidates, attempts, _ = self.gw._candidates(request, app)
+        candidates, attempts, _ = self.gw.ready(request, app)
         if previous is not None:   # keep a tool loop on the model that started it, when it's still usable
             sticky = [c for c in candidates if (c.provider, c.model) == (previous.provider, previous.model)]
             candidates = sticky + [c for c in candidates if c not in sticky]
@@ -150,7 +168,7 @@ class ResponsesService:
         app, request, candidates, prev_id = run.app, run.request, run.candidates, body.get("previous_response_id")
         last: ProviderError | None = None
         rejected: set[str] = set()   # providers that answered 400: try a different provider, not their other models
-        for cand in candidates:
+        for place, cand in enumerate(candidates):
             name, model = cand.provider, cand.model
             if name in rejected:
                 attempts.append(Attempt(provider=name, model=model, outcome="skipped:bad_request"))
@@ -167,7 +185,7 @@ class ResponsesService:
             build, path, parse = _BUILD[name]
             payload = build(model, instructions, convo, body)
             self.gw.live.trying(run.live, name, self.gw.label(name, model), attempts)
-            for attempt_no in (1, 2):
+            for attempt_no in (1, 2, 3):
                 t0 = time.monotonic()
                 try:
                     timeout = min(ATTEMPT_TIMEOUT, max(5.0, REQUEST_BUDGET - (time.monotonic() - started)))
@@ -178,9 +196,9 @@ class ResponsesService:
                     ms = int((time.monotonic() - t0) * 1000)
                     attempts.append(Attempt(provider=name, model=model, outcome=exc.kind.value, latency_ms=ms))
                     last = exc
-                    self.gw.health.record_failure(name, exc.kind)
+                    self.gw.health.record_failure(name, exc.kind, exc.retry_after)
                     self.gw.health.note(name, model, exc.kind)
-                    if exc.kind not in (ErrorKind.BAD_REQUEST, ErrorKind.REFUSED):
+                    if exc.kind in MODEL_FAULTS:
                         self.gw.ledger.record_attempt(request.task_family, model, ok=False,
                                                       timeout=exc.kind is ErrorKind.TIMEOUT, latency_ms=ms,
                                                       cost_usd=None)
@@ -188,6 +206,13 @@ class ResponsesService:
                         if self._retry_delay:
                             time.sleep(self._retry_delay)
                         continue
+                    if exc.kind is ErrorKind.RATE_LIMIT and attempt_no < 3:
+                        others = [c for c in candidates[place + 1:]
+                                  if c.provider not in rejected and not can_serve(c.provider, tools, convo)]
+                        wait = self.gw.wait_for(name, others, REQUEST_BUDGET - (time.monotonic() - started))
+                        if wait is not None:
+                            self.gw._pause(wait)
+                            continue
                     break
                 run.waited += time.monotonic() - t0
                 ms = int((time.monotonic() - t0) * 1000)
@@ -242,14 +267,19 @@ class ResponsesService:
                 break
         kind = last.kind if last else self._skip_kind(attempts)
         status, etype, code = _ERROR[kind]
+        if last is None and kind is ErrorKind.BAD_REQUEST:
+            code = "context_length_exceeded"
         log.warning("llm_responses app=%s family=%s tier=%s outcome=%s attempts=%s", app, request.task_family,
                     request.tier, kind.value, ",".join(f"{a.provider}/{a.model}:{a.outcome}" for a in attempts))
         self.gw.count(run, attempts, error=kind.value, latency_ms=int((time.monotonic() - started) * 1000))
         message = (f"no model could answer ({kind.value})" if last is None else f"all models failed (last: {last})")
-        raise ResponsesError(status, message, etype, code, attempts=tuple(attempts))
+        raise ResponsesError(status, message, etype, code, attempts=tuple(attempts),
+                             retry_after=self.gw.retry_after(attempts))
 
     def _skip_kind(self, attempts) -> ErrorKind:
         for a in attempts:
             if a.outcome.startswith("skipped:cooling_down") or a.outcome == "skipped:spend_limit_reached":
                 return self.gw.health.bench_reason(a.provider) or ErrorKind.QUOTA
+        if any(a.outcome == "skipped:context_limit" for a in attempts):
+            return ErrorKind.BAD_REQUEST        # too long for every model that may answer
         return ErrorKind.NOT_CONFIGURED

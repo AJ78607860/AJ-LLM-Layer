@@ -243,10 +243,10 @@ function viewModel(d, ui) {
   const fact = (l, f, about) => { const known = f.state === 'known', low = known && (f.left != null ? f.left <= f.amount * .1 : l === 'Balance left' && f.amount <= 0);
     return { l, v: known ? cash(f) : NOT[f.state], cls: known ? 'mono' : 'dim', ink: low ? 'var(--warn)' : known ? 'inherit' : 'var(--ink3)', sub: known ? [about(f), f.error && 'not refreshed since ' + when(f.at).replace('Today ', '')].filter(Boolean).join(', ') : '' }; };
   const whose = (f) => ({ key: 'this key', seen: 'all this key can see' })[f.of] || 'whole account';
-  const balances = d.providers.filter((x) => x.account).sort((x, y) => y.spend_month - x.spend_month || (x.id < y.id ? -1 : 1)).map((x) => ({ name: provider(x.id), lg: markCss(x.id), cells: [
-    fact('Balance left', x.account.balance, (f) => (f.also || []).map((b) => 'and ' + cash(b)).join(' ')),
-    fact('Limit', x.account.limit, (f) => [f.left != null && cash(f, f.left) + ' left', whose(f) + ', ' + (EVERY[f.every] || 'in total')].filter(Boolean).join(', ')),
-    fact('Spent this month', x.account.spend, whose), { l: 'Through the Layer', v: spent(x.spend_month), cls: 'mono', ink: 'inherit', sub: '' }] }));
+  const balances = d.providers.filter((x) => x.account).sort((x, y) => y.spend_month - x.spend_month || (x.id < y.id ? -1 : 1)).flatMap((x) => [[x.account, ''], ...(x.account.second ? [[x.account.second, ', second account']] : [])].map(([own, which]) => ({ name: provider(x.id) + which, lg: markCss(x.id), cells: [
+    fact('Balance left', own.balance, (f) => (f.also || []).map((b) => 'and ' + cash(b)).join(' ')),
+    fact('Limit', own.limit, (f) => [f.left != null && cash(f, f.left) + ' left', whose(f) + ', ' + (EVERY[f.every] || 'in total')].filter(Boolean).join(', ')),
+    fact('Spent this month', own.spend, whose), { l: 'Through the Layer', v: which ? 'Counted above' : spent(x.spend_month), cls: which ? 'dim' : 'mono', ink: which ? 'var(--ink3)' : 'inherit', sub: '' }] })));
   const wanting = [...new Set(d.providers.flatMap((x) => Object.values(x.account || {})).filter((f) => f.state === 'needs_key').map((f) => f.key))];
   const balanceKeys = { some: wanting.length > 0, text: `To fill in “Needs a key”, add ${wanting.join(', ')} to the gateway’s settings. They only read these figures and are never used for a call.` };
 
