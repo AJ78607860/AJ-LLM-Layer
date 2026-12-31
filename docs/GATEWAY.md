@@ -139,6 +139,8 @@ Built in: `quadrahelm`, `quadrahelm_qa` and `qa` (its code review) compare, `aj_
 
 **The list:** `GET /v1/supermarket` (or `LLMClient.supermarket(...)`) returns the models the calling app may choose, with price, context, tier and whether the key is set, and each company's rating with its source. Filters: `search`, `provider`, `pool`, `ready`, `max_input_price`, `sort` (`name` or `price`), `limit`, `offset`. For companies with a key it reads their own live list, at most every 6 hours, so a new model appears without a release. For the rest it uses `market.json`, a snapshot of LiteLLM's open price list, rebuilt with `scripts/build_market.py`.
 
+**Qwen, Kimi and GLM come through OpenRouter only.** The direct Alibaba, Moonshot and Z.ai accounts hold no credit, so the Layer doesn't call or check them, even with their keys set. `AJ_LLM_OFF_PROVIDERS=none` brings them back. Models that no zero-retention host sells carry `"private_host": false` in `catalog.json`, so a private call never picks them. On 31 December 2026 that includes the Qwen models.
+
 **OpenRouter.** Every call sends `provider: {"zdr": true, "data_collection": "deny"}`, unless the app's rule and the call both allow all models and the data is non-personal. On the private pool the list leaves out models that no zero-retention host sells. Costs are what OpenRouter reports for each call.
 
 OpenRouter can answer `402` while the account has credit. The Layer tells the cases apart:
@@ -386,6 +388,7 @@ AJ approved OpenAI, Anthropic and xAI for private source code on 27 December 202
 | `AJ_LLM_<PROVIDER>_BASE_URL` | A company's address. Needed for Azure, Amazon Bedrock, Cloudflare and Databricks, where it is your own (`base_url_example`) | from `providers.json` |
 | `AJ_LLM_APP_MODELS` | `{"calibre":"private","quadrahelm":"compare"}`: which models each app may use. Added to the built-in rules; unreadable → every app on private | built-in rules above |
 | `AJ_LLM_AUTO_PROVIDERS` | Companies the Layer may pick by itself for an app on private models | `openai,anthropic` |
+| `AJ_LLM_OFF_PROVIDERS` | Companies not called directly, even with a key set. `none` to use every company with a key | `qwen,moonshot,zai` |
 | `AJ_LLM_BACKUP_PROVIDERS` | Private companies used for a private call only when those have all failed. `none` for no backup | `openrouter` |
 | `AJ_LLM_PRIVATE_PROVIDERS` | Companies you confirm as private, such as `mistral` once its training switch is off | none |
 | `AJ_LLM_CUSTOM_PROVIDERS` | `{"name":"https://host/v1"}`: other OpenAI-compatible services | none |

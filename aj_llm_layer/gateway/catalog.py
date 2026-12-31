@@ -88,7 +88,8 @@ def _parse(data: dict, disabled: set[str]) -> Catalog:
             long_cached=float(long.get("cached", long.get("input"))) if long else None,
             long_output=float(long["output"]) if long else None,
             price_verified=bool(raw.get("price_verified", False)),
-            price_checked=str(raw.get("price_checked", "")), open=raw.get("open") is True))
+            price_checked=str(raw.get("price_checked", "")), open=raw.get("open") is True,
+            private_host=raw.get("private_host") is not False))
     if len({m.id for m in models}) != len(models):
         raise ValueError("duplicate model id in catalog")
     return Catalog(version=str(data.get("version", "unversioned")), models=tuple(models))

@@ -17,7 +17,7 @@ from aj_llm_layer.gateway.providers.compatible import Visible
 from aj_llm_layer.gateway.types import Replay, ToolCall, ToolDef, ToolResult, Usage
 
 KEYS = {"OPENAI_API_KEY": "sk-o", "ANTHROPIC_API_KEY": "sk-a", "OPENROUTER_API_KEY": "or-k", "DEEPSEEK_API_KEY": "ds-k",
-        "DASHSCOPE_API_KEY": "qw-k", "META_API_KEY": "me-k"}
+        "DASHSCOPE_API_KEY": "qw-k", "META_API_KEY": "me-k", "AJ_LLM_OFF_PROVIDERS": "none"}
 TOOL = ToolDef(name="lookup", parameters={"type": "object", "properties": {}})
 
 
@@ -80,8 +80,8 @@ def test_a_private_app_never_reaches_a_company_that_is_not_private(app, asked):
 def test_a_private_app_can_name_a_private_company_and_the_owner_can_let_the_layer_pick_it():
     gw, fakes = build()
     assert gw.complete(req(providers=("qwen",), model="qwen4-max"), app="calibre").provider == "qwen"
-    gw, fakes = build({"AJ_LLM_AUTO_PROVIDERS": "openai,anthropic,qwen,deepseek"})
-    assert gw.complete(req(), app="calibre").provider == "qwen"        # the cheapest
+    gw, fakes = build({"AJ_LLM_AUTO_PROVIDERS": "openai,anthropic,openrouter,deepseek"})
+    assert gw.complete(req(), app="calibre").provider == "openrouter"  # the cheapest
     assert fakes["deepseek"].calls == []                               # listed, but not private
 
 

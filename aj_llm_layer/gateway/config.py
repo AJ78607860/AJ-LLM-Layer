@@ -23,6 +23,8 @@ AJ_LLM_APP_MODELS                       optional JSON {"calibre": "private", "qu
 AJ_LLM_PRIVATE_PROVIDERS                providers the owner confirms as private, on top of those rated private
 AJ_LLM_AUTO_PROVIDERS                   providers the Layer may pick by itself for an app on private models,
                                         default "openai,anthropic"; others need naming in the request
+AJ_LLM_OFF_PROVIDERS                    companies not used even with a key set, default "qwen,moonshot,zai" (their models
+                                        come from OpenRouter); "none" to use every company with a key
 AJ_LLM_BACKUP_PROVIDERS                 private providers used for a private call only once those have all failed,
                                         default "openrouter"; "none" for no backup
 AJ_LLM_PERSONAL_DATA_PROVIDERS          providers approved for personal data, default "openai"
@@ -64,6 +66,10 @@ AUTO_PROVIDERS = ("openai", "anthropic")
 # Asked on a private call only when every company above has failed. It must be rated private, and the call's data must
 # be approved for it as usual. Owner's choice, 31 Dec 2026.
 BACKUP_PROVIDERS = ("openrouter",)
+# Not called directly even with a key set: these accounts hold no credit, and OpenRouter sells the same models.
+# Owner's choice, 31 Dec 2026.
+OFF_PROVIDERS = ("qwen", "moonshot", "zai")
+SWITCHED_OFF = "switched_off"
 ONLY_WHEN_NAMED = "only_when_named"
 NOT_PRIVATE = "not_private"
 NOT_OPEN = "not_open"          # the call asked for published weights, and this model has none we know of
@@ -151,8 +157,12 @@ def load_config(env: dict[str, str] | None = None) -> GatewayConfig:
     code = set(_csv(env.get("AJ_LLM_CODE_PROVIDERS"), ",".join(personal)))
     confirmed = set(_csv(env.get("AJ_LLM_PRIVATE_PROVIDERS"), ""))
     auto = set(_csv(env.get("AJ_LLM_AUTO_PROVIDERS"), ",".join(AUTO_PROVIDERS)))
+    off = set(_csv(env.get("AJ_LLM_OFF_PROVIDERS"), ",".join(OFF_PROVIDERS)))
     providers, missing = [], {}
     for name in order:
+        if name in off:
+            missing[name] = SWITCHED_OFF
+            continue
         spec, upper = specs[name], name.upper()
         names = (f"AJ_LLM_{upper}_API_KEY", *spec["keys"])
         key = next((v for k in names if (v := (env.get(k) or "").strip())), "")
