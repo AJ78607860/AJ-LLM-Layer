@@ -459,7 +459,8 @@ def test_every_view_fills_in(figures):
     shown = fill(figures)
     assert "Quadrahelm is over budget" in shown["platforms"] and "3 things need a look" in shown["platforms"]
     assert "treasury_bot" in shown["keys"] and "The key is shorter than 32 characters" in shown["keys"] and "14" in shown["keys"]
-    assert "Caliber’s extraction calls" in shown["efficiency"] and "at the same quality" in shown["efficiency"]
+    assert "Caliber’s extraction calls" in shown["efficiency"] and "isn’t proven worse" in shown["efficiency"]
+    assert "doesn’t prove they are equal" in shown["efficiency"] and "same quality" not in shown["efficiency"]
     assert "Ledgers Lab names its own model" in shown["choose"] and "Picked: passes" in shown["choose"]
     assert "Best value" in shown["brain"] and "went over its $180 budget" in shown["budgets"]
     for name in ("AJ Assistant", "Caliber", "Caliber QA", "Ledgers Lab", "Quadrahelm"):

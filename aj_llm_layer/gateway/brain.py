@@ -345,6 +345,8 @@ def messages(o: dict, today: str) -> list[tuple[str, str]]:
     say = {"storage_down": "the history store can't be reached. Calls still work, but figures may be missing.",
            "provider_quota": "{provider} is out of credit. Its models are skipped until it is topped up.",
            "provider_auth": "{provider} refused our key. Its models are skipped until the key is fixed.",
+           "daily_spend": "{app} has spent ${spend:,.2f} today, past the ${cap:,.0f} a day you asked to be told about. "
+                          "Calls are still being answered.",
            "errors": "{app} has more errors than usual today ({share:.1%} of calls)."}
     for n in o["attention"]:
         if n["kind"] in say:

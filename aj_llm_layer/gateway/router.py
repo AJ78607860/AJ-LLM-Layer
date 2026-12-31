@@ -47,7 +47,7 @@ from .selector import BACKUP, Candidate, Selector, SelectorSettings, estimated_i
 from .providers.base import Delta
 from .types import Attempt, CompletionRequest, CompletionResult, StreamEvent, ToolCall, Usage
 from .understand import resolve
-from .usage import Billed, Call, UsageLedger, call_log_seconds
+from .usage import ONLY_CHOICE, Billed, Call, UsageLedger, call_log_seconds
 
 log = logging.getLogger("aj.llm_layer.gateway")
 
@@ -58,6 +58,8 @@ _FALLBACK_SKIPS = ("skipped:cooling_down", "skipped:spend_limit_reached", "skipp
 REQUEST_BUDGET = 110.0
 LEAST_LEFT = 5.0        # with less than this left, another attempt isn't worth starting
 MOST_WAIT = 8.0         # longest a call waits for a provider that said "too many requests"
+TRIES_KEPT = 20         # tries kept with a call
+_CHOSEN = frozenset({"proven", "untested", "explore", "compare", "proven_poor"})   # reasons that say the Layer had a choice
 TOOL_CALLS_KEPT = 20_000   # tool calls whose model is remembered, so a tool conversation stays on it
 
 
@@ -310,7 +312,7 @@ class Gateway:
                     run.waited += self._clock() - t0
                     elapsed = int((self._clock() - t0) * 1000)
                     attempts.append(Attempt(provider=name, model=model, outcome=exc.kind.value,
-                                            latency_ms=elapsed))
+                                            latency_ms=elapsed, account=exc.account, refused=exc.refused))
                     last = exc
                     self.health.record_failure(name, exc.kind, exc.retry_after)
                     self.health.note(name, model, exc.kind)
@@ -330,7 +332,8 @@ class Gateway:
                     break
                 run.waited += self._clock() - t0
                 elapsed = int((self._clock() - t0) * 1000)
-                attempts.append(Attempt(provider=name, model=model, outcome="ok", latency_ms=elapsed))
+                attempts.append(Attempt(provider=name, model=model, outcome="ok", latency_ms=elapsed,
+                                        account=raw.account, refused=raw.refused))
                 cost = self._cost(model, raw.usage, name) if raw.cost_usd is None else raw.cost_usd
                 run.billed.append(Billed(name, self.label(name, model), raw.usage.input_tokens,
                                          raw.usage.output_tokens, cost))
@@ -362,8 +365,8 @@ class Gateway:
                     task_family=family, tier=request.tier, understanding=understanding)
                 if failed_check and model in tier_of:
                     # Empty or not the JSON asked for: try a stronger model, keep this as a last resort.
-                    attempts[-1] = Attempt(provider=name, model=model, outcome="failed_check",
-                                           latency_ms=elapsed)
+                    attempts[-1] = Attempt(provider=name, model=model, outcome="failed_check", latency_ms=elapsed,
+                                           account=raw.account, refused=raw.refused)
                     held = held or result.model_copy(update={"attempts": tuple(attempts)})
                     escalate_above = tier_of[model]
                     break
@@ -487,7 +490,8 @@ class Gateway:
                     if began:
                         self._bill_part(run, name, model, written)
                     elapsed = int((self._clock() - t0) * 1000)
-                    attempts.append(Attempt(provider=name, model=model, outcome=exc.kind.value, latency_ms=elapsed))
+                    attempts.append(Attempt(provider=name, model=model, outcome=exc.kind.value, latency_ms=elapsed,
+                                            account=exc.account, refused=exc.refused))
                     last = exc
                     self.health.record_failure(name, exc.kind, exc.retry_after)
                     self.health.note(name, model, exc.kind)
@@ -512,7 +516,8 @@ class Gateway:
                     break
                 run.waited += self._clock() - t0
                 elapsed = int((self._clock() - t0) * 1000)
-                attempts.append(Attempt(provider=name, model=model, outcome="ok", latency_ms=elapsed))
+                attempts.append(Attempt(provider=name, model=model, outcome="ok", latency_ms=elapsed,
+                                        account=raw.account, refused=raw.refused))
                 cost = self._cost(model, raw.usage, name) if raw.cost_usd is None else raw.cost_usd
                 run.billed.append(Billed(name, self.label(name, model), raw.usage.input_tokens,
                                          raw.usage.output_tokens, cost))
@@ -657,6 +662,8 @@ class Gateway:
             if not selection and run.candidates:
                 selection = run.candidates[0].selection
             request = run.request
+            if selection in _CHOSEN and self._only_choice(request):
+                selection = ONLY_CHOICE
             decision = {"family": request.task_family, "tier": request.tier, "asked": run.tier_asked,
                         "picked": "" if error else model,
                         "selection": selection, "candidates": [[c.model, c.selection] for c in run.candidates],
@@ -666,13 +673,31 @@ class Gateway:
                 selection=selection, first_pick=run.candidates[0].model if run.candidates else "",
                 provider=provider, model=model, ok=not error, fallback=fallback, error=error, latency_ms=latency_ms,
                 billed=tuple(run.billed), correct=False if call_id in run.failed_checks else None, call_id=call_id,
-                own_ms=None if own is None else round(own, 2), tools_sent=len(run.tools), tools_used=len(tools_used),
+                tries=self._tries(attempts), own_ms=None if own is None else round(own, 2), tools_sent=len(run.tools), tools_used=len(tools_used),
                 purpose="" if request.purpose == "general" else request.purpose),
                 decision if run.candidates and self.config.selection == "routed" else None)
             if run.tools and not error:
                 self.usage.tools(run.app, run.tools, tools_used)
         except Exception as exc:  # noqa: BLE001 - counting must never cost anyone their answer
             log.warning("usage_not_recorded error=%s", type(exc).__name__)
+
+    def _only_choice(self, request: CompletionRequest) -> bool:
+        """Whether the app named companies that together sell one model of the tier it needs."""
+        wanted = {p.lower() for p in request.providers or ()}
+        return bool(wanted) and self.config.selection == "routed" \
+            and sum(m.provider in wanted and m.tier == request.tier for m in self.catalog.models) == 1
+
+    def _tries(self, attempts) -> tuple[dict, ...]:
+        """Every model and account asked, in order, for the call log. Empty when one try, with nothing to add, was all."""
+        out = []
+        for a in attempts:
+            if a.outcome.startswith("skipped:") and not a.outcome.startswith(_FALLBACK_SKIPS):
+                continue                  # ruled out by the rules, not by trouble
+            who = {"provider": a.provider, "model": self.label(a.provider, a.model) if a.model else ""}
+            out += [{**who, "outcome": why, "account": account} for account, why in a.refused]
+            out.append({**who, "outcome": a.outcome, **({"latency_ms": a.latency_ms} if a.latency_ms else {}),
+                        **({"account": a.account} if a.account else {})})
+        return tuple(out[:TRIES_KEPT]) if len(out) > 1 or any("account" in t for t in out) else ()
 
     def _graded(self, call_id: str, call: dict, correct: bool) -> None:
         """After every grade: count it for the app, and note it if the family's standings changed."""

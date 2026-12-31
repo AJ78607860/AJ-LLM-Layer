@@ -42,6 +42,7 @@ OPENROUTER_MANAGEMENT_KEY / OPENROUTER_MANAGEMENT_KEY_2 / OPENAI_ADMIN_KEY / ANT
 AJ_LLM_APP_BUDGETS                      optional JSON {"aj_assistant": 300, "calibre": 420} USD per month
                                         for each app; only raises an alert on the dashboard, never
                                         blocks a call
+AJ_LLM_DAILY_ALERTS                     optional JSON {"caliber_qa": 20} USD a day before you are told; 0 switches one off
 AJ_LLM_STATE_REDIS_URL                  optional; shares credit/health state across replicas
 """
 from __future__ import annotations
@@ -84,7 +85,10 @@ APP_RULES = ("private", "all", "compare")
 APP_MODELS = {"quadrahelm": "compare", "quadrahelm_qa": "compare", "qa": "compare", "aj_assistant": "all"}
 # Every call from these apps counts as one kind of task, whatever label it came with (AJ, 31 Dec 2026): Caliber is an
 # accounting system. High-stakes work keeps its own label, because routing must never settle it on evidence (router.resolve).
-APP_FAMILIES = {"calibre": "accounting", "caliber": "accounting"}
+APP_FAMILIES = {"calibre": "accounting", "caliber": "accounting", "caliber_qa": "code_review"}
+
+# Dollars a day an app may spend before the owner is told. It never blocks a call. AJ_LLM_DAILY_ALERTS adds to these.
+DAILY_ALERTS = {"caliber_qa": 20.0}
 
 # Per-tier models now come from the catalogue (catalog.json); env overrides apply
 # to "ordered" mode only.
@@ -132,6 +136,7 @@ class GatewayConfig:
     spend_limits: dict[str, float] = field(default_factory=dict)
     selection: str = "routed"
     app_budgets: dict[str, float] = field(default_factory=dict)
+    daily_alerts: dict[str, float] = field(default_factory=lambda: dict(DAILY_ALERTS))
     app_models: dict[str, str] = field(default_factory=lambda: dict(APP_MODELS))
     missing: dict[str, str] = field(default_factory=dict)   # known companies not loaded, and why
     backups: tuple[str, ...] = BACKUP_PROVIDERS
@@ -198,6 +203,7 @@ def load_config(env: dict[str, str] | None = None) -> GatewayConfig:
     return GatewayConfig(providers=tuple(providers), prices=_prices(env.get("AJ_LLM_PRICES")),
                          spend_limits=_limits(env.get("AJ_LLM_SPEND_LIMITS")),
                          app_budgets=_budgets(env.get("AJ_LLM_APP_BUDGETS")),
+                         daily_alerts=_daily(env.get("AJ_LLM_DAILY_ALERTS")),
                          app_models=_app_models(env.get("AJ_LLM_APP_MODELS")), missing=missing,
                          backups=tuple(_csv(env.get("AJ_LLM_BACKUP_PROVIDERS"), ",".join(BACKUP_PROVIDERS))),
                          selection="ordered" if (env.get("AJ_LLM_SELECTION") or "").strip().lower()
@@ -251,6 +257,15 @@ def _budgets(raw: str | None) -> dict[str, float]:
         if isinstance(usd, (int, float)) and not isinstance(usd, bool) and 0 < usd < float("inf"):
             out[str(app).strip()] = float(usd)
     return out
+
+
+def _daily(raw: str | None) -> dict[str, float]:
+    """The built-in daily amounts with the owner's on top. 0 switches one off."""
+    try:
+        off = {str(app).strip() for app, usd in json.loads(raw or "{}").items() if usd == 0}
+    except (ValueError, AttributeError):
+        off = set()
+    return {app: usd for app, usd in {**DAILY_ALERTS, **_budgets(raw)}.items() if app not in off}
 
 
 def _prices(raw: str | None) -> dict[str, tuple[float, float]]:

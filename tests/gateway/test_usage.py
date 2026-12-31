@@ -185,7 +185,7 @@ def test_no_prompt_answer_or_free_text_is_ever_stored():
     kept = json.dumps([store._rows, store._values, store._hashes], default=str)
     assert "from openai" not in kept and "from anthropic" not in kept   # what the fakes answer
     assert SECRET not in kept
-    assert set(gw.usage.calls()[0]) == {"id", "app", "family", "tier", "personal", "selection", "first_pick", "provider",
+    assert set(gw.usage.calls()[0]) - {"tries"} == {"id", "app", "family", "tier", "personal", "selection", "first_pick", "provider",
                                         "model", "ok", "fallback", "error", "latency_ms", "correct", "at", "tokens_in",
                                         "tokens_out", "cost_usd", "own_ms", "tools_sent", "tools_used", "purpose"}
     assert gw.usage.calls()[0]["purpose"] == "secret_purpose"     # a label of a-z, 0-9 and _, for the owner's call log
