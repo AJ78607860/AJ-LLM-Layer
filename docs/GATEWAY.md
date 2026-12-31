@@ -149,7 +149,7 @@ OpenRouter can answer `402` while the account has credit. The Layer tells the ca
 - one call that could cost more than it allows at once: only that call moves to the next model (`too_costly`);
 - no credit, or the key's own limit used up: OpenRouter rests as out of credit.
 
-**Two accounts at one company.** Add `_2` to a key's name, such as `OPENROUTER_API_KEY_2`, for a second account. The first is used until it turns a call down for credit, a limit or its key. The same call then goes to the second at once, which stays first choice for 10 minutes (20 seconds after a rate limit). The company rests only when both refuse. This works for every company except OpenAI, Anthropic and xAI. The Budgets page shows both OpenRouter accounts. In the log, `company_answered … account=1` says which account answered a test, and `key_limit company=openrouter account=1 limit=…` shows each key's spending limit, never the key.
+**Two accounts at one company.** Add `_2` to a key's name, such as `OPENROUTER_API_KEY_2`, for a second account. The first is used until it turns a call down for credit, a limit or its key. The same call then goes to the second at once, which stays first choice for 10 minutes (20 seconds after a rate limit). The company rests only when both refuse. This works for every company except OpenAI, Anthropic and xAI. At OpenRouter the second account goes first and the first is its backup, because the first is low on credit; `AJ_LLM_SECOND_KEY_FIRST=none` puts the first back in front. The Budgets page shows both OpenRouter accounts. In the log, `company_answered … account=1` says which account answered a test, and `key_limit company=openrouter account=1 limit=…` shows each key's spending limit, never the key.
 
 The log line `provider_refused` gives any company's own code for a refusal, never its message. `company_answered` names each
 company and model that answered one of the brain's own test questions. Each model is also asked one word a week, and
@@ -417,6 +417,7 @@ AJ approved OpenAI, Anthropic and xAI for private source code on 27 December 202
 | `AJ_LLM_<PROVIDER>_BASE_URL` | A company's address. Needed for Azure, Amazon Bedrock, Cloudflare and Databricks, where it is your own (`base_url_example`) | from `providers.json` |
 | `AJ_LLM_APP_MODELS` | `{"calibre":"private","quadrahelm":"compare"}`: which models each app may use. Added to the built-in rules; unreadable → every app on private | built-in rules above |
 | `AJ_LLM_AUTO_PROVIDERS` | Companies the Layer may pick by itself for an app on private models | `openai,anthropic` |
+| `AJ_LLM_SECOND_KEY_FIRST` | Companies whose second key (`<KEY>_2`) is used first, with the first key as its backup. `none` to use the first key first | `openrouter` |
 | `AJ_LLM_OFF_PROVIDERS` | Companies not called directly, even with a key set. `none` to use every company with a key | `qwen,moonshot,zai` |
 | `AJ_LLM_BACKUP_PROVIDERS` | Private companies used for a private call only when those have all failed. `none` for no backup | `openrouter` |
 | `AJ_LLM_PRIVATE_PROVIDERS` | Companies you confirm as private, such as `mistral` once its training switch is off | none |

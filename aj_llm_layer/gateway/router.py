@@ -131,7 +131,8 @@ class Gateway:
                     self._providers[p.name] = _FACTORIES[p.name](p.api_key, **kwargs)
                 elif p.api_key and p.base_url:
                     self._providers[p.name] = CompatibleProvider(p.name, p.spec, p.api_key, base_url=p.base_url,
-                                                                 client=client, spare_key=p.spare_key)
+                                                                 client=client, spare_key=p.spare_key,
+                                                                 spare_first=p.spare_first)
         self.selector = Selector(self.catalog, self.ledger, self.health, self._configs,
                                  set(self._providers),
                                  settings or SelectorSettings.from_env(None if from_env else {}),

@@ -95,10 +95,11 @@ def _label(value) -> str:
 
 class CompatibleProvider:
     def __init__(self, name: str, spec: dict, api_key: str, *, base_url: str, client: httpx.Client | None = None,
-                 spare_key: str = "", clock=time.monotonic):
+                 spare_key: str = "", spare_first: bool = False, clock=time.monotonic):
         self.name = name
         self._spec = spec
         self._keys = [k for k in (api_key, spare_key) if k]
+        self._first = 1 if spare_first and len(self._keys) > 1 else 0
         self._rest = [0.0] * len(self._keys)        # when each account is first choice again
         self._short: set[int] = set()               # accounts whose last refusal was over credit or a limit
         self._clock = clock
@@ -112,9 +113,9 @@ class CompatibleProvider:
 
     # -- two accounts ----------------------------------------------------------------
     def _accounts(self) -> list[int]:
-        """The accounts in the order to try them: the first, unless it has just turned a call down."""
+        """The accounts in the order to try them: our first choice, unless it has just turned a call down."""
         now = self._clock()
-        return sorted(range(len(self._keys)), key=lambda i: (self._rest[i] > now, i))
+        return sorted(range(len(self._keys)), key=lambda i: (self._rest[i] > now, i != self._first))
 
     def _turned_down(self, account: int, exc: ProviderError) -> bool:
         """Whether the other account may take the call that this one refused. It then goes first for a while."""
