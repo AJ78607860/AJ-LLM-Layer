@@ -133,8 +133,8 @@ def test_tasks_vary_and_can_be_marked(family, tier):
     assert len({t.prompt for t in tasks}) > 150
     for t in tasks:
         assert t.needs and not t.passes_checks("") and t.passes_checks(" ".join(t.facts) or "yes")
-        assert judging.verdict(t, json.dumps({"met": [True] * len(t.needs)})) is True
-        assert judging.verdict(t, json.dumps({"met": [True] * (len(t.needs) - 1) + [False]})) is False
+        assert judging.missed(t, json.dumps({"met": [True] * len(t.needs)})) == []
+        assert judging.missed(t, json.dumps({"met": [True] * (len(t.needs) - 1) + [False]})) == [len(t.needs)]
 
 
 def test_facts_count_in_any_script_and_length_is_checked():
@@ -144,7 +144,7 @@ def test_facts_count_in_any_script_and_length_is_checked():
 
 @pytest.mark.parametrize("text", ["", "yes", "[true]", '{"met": true}', '{"met": [true, true]}', '{"met": ["true"]}'])
 def test_a_verdict_that_is_not_as_asked_is_no_verdict(text):
-    assert judging.verdict(judging.Task("", ("x",)), text) is None
+    assert judging.missed(judging.Task("", ("x",)), text) is None
 
 
 def test_a_reseller_is_not_the_maker():
@@ -249,3 +249,8 @@ def test_the_log_says_who_was_tested_and_who_marked_but_not_what_was_said(caplog
     text = caplog.text
     assert "judge_examined model=" in text and "passed=True" in text and "writing/" in text and ":right:by:" in text
     assert "good " not in text and "Order" not in text
+
+
+def test_the_log_says_which_requirements_an_answer_missed(caplog):
+    school(rounds=3, anthropic={"answers": "bad"})
+    assert "writing/claude-haiku-5-5:wrong:by:" in caplog.text and ":missed:1+2+3" in caplog.text
