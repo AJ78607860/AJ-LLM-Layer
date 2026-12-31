@@ -9,6 +9,7 @@ FAMILIES = {
     'writing': {'text'}, 'extraction': {'structured'}, 'translation': {'translation'},
     'structured_data': {'structured'}, 'planning': {'reasoning'},
     'tool_planning': {'tools'}, 'financial_analysis': {'reasoning', 'finance'},
+    'accounting': {'math', 'reasoning'},
     'travel_planning': {'planning'}, 'document_understanding': {'documents'},
     'image_understanding': {'vision'}, 'multimodal': {'multimodal'},
 }

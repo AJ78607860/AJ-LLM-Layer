@@ -48,7 +48,7 @@ If a request needs something Anthropic can't do, such as `file_search`, `compute
 
 Apps can leave `task_family` and `tier` as `"auto"`, which is the default. The Layer then reads the question itself (`understand.py`), locally and in microseconds. It costs no tokens and sends nothing anywhere, in line with the Layer's zero-router-LLM rule.
 
-- **Task family** comes from code, maths, translation, writing, extraction, JSON, research, planning, travel, finance and document cues. Ambiguous questions become `conversation`.
+- **Task family** comes from code, maths, translation, writing, extraction, JSON, research, planning, travel, finance, accounting and document cues. Ambiguous questions become `conversation`.
 - **Tier:**
   - `smart` for high-stakes questions (health and emergencies, money and debt, legal and housing rights), irreversible actions (deleting or wiping data, cancelling, moving or committing money, trading), proofs, deep or multi-step requests, large code or very long inputs. The high-stakes word list is deliberately broad: a false alarm costs pennies, a miss can cost far more;
   - `fast` only for small talk ("hi", "thanks") and short translation, extraction and writing;
@@ -187,11 +187,23 @@ One background thread (`brain.py`) wakes every 5 minutes. No call ever waits for
 
 - **One cap covers everything paid:** `AJ_LLM_BRAIN_USD_PER_DAY`, default $0.50 (about $15 a month at most). `0` switches paid work off. The cost also counts towards each company's spend limit. Self-tests leave the last tenth of it alone, so the hourly checks go on all day.
 - **Which new models join.** A model on OpenRouter joins if it has a price, can use tools, was first listed within a year, isn't already on the shelf, and has a published score (Artificial Analysis's intelligence index, from OpenRouter's list). Its output price sets the tier: up to $1.50 a million tokens is `fast` and needs a score of 20, up to $10 is `standard` and needs 30, above that is `smart` and needs 45. At most 40 can join, best scores first. Joining only lets a model be tried: it still has to prove itself. One whose hosts all keep prompts is used only for non-personal calls on all models. Apps on private models aren't moved to newcomers. `AJ_LLM_DISABLED_MODELS` keeps one out, and an owner's own `AJ_LLM_CATALOG_PATH` is left alone.
-- **What it can test:** mathematics, reasoning, reading code, extraction and structured data (`practice.py`, which also works out the answer), and conversation, writing and translation (`judging.py`, next point). All of it is made up. No platform's data is used and nothing a model writes is run. Kinds of task your platforms really send go first. Each model gets 30 questions per kind, then one every 3 days.
+- **What it can test:** mathematics, reasoning, reading code, extraction, structured data and accounting (`practice.py`, which also works out the answer), and conversation, writing and translation (`judging.py`, next point). All of it is made up. No platform's data is used and nothing a model writes is run. Kinds of task your platforms really send go first. Each model gets 30 questions per kind, then one every 3 days.
 - **Work with no single right answer.** The task comes with a list of what a good answer must do. A program checks length and facts, then a strong model from **a different company** says whether each remaining point is met. All must be. Before it may judge, a model marks eight known answers and may get one wrong at most; it is examined again after 30 days. A verdict that can't be read doesn't count. Judging is paid from the same daily cap.
 - **What it can't test:** research, planning, documents, images and tool use. Those still need grades from the platforms. High-stakes work is left out.
 - **What it can't change:** privacy rules, data approvals, spend limits and the quality bar. Each change in ranking is recorded with its evidence and shown on the dashboard. To overrule it, use `AJ_LLM_DISABLED_MODELS`.
 - **Self-tests are narrow.** A model good at made-up sums isn't proven on your work, and another model's opinion is weaker evidence than a user's. That is why real grades replace them.
+
+### The accounting specialist
+
+`accounting` is its own kind of task, so the brain keeps a separate record of which models are good at bookkeeping. It trains no model and adds no database, no tools and no extra step to a call: it is one more leaderboard, `GET /v1/models?task_family=accounting` and on the dashboard.
+
+- **What it tests:** seven jobs, drawn at random: double-entry postings, VAT owed, bank reconciliation, depreciation and disposals, prepayments and accruals, exchange gains and losses, and checking supplier invoices for duplicates, short deliveries and wrong totals. Stronger models get harder versions. A program makes up the figures and marks the answers, so no judge is paid. Every rule needed is in the question: this tests bookkeeping, not knowledge of a country's tax law.
+- **When:** from the first day, alongside the work platforms already send (`WANTED` in `brain.py`), inside the same daily cap.
+- **Which calls use it:** calls labelled `"task_family": "accounting"`, and calls left on `auto` whose latest message is about bookkeeping (`understand.py`). An app's own label always wins, so an app that labels its accounting calls something else doesn't benefit until it changes the label.
+- **What it doesn't change:** `financial_analysis` stays restricted, and Caliber stays on private models. The winner for Caliber is the best model it is allowed to use, not the best on the list.
+- **Real grades beat self-tests.** When a person corrects a posting, send `POST /v1/feedback` with `"correct": false`, and `true` when one is approved unchanged.
+
+Public accounting scores are a reference, never evidence for routing. The dashboard's News page already shows Artificial Analysis's accounting scores. For bookkeeping itself see [DualEntry](https://www.dualentry.com/benchmark) (101 cases, run by an accounting software company) and [Mercor's AccountingBench](https://www.mercor.com/apex/apex-accounting-leaderboard/) (month-end closes).
 
 ## Speed, and the tools platforms send (v0.8)
 

@@ -48,6 +48,7 @@ JUDGED_FOR = 30 * DAY            # how long a judge's exam result lasts
 AGAIN = 3 * DAY                  # then one more this often, so a model that gets worse is noticed
 PASSING = RETRY_KINDS | {ErrorKind.RATE_LIMIT}      # failures that clear by themselves, so a judge is tried again soon
 FOR_CHECKS = .1                  # share of the day's allowance self-tests leave alone, so the hourly checks never stop
+WANTED = {"accounting"}          # practised alongside what platforms already send: Caliber's work, so it is ready early
 CHECK = CompletionRequest(messages=(Message(role="user", content="Reply with one word: ready"),), tier="fast",
                           task_family="conversation", data_class="non_personal", max_tokens=64, timeout_seconds=20)
 
@@ -170,8 +171,8 @@ class Brain:
         """The model and kind of task the brain knows least about, cheapest first among equals."""
         gw, now = self.gw, self.gw.wall()
         families = (*practice.MAKERS, *judging.MAKERS)
-        used = {f for f in families
-                if any(gw.ledger.store.hgetall(f"ev:{f}:{m.id}").get("calls") for m in gw.catalog.models)}
+        used = WANTED | {f for f in families
+                         if any(gw.ledger.store.hgetall(f"ev:{f}:{m.id}").get("calls") for m in gw.catalog.models)}
         due = []
         for family in families:
             for m in gw.catalog.models:
