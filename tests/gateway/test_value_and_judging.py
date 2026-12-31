@@ -186,7 +186,7 @@ def school(rounds=300, usd=100, **kw):
 
 
 def test_the_brain_learns_who_writes_well_and_routing_follows():
-    gw, staff, _ = school(rounds=60, anthropic={"answers": "bad"})
+    gw, staff, _ = school(rounds=90, anthropic={"answers": "bad"})
     rows = {r["model"]: r for r in gw.leaderboard("writing")["families"]["writing"]}
     assert rows["claude-haiku-5-5"]["self_tests"] >= 30 and rows["claude-haiku-5-5"]["correct"] == 0
     assert rows["gpt-6.1-terra"]["self_tests"] >= 30 and rows["gpt-6.1-terra"]["accuracy"] == 1

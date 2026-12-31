@@ -19,7 +19,7 @@ class Price(Contract):
 class Evidence(Contract):
     version: str = Field(min_length=1, max_length=80)
     model_version: str = Field(min_length=1, max_length=80)
-    families: frozenset[str] = Field(max_length=16)
+    families: frozenset[str] = Field(max_length=32)
     source: Literal['independent', 'synthetic']
     samples: int = Field(ge=1, le=10_000_000)
     successes: int = Field(ge=0)

@@ -92,6 +92,18 @@ _FAMILY_RULES: dict[str, list[tuple[str, re.Pattern, float]]] = {
                        r"balance sheet", r"p&l", r"profit and loss", r"tax return", r"mortgage", r"pension",
                        r"dividend", r"roi", r"budget forecast", r"financial model"), 2.0),
     ],
+    # Bookkeeping. Just under financial_analysis's weight, so a tie stays with that restricted family.
+    "accounting": [
+        ("bookkeeping", _w(r"accounting", r"accountants?", r"book-?keep\w*", r"journal entr(?:y|ies)", r"double[- ]entry",
+                           r"debits?", r"credit notes?", r"(?:general|nominal|purchase|sales) ledger", r"trial balance",
+                           r"chart of accounts", r"nominal codes?", r"accru(?:al|als|ed expenses?)", r"prepayments?",
+                           r"depreciat\w+", r"amorti[sz]ation", r"vat", r"accounts (?:payable|receivable)",
+                           r"trade (?:payables|receivables|debtors|creditors)", r"aged (?:debtors|creditors)",
+                           r"(?:bank|account|supplier|ledger|intercompany) reconciliations?",
+                           r"reconcil(?:e|es|ed|ing) (?:\w+ ){0,4}(?:bank|accounts?|statements?|ledger|invoices?|"
+                           r"payments?|transactions?)", r"month[- ]end close", r"suspense account", r"ifrs", r"gaap",
+                           r"frs 10[125]"), 1.9),
+    ],
     "document_understanding": [
         ("document", _w(r"(?:this|the|attached) (?:document|contract|pdf|report|paper|policy|agreement)",
                         r"clause", r"terms and conditions", r"section \d"), 2.0),
@@ -184,6 +196,10 @@ def understand(messages, system: str | None = None, *, json_mode: bool = False, 
     # Travel and finance are specialisations of planning / reasoning.
     if "travel_planning" in scores and "planning" in scores:
         scores["travel_planning"] += scores.pop("planning")
+    # Bookkeeping is full of sums, tables and JSON: those are how it is done, not what is asked.
+    if "accounting" in scores:
+        for part in ("mathematics", "structured_data", "reasoning"):
+            scores.pop(part, None)
 
     ranked = sorted(scores.items(), key=lambda kv: (-kv[1], kv[0]))
     if not ranked or ranked[0][1] < 1.5 or _SIMPLE.match(text) and len(text) < 60:
@@ -203,7 +219,8 @@ def understand(messages, system: str | None = None, *, json_mode: bool = False, 
     irreversible = bool(_IRREVERSIBLE.search(weighed))
     if irreversible:
         signals.append("risk:irreversible_action")
-    risk = "high" if irreversible or _HIGH_RISK.search(weighed) or family == "financial_analysis" else "low"
+    risk = "high" if irreversible or _HIGH_RISK.search(weighed) or "financial_analysis" in (
+        family, *(scores if family == "accounting" else ())) else "low"
     if risk == "high" and family == "conversation":
         family = "reasoning"  # health / legal questions need careful reasoning, not chit-chat
         signals.append("family:high_risk_reasoning")
