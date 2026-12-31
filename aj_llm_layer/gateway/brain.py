@@ -266,7 +266,7 @@ class Brain:
 
     def _examined(self, m) -> bool:
         """Whether this judge has marked enough known answers rightly. An exam the day's budget cuts short goes on later."""
-        store, key = self.gw.ledger.store, f"judge:4:{m.id}"     # 4: the way judges are asked and marked, so a change means a new exam
+        store, key = self.gw.ledger.store, f"judge:5:{m.id}"     # 5: the way judges are asked and marked, so a change means a new exam
         marked, mistakes = map(int, (store.fetch(key) or "0:0").split(":"))
         while marked < len(judging.EXAM) and mistakes <= judging.PASS:
             t, answer, good = judging.EXAM[marked]
