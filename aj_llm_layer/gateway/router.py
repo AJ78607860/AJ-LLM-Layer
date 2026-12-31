@@ -699,10 +699,11 @@ class Gateway:
                         app, request.purpose, request.task_family, request.tier, outcome, trail)
         else:
             log.info("llm_call app=%s purpose=%s family=%s tier=%s outcome=ok provider=%s model=%s "
-                     "selection=%s latency_ms=%d in_tokens=%d out_tokens=%d fallback=%s attempts=%s",
+                     "selection=%s latency_ms=%d in_tokens=%d cached=%d stored=%d out_tokens=%d fallback=%s attempts=%s",
                      app, request.purpose, request.task_family, request.tier, result.provider,
                      result.model, result.selection, result.latency_ms, result.usage.input_tokens,
-                     result.usage.output_tokens, result.fallback_used, trail)
+                     result.usage.cached_tokens, result.usage.stored_tokens, result.usage.output_tokens,
+                     result.fallback_used, trail)
 
 
 _FENCED = re.compile(r"\s*```[a-zA-Z]*\s*(.*?)\s*```\s*", re.S)

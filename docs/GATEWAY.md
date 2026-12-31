@@ -290,7 +290,7 @@ Anthropic bills text it has just read at a tenth of the input price or less, but
 - the tools and instructions, on a call with tools, in a conversation, or when the same instructions went to the same model in the last five minutes;
 - the newest message, on a call with tools, or in a conversation whose instructions don't change.
 
-An app gets the most from it by keeping what changes (the time, the user) at the end of its instructions, below the line `--- CONTEXT FOR THIS USER AND THIS REQUEST ---`: everything above it is then cached. `input_tokens` counts all the text read, the cost follows Anthropic's real bill, and the `llm_responses` log line shows `cached` and `stored` tokens.
+An app gets the most from it by keeping what changes (the time, the user) at the end of its instructions, below the line `--- CONTEXT FOR THIS USER AND THIS REQUEST ---`: everything above it is then cached. `input_tokens` counts all the text read, the cost follows Anthropic's real bill, and the `llm_call` and `llm_responses` log lines show `cached` and `stored` tokens.
 
 ## Tools, thinking and streaming on `/v1/complete` (v0.6)
 
