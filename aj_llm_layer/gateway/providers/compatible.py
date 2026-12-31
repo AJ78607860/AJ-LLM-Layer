@@ -23,6 +23,7 @@ import logging
 import re
 import time
 from contextlib import closing
+from dataclasses import replace
 from typing import Iterator
 
 import httpx
@@ -261,7 +262,8 @@ class CompatibleProvider:
         refused = []
         for account in self._accounts():
             try:
-                return self._complete(request, model, self._keys[account])
+                raw = self._complete(request, model, self._keys[account])
+                return replace(raw, account=account + 1) if len(self._keys) > 1 else raw
             except ProviderError as exc:
                 if not self._turned_down(account, exc):
                     raise

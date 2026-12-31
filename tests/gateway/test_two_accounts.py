@@ -86,6 +86,13 @@ def test_an_answer_that_has_started_is_never_sent_twice():
     assert c.used == ["sent"]
 
 
+def test_an_answer_says_which_account_gave_it():
+    c = Company(one=LOW)
+    assert c.provider.complete(req(), "m").account == 2
+    c.now, c.says = 601, {}
+    assert c.provider.complete(req(), "m").account == 1
+
+
 def test_no_key_reaches_the_log(caplog):
     Company(one=LOW).ask()
     assert "account_resting provider=openrouter account=1 reason=too_costly seconds=600" in caplog.text
