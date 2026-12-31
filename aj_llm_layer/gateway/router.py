@@ -600,7 +600,7 @@ class Gateway:
             return round((usage.input_tokens * price[0] + usage.output_tokens * price[1]) / 1_000_000, 8)
         entry = self.catalog.get(model)
         if entry and provider in (None, entry.provider):
-            return entry.cost(usage.input_tokens, usage.output_tokens, usage.cached_tokens)
+            return entry.cost(usage.input_tokens, usage.output_tokens, usage.cached_tokens, usage.stored_tokens)
         return self.market.cost(provider, model, usage.input_tokens, usage.output_tokens) if provider else None
 
     def use_catalog(self, catalog: Catalog) -> None:

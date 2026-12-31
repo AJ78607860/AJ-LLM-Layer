@@ -24,6 +24,7 @@ import json
 import re
 import secrets
 
+from ..providers.anthropic import token_counts
 from ..providers.base import JSON_ONLY, cached_tokens
 from .items import Call, Conversation, Image, Msg, Result, Text, to_responses_items
 
@@ -201,8 +202,7 @@ def anthropic_output(payload: dict) -> tuple[list[dict], dict, str]:
     usage = payload.get("usage") or {}
     stop = payload.get("stop_reason")
     status = "incomplete" if stop == "max_tokens" else "completed"
-    return items, {"input_tokens": int(usage.get("input_tokens") or 0),
-                   "output_tokens": int(usage.get("output_tokens") or 0)}, status
+    return items, token_counts(usage), status
 
 
 def items_to_conversation(items: list[dict]) -> list:

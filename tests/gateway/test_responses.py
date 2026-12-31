@@ -112,7 +112,7 @@ def test_anthropic_reply_becomes_responses_items():
     assert items[0]["type"] == "message" and items[0]["content"][0]["text"] == "Checking"
     assert items[1]["type"] == "function_call" and items[1]["call_id"] == "toolu_9"
     assert json.loads(items[1]["arguments"]) == {"city": "York"}
-    assert usage == {"input_tokens": 7, "output_tokens": 3} and status == "completed"
+    assert (usage["input_tokens"], usage["output_tokens"]) == (7, 3) and status == "completed"
 
 
 def test_anthropic_cannot_take_openai_only_tools_or_non_https_images():

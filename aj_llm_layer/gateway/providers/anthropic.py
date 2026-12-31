@@ -8,12 +8,14 @@ thinking to carry across a tool loop. No forced tool_choice: current models reje
 """
 from __future__ import annotations
 
+import time
 from typing import Iterator
 
 import httpx
 
 from ..errors import ErrorKind, ProviderError
 from ..types import CompletionRequest, Replay, ToolCall, Usage
+from .prompt_cache import PromptCache
 from .base import Delta, RawCompletion, StreamItem, generic_status, parse_arguments, post_json, stream_sse
 
 NAME = "anthropic"
@@ -39,6 +41,8 @@ def classify(status: int, payload: dict) -> ProviderError:
         return ProviderError(ErrorKind.NOT_CONFIGURED, NAME, "model not found", status)
     if etype in ("authentication_error", "permission_error"):
         return ProviderError(ErrorKind.AUTH, NAME, "authentication failed", status)
+    if status == 400 and "signature" in message and "thinking" in message:
+        return ProviderError(ErrorKind.BAD_REQUEST, NAME, _STALE, status)
     return generic_status(NAME, status)
 
 
@@ -51,6 +55,7 @@ class AnthropicProvider:
         self._base = base_url.rstrip("/")
         self._url = self._base + "/messages"
         self._client = client or httpx.Client()
+        self._cache = PromptCache()
 
     @property
     def _headers(self) -> dict:
@@ -58,8 +63,16 @@ class AnthropicProvider:
 
     def post(self, path: str, body: dict, timeout: float) -> dict:
         """Raw authenticated POST to this provider (used by the Responses translator)."""
-        return post_json(self._client, NAME, self._base + path, headers=self._headers,
-                         body=body, timeout=timeout, classify=classify)
+        ends = time.monotonic() + timeout
+        send = lambda b: post_json(self._client, NAME, self._base + path, headers=self._headers, body=b,  # noqa: E731
+                                   timeout=max(1.0, ends - time.monotonic()), classify=classify)
+        body = self._cache.marked(body)
+        try:
+            return send(body)
+        except ProviderError as exc:
+            if not _stale_thinking(exc) or (plain := _without_thinking(body)) is None:
+                raise
+            return send(plain)
 
     def body(self, request: CompletionRequest, model: str) -> dict:
         system = request.system or ""
@@ -82,27 +95,31 @@ class AnthropicProvider:
         return body
 
     def complete(self, request: CompletionRequest, model: str) -> RawCompletion:
-        payload = post_json(self._client, NAME, self._url, headers=self._headers,
-                            body=self.body(request, model), timeout=request.timeout_seconds, classify=classify)
+        payload = self.post("/messages", self.body(request, model), request.timeout_seconds)
         blocks = payload.get("content")
         if not isinstance(blocks, list):
             raise ProviderError(ErrorKind.UNAVAILABLE, NAME, "malformed response")
-        usage = payload.get("usage") or {}
         return _result([b for b in blocks if isinstance(b, dict)], payload.get("stop_reason") or "end_turn", model,
-                       int(usage.get("input_tokens") or 0), int(usage.get("output_tokens") or 0))
+                       Usage(**token_counts(payload.get("usage") or {})))
 
     def stream(self, request: CompletionRequest, model: str) -> Iterator[StreamItem]:
-        body = {**self.body(request, model), "stream": True}
+        body = {**self._cache.marked(self.body(request, model)), "stream": True}
+        try:
+            yield from self._stream(body, request.timeout_seconds, model)
+        except ProviderError as exc:            # refused before the first word, so nothing has been sent yet
+            if not _stale_thinking(exc) or (plain := _without_thinking(body)) is None:
+                raise
+            yield from self._stream(plain, request.timeout_seconds, model)
+
+    def _stream(self, body: dict, timeout: float, model: str) -> Iterator[StreamItem]:
         blocks: dict[int, dict] = {}
         partial: dict[int, str] = {}
-        stop, tokens_in, tokens_out, done = "", 0, 0, False
+        stop, counts, done = "", {}, False
         for event, data in stream_sse(self._client, NAME, self._url, headers=self._headers, body=body,
-                                      timeout=request.timeout_seconds, classify=classify):
+                                      timeout=timeout, classify=classify):
             kind = data.get("type") or event
             if kind == "message_start":
-                usage = (data.get("message") or {}).get("usage") or {}
-                tokens_in = int(usage.get("input_tokens") or 0)
-                tokens_out = int(usage.get("output_tokens") or 0)
+                counts = token_counts((data.get("message") or {}).get("usage") or {})
             elif kind == "content_block_start":
                 i, block = int(data.get("index") or 0), dict(data.get("content_block") or {})
                 blocks[i] = block
@@ -136,7 +153,8 @@ class AnthropicProvider:
                         yield ToolCall(id=str(block.get("id") or ""), name=str(block.get("name") or ""), arguments=args)
             elif kind == "message_delta":
                 stop = (data.get("delta") or {}).get("stop_reason") or stop
-                tokens_out = int((data.get("usage") or {}).get("output_tokens") or tokens_out)
+                if written := int((data.get("usage") or {}).get("output_tokens") or 0):
+                    counts["output_tokens"] = written
             elif kind == "message_stop":
                 done = True
             elif kind == "error":
@@ -151,10 +169,39 @@ class AnthropicProvider:
             if b.pop("_incomplete", False) or (b.get("type") == "tool_use" and i in partial):
                 continue                    # a tool call cut off before its arguments closed is never run or replayed
             ordered.append(b)
-        yield _result(ordered, stop or "end_turn", model, tokens_in, tokens_out)
+        yield _result(ordered, stop or "end_turn", model, Usage(**counts))
 
 
-def _result(blocks: list[dict], stop: str, model: str, tokens_in: int, tokens_out: int) -> RawCompletion:
+def token_counts(usage: dict) -> dict:
+    """Usage fields from Anthropic's own. Its `input_tokens` leaves out text read from or written to the cache; ours is
+    everything the model read, as at every other company."""
+    read = int(usage.get("cache_read_input_tokens") or 0)
+    stored = int(usage.get("cache_creation_input_tokens") or 0)
+    return {"input_tokens": int(usage.get("input_tokens") or 0) + read + stored,
+            "output_tokens": int(usage.get("output_tokens") or 0), "cached_tokens": read, "stored_tokens": stored}
+
+
+_STALE = "thinking from another conversation"
+
+
+def _stale_thinking(exc: ProviderError) -> bool:
+    return exc.kind is ErrorKind.BAD_REQUEST and _STALE in str(exc)
+
+
+def _without_thinking(body: dict) -> dict | None:
+    """The request with earlier turns' thinking taken out, or None if it held none. The newest models refuse thinking
+    once anything before it has changed, such as the time in the instructions; the answer matters more than it does."""
+    messages, found = [], False
+    for m in body["messages"]:
+        if isinstance(m["content"], list):
+            kept = [b for b in m["content"] if b.get("type") not in ("thinking", "redacted_thinking")]
+            found = found or len(kept) < len(m["content"])
+            m = {**m, "content": kept or [{"type": "text", "text": "(thinking)"}]}
+        messages.append(m)
+    return {**body, "messages": messages} if found else None
+
+
+def _result(blocks: list[dict], stop: str, model: str, usage: Usage) -> RawCompletion:
     text = "".join(str(b.get("text") or "") for b in blocks if b.get("type") == "text")
     calls = tuple(ToolCall(id=str(b.get("id") or ""), name=str(b.get("name") or ""),
                            arguments=b.get("input") if isinstance(b.get("input"), dict) else {})
@@ -165,7 +212,7 @@ def _result(blocks: list[dict], stop: str, model: str, tokens_in: int, tokens_ou
     if any(b.get("type") != "text" for b in blocks):
         replay = Replay(provider=NAME, model=model, content=tuple(blocks))
     return RawCompletion(text=text, finish_reason=_finish(stop), tool_calls=calls, replay=replay,
-                         usage=Usage(input_tokens=tokens_in, output_tokens=tokens_out))
+                         usage=usage)
 
 
 def _blocks(m) -> list[dict]:
