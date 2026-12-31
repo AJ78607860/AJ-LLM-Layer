@@ -34,9 +34,9 @@ AJ_LLM_CODE_PROVIDERS                   providers approved for private source co
 AJ_LLM_PRICES                           optional JSON {"model-id": [usd_in_per_million, usd_out_per_million]}
 AJ_LLM_SPEND_LIMITS                     optional JSON {"openai": 20, "anthropic": 50} USD per month;
                                         provider is skipped once reached (needs AJ_LLM_PRICES)
-OPENROUTER_MANAGEMENT_KEY / OPENAI_ADMIN_KEY / ANTHROPIC_ADMIN_KEY
+OPENROUTER_MANAGEMENT_KEY / OPENROUTER_MANAGEMENT_KEY_2 / OPENAI_ADMIN_KEY / ANTHROPIC_ADMIN_KEY
                                         optional; only read the account's balance, limit and spend for the
-                                        dashboard (balances.py). Never used for a call
+                                        dashboard and alerts (balances.py). Never used for a call
 AJ_LLM_APP_BUDGETS                      optional JSON {"aj_assistant": 300, "calibre": 420} USD per month
                                         for each app; only raises an alert on the dashboard, never
                                         blocks a call

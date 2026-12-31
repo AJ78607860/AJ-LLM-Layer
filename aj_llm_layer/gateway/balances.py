@@ -6,6 +6,7 @@ things, so each figure is known, or says why it isn't: never a guess, and never 
 
 | Company    | Balance                    | Limit                      | Spend                     | Checked in its docs, 30 Dec 2026 |
 | OpenRouter | OPENROUTER_MANAGEMENT_KEY  | our key                    | our key                   | /credits, /key                   |
+| its second | OPENROUTER_MANAGEMENT_KEY_2 | our second key           | our second key            | the same                         |
 | OpenAI     | not shared                 | OPENAI_ADMIN_KEY           | OPENAI_ADMIN_KEY          | /organization/costs, spend_limit |
 | Anthropic  | not shared                 | not shared                 | ANTHROPIC_ADMIN_KEY       | /organizations/analytics/cost    |
 | DeepSeek   | our key                    | not shared                 | not shared                | /user/balance                    |
@@ -184,6 +185,7 @@ SOURCES = (
     Source("openrouter", ("limit", "spend"), _openrouter_key),
     Source("openrouter", ("limit", "spend"), _openrouter_key, second=True),
     Source("openrouter", ("balance",), _openrouter_credits, "OPENROUTER_MANAGEMENT_KEY"),
+    Source("openrouter", ("balance",), _openrouter_credits, "OPENROUTER_MANAGEMENT_KEY_2", second=True),
     Source("openai", ("spend",), _openai_costs, "OPENAI_ADMIN_KEY"),
     Source("openai", ("limit",), _openai_limit, "OPENAI_ADMIN_KEY"),
     Source("anthropic", ("spend",), _anthropic_costs, "ANTHROPIC_ADMIN_KEY",
