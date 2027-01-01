@@ -39,7 +39,10 @@ def standing(gateway, family: str) -> list[dict]:
         e = gateway.ledger.summary(family, m.id)
         graded_at = float(gateway.ledger.store.fetch(f"lastgrade:{family}:{m.id}") or 0) if e["graded"] else now
         stale = now - graded_at > s.max_evidence_age_days * 86400
-        if e["graded"] < s.min_samples:
+        if gateway.ledger.fails_checks(family, m.id, min_samples=s.min_samples, min_quality=s.min_quality,
+                                       max_age=s.max_evidence_age_days * 86400):
+            state = "poor"
+        elif e["graded"] < s.min_samples:
             state = "learning"
         elif ((family not in COMPARED and e["accuracy_lower_bound"] < s.min_quality) or (e["failure_rate"] or 0) > s.max_failure
               or (e["latency_p95_ms"] or 0) > s.max_latency_ms):

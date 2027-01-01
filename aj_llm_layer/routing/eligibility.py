@@ -9,8 +9,12 @@ def quality_lower(model: Model) -> float:
     e = model.evidence
     if e is None or e.successes > e.samples:
         return 0.0
-    # Wilson 95% lower bound, never a model's self-reported confidence.
-    n, p, z = e.samples, e.successes / e.samples, 1.96
+    return wilson_lower(e.successes, e.samples)
+
+
+def wilson_lower(successes: int, samples: int) -> float:
+    """Wilson 95% lower bound, never a model's self-reported confidence."""
+    n, p, z = samples, successes / samples, 1.96
     return (p + z*z/(2*n) - z*sqrt(p*(1-p)/n + z*z/(4*n*n))) / (1+z*z/n)
 
 

@@ -89,9 +89,10 @@ class LLMClient:
         return GatewayError(kind, attempts,
                             payload.get("message") or f"LLM Layer returned HTTP {response.status_code}")
 
-    def feedback(self, call_id: str, correct: bool) -> dict:
-        """Tell the Layer whether an answer was right; this is how it learns which model is best."""
-        response = self._client.post(f"{self._url}/v1/feedback", headers=self._headers,
+    def feedback(self, call_id: str, correct: bool, *, by: str = "person") -> dict:
+        """Tell the Layer whether an answer was right; this is how it learns which model is best.
+        `by`: "person", or "check" when your own program decided."""
+        response = self._client.post(f"{self._url}/v1/feedback", headers={**self._headers, "X-AJ-Graded-By": by},
                                      json={"call_id": call_id, "correct": correct},
                                      timeout=self._timeout)
         response.raise_for_status()

@@ -304,6 +304,9 @@ class Selector:
             demoted = [m.id for m in engine_models if m.id not in proven and (e := m.evidence)
                        and e.samples >= s.min_samples and now - e.observed_at <= policy.max_evidence_age
                        and (quality_lower(m) < s.min_quality or e.failure_rate + e.timeout_rate > s.max_failure)]
+            failed = [m.id for m in models if self.ledger.fails_checks(
+                request.task_family, m.id, min_samples=s.min_samples, min_quality=s.min_quality, max_age=policy.max_evidence_age)]
+            proven, demoted = [i for i in proven if i not in failed], demoted + [i for i in failed if i not in demoted]
         info = {"status": decision.status, "strategy": strategy,
                 "excluded": {k: list(v) for k, v in decision.excluded.items()}}
         return proven, demoted, info

@@ -355,10 +355,13 @@ def _response_events(first: dict, events: Iterator[dict], app: str) -> Iterator[
 
 
 @router.post("/v1/feedback")
-def feedback(body: Feedback, app: str = Depends(caller)):
-    """Grade an earlier answer (right / wrong). This is what teaches the Layer which model is best."""
+def feedback(body: Feedback, app: str = Depends(caller), x_aj_graded_by: str | None = Header(default=None)):
+    """Grade an earlier answer (right / wrong). This is what teaches the Layer which model is best.
+    `X-AJ-Graded-By: check` says a program decided, not a person. It is a header so that an app can send it to a Layer
+    that doesn't know it yet. Missing means a person; a word we don't know is taken as the weaker of the two."""
+    by = "person" if (x_aj_graded_by or "person").strip().lower() == "person" else "check"
     try:
-        return get_gateway().feedback(body.call_id, body.correct, app=app)
+        return get_gateway().feedback(body.call_id, body.correct, app=app, by=by)
     except KeyError:
         raise HTTPException(status_code=404, detail="unknown or expired call") from None
     except PermissionError:

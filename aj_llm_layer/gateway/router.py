@@ -611,10 +611,11 @@ class Gateway:
         self._finish(run, tuple(attempts), kind.value, None, started)
         yield StreamEvent(type="error", error=kind.value, attempts=tuple(attempts), text=message)
 
-    def feedback(self, call_id: str, correct: bool, *, app: str) -> dict:
-        call = self.ledger.grade_call(call_id, correct, app=app)
-        log.info("llm_feedback app=%s family=%s model=%s correct=%s",
-                 app, call["family"], call["model"], correct)
+    def feedback(self, call_id: str, correct: bool, *, app: str, by: str = "person") -> dict:
+        """`by`: who decided, "person" or "check" (a program). Only a person's verdict can win a model high-stakes work."""
+        call = self.ledger.grade_call(call_id, correct, app=app, by=by)
+        log.info("llm_feedback app=%s family=%s model=%s correct=%s by=%s",
+                 app, call["family"], call["model"], correct, by)
         return {"call_id": call_id, "model": call["model"], "task_family": call["family"],
                 "recorded": True}
 

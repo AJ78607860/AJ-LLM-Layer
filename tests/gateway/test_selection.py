@@ -207,6 +207,78 @@ def test_a_model_that_is_bad_at_finance_is_held_back_at_the_usual_bar():
     assert found["claude-haiku-5-5"] == "proven_poor" and found["gpt-6.1-terra"] == "untested"
 
 
+FINANCE, HAIKU = "financial_analysis", "claude-haiku-5-5"
+
+
+def verdicts(gw, n, correct, by, family=FINANCE):
+    for _ in range(n):
+        cid = gw.ledger.new_call(family=family, model=HAIKU, provider="anthropic", app="calibre")
+        gw.feedback(cid, correct, app="calibre", by=by)
+
+
+@pytest.mark.parametrize("by", ["check", "Check", "robot"])
+def test_a_programs_verdict_never_wins_high_stakes_work(by):
+    gw, _, _ = build()
+    verdicts(gw, 500, True, by)
+    row = gw.ledger.summary(FINANCE, HAIKU)
+    assert "proven" not in finance(gw).values()
+    assert row["graded"] == row["self_tests"] == 0 and row["checks"] == row["checks_right"] == 200
+    verdicts(gw, 1, True, by, family="accounting")                                                # other work: an ordinary grade
+    assert gw.ledger.summary("accounting", HAIKU)["graded"] == 1
+
+
+@pytest.mark.parametrize("people", [0, 29, 30, 500])
+def test_a_programs_verdicts_hold_a_model_back_however_good_its_marks_from_people(people):
+    from aj_llm_layer.gateway.insight import standing
+    gw, _, _ = build()
+    verdicts(gw, people, True, "person")
+    verdicts(gw, 29, False, "check")
+    assert finance(gw)[HAIKU] == ("proven" if people == 500 else "untested")                      # too few to say
+    verdicts(gw, 1, False, "check")
+    assert finance(gw)[HAIKU] == "proven_poor"
+    assert next(r for r in standing(gw, FINANCE) if r["model"] == HAIKU)["state"] == "poor"
+    verdicts(gw, 200, True, "check")                                                              # better since: people decide again
+    assert finance(gw)[HAIKU] == ("proven" if people == 500 else "untested")
+
+
+@pytest.mark.parametrize("checks", [30, 60, 200])
+def test_a_perfect_record_of_checks_never_holds_a_model_back_under_a_strict_bar(checks):
+    gw, _, _ = build(min_quality=0.95)
+    verdicts(gw, 500, True, "person")
+    verdicts(gw, checks, True, "check")
+    assert finance(gw)[HAIKU] == "proven"
+
+
+def test_blank_answers_still_cost_a_proven_model_its_place():
+    gw, _, _ = build()
+    verdicts(gw, 500, True, "person")
+    for _ in range(30):
+        cid = gw.ledger.new_call(family=FINANCE, model=HAIKU, provider="anthropic", app="calibre")
+        gw.ledger.grade_call(cid, False, app="calibre", new=True)                                 # what the router does
+    assert finance(gw)[HAIKU] == "untested"
+
+
+def test_a_programs_verdict_does_not_make_old_marks_from_people_fresh():
+    gw, _, clock = build()
+    verdicts(gw, 500, True, "person")
+    clock.now += 61 * 86400
+    assert finance(gw)[HAIKU] == "untested"
+    verdicts(gw, 1, True, "check")
+    assert finance(gw)[HAIKU] == "untested"
+
+
+def test_a_late_grade_does_not_keep_that_days_calls_longer():
+    from types import SimpleNamespace
+    from aj_llm_layer.gateway.usage import day_of
+    gw, _, clock = build()
+    made, day = clock.now, 86400
+    kept = {}
+    gw.usage.store = SimpleNamespace(read_many=lambda keys: [{"c1": "{}"}], apply=lambda adds, sets: kept.update({s[0]: s[3] for s in sets}))
+    clock.now = made + 29 * day
+    gw.usage.graded("c1", {"app": "calibre", "provider": "anthropic", "model": HAIKU, "family": "accounting", "at": made}, True)
+    assert day <= kept[f"use:calls:{day_of(made)}"] <= 2 * day              # 30 days from the day of the call, not from the grade
+
+
 def test_unknown_task_family_rejected():
     with pytest.raises(ValueError):
         req(task_family="astrology")
@@ -261,6 +333,22 @@ def test_feedback_teaches_the_leaderboard(client):
     board = c.get("/v1/models?task_family=writing", headers=H(KEY_A)).json()
     top = board["families"]["writing"][0]
     assert top["model"] == out["model"] and top["graded"] == 1 and top["correct"] == 1
+
+
+@pytest.mark.parametrize("header, by", [(None, "person"), ("person", "person"), ("check", "check"), ("robot", "check")])
+def test_feedback_says_who_decided(client, caplog, header, by):
+    c, _ = client
+    out = c.post("/v1/complete", json={"messages": [{"role": "user", "content": "hi"}],
+                                       "data_class": "non_personal"}, headers=H(KEY_A)).json()
+    with caplog.at_level("INFO"):
+        r = c.post("/v1/feedback", json={"call_id": out["call_id"], "correct": True},
+                   headers={**H(KEY_A), **({"X-AJ-Graded-By": header} if header else {})})
+    assert r.status_code == 200 and f"correct=True by={by}" in caplog.text
+
+
+def test_an_answer_can_still_be_graded_after_month_end(client):
+    from aj_llm_layer.gateway.evidence import CALL_TTL
+    assert CALL_TTL >= 31 * 86400
 
 
 def test_feedback_only_from_the_app_that_made_the_call(client):

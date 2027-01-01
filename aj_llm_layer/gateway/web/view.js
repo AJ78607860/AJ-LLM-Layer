@@ -48,7 +48,7 @@ const unbroken = (id) => id.replace(/-/g, '\u2060-\u2060');
 const ENDED = { timeout: 'timed out', rate_limit: 'rate limited', unavailable: 'provider outage', quota: 'out of credit', auth: 'provider refused our key', refused: 'refused', bad_request: 'request not accepted', not_configured: 'no model available', too_costly: 'too large a call for the account', app_limit: 'over its weekly limit', internal: 'gateway fault' };
 /* the likely range of a quality score, and how many of its grades are real answers */
 const range = (r) => r.accuracy_lower_bound == null ? '–' : r.accuracy_upper_bound == null ? pc(r.accuracy_lower_bound) : `${Math.round(r.accuracy_lower_bound * 100)}–${pc(r.accuracy_upper_bound)}`;
-const marks = (r) => r.self_tests ? `${num(r.graded - r.self_tests)} real, ${num(r.self_tests)} own tests` : r.graded ? num(r.graded) + ' real' : '0';
+const marks = (r) => (r.self_tests ? `${num(r.graded - r.self_tests)} real, ${num(r.self_tests)} own tests` : r.graded ? num(r.graded) + ' real' : '0') + (r.checks ? `, ${num(r.checks)} checked by apps (${num(r.checks_right)} right)` : '');
 /* what was tried before a call ended. Accounts are numbers: a key is never here */
 const TRY = { ...ENDED, failed_check: 'answer failed a check', 'skipped:cooling_down': 'resting', 'skipped:spend_limit_reached': 'over its limit' };
 const tryText = (t, same) => `${provider(t.provider)}${t.account ? ' account ' + t.account : ''}, ${t.model && t.model !== same ? t.model + ', ' : ''}${TRY[t.outcome.split(':').slice(0, 2).join(':')] || plain(t.outcome.replace(/^skipped:/, '')).toLowerCase()}`;
