@@ -168,7 +168,8 @@ async def _read_body(request: Request, most: int | None = None) -> bytes:
 
 _STATUS = {ErrorKind.BAD_REQUEST: 400, ErrorKind.REFUSED: 422, ErrorKind.NOT_CONFIGURED: 503,
            ErrorKind.QUOTA: 503, ErrorKind.AUTH: 503, ErrorKind.RATE_LIMIT: 429,
-           ErrorKind.TIMEOUT: 504, ErrorKind.UNAVAILABLE: 502, ErrorKind.TOO_COSTLY: 503}
+           ErrorKind.TIMEOUT: 504, ErrorKind.UNAVAILABLE: 502, ErrorKind.TOO_COSTLY: 503,
+           ErrorKind.APP_LIMIT: 402}
 
 
 def _note_origin(request: Request) -> None:
@@ -376,6 +377,13 @@ def supermarket(app: str = Depends(caller), search: str = Query(default="", max_
     gateway = get_gateway()
     return gateway.market.search(gateway.config.pool(app, pool), search=search, provider=provider.lower(), ready=ready,
                                  max_input_price=max_input_price, sort=sort, limit=limit, offset=offset)
+
+
+@router.get("/v1/limit")
+def my_limit(app: str = Depends(caller)):
+    """The calling app's weekly limit and what is left of it. `weekly_limit_usd` is null when it has none, so an app
+    that must not spend without one can check first."""
+    return get_gateway().app_limits.status(app)
 
 
 @router.get("/v1/tools/review")
