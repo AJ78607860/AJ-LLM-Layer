@@ -39,7 +39,7 @@ Leave out everything that starts with `AJ_LLM_LAYER_`: it belongs to the staging
 
 1. **Owner:** approve the paid plan and the store.
 2. **Owner:** put in the settings above. Secrets go straight into the host's page, never into a chat or a file.
-3. Deploy the version staging is running. The log must say `history_moved keys=N`. `history_not_moved` means the name or an address is wrong: correct it and deploy again. Then set `AJ_LLM_STATE_REDIS_URL` to production's own store too, and remove the two copying settings, so production no longer holds staging's address.
+3. Deploy the version staging is running. The log must say `history_moved keys=N`. `history_not_moved` means the name or staging's store is wrong, and `history_move_unknown` that production's own store can't be reached: in both cases nothing was copied, so correct it and deploy again. Then set `AJ_LLM_STATE_REDIS_URL` to production's own store too, and remove the two copying settings, so production no longer holds staging's address.
 4. Check `/readyz`: it must say `ready`, with every part `ok`. The first alert, "alerts are on", must reach Slack.
 5. Set `AJ_LLM_WATCH_URLS` on staging to production's address.
 6. Send test calls with Caliber's new key: one ordinary, one streamed, one with the weekly limit at 0 to see it refuse. Put the limit back.

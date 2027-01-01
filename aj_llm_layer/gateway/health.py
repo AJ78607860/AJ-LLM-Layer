@@ -633,7 +633,8 @@ class ProviderHealth:
             if before is not None:
                 self.store.clear_bench(name)
         elif failure in STRUGGLING:
-            self._failing[provider] = self._failing.get(provider, 0) + 1
+            if failure is not ErrorKind.NOT_CONFIGURED:      # one model that is gone says nothing about the company
+                self._failing[provider] = self._failing.get(provider, 0) + 1
             now, strikes = self._clock(), (before.strikes if before else 0) + 1
             over = strikes - FAILURES_IN_A_ROW
             seconds = QUOTA_BACKOFF[min(over, len(QUOTA_BACKOFF) - 1)] if over >= 0 else 0
@@ -657,9 +658,9 @@ class ProviderHealth:
 
 
 MOVED = "aj-llm:gateway-moved"       # set in the new Redis once everything has been copied
-# What another environment may start from: which models are good at what, and their prices. Nothing else is its own:
-# not spend or limits, a company's refused key or empty balance, the call record, or which alerts were sent.
-LEARNING = ("index", "ev:", "tries:", "lat:", "recent:", "lastgrade:", "practice", "judge:", "price:", "use:standing", "use:learned")
+# What another environment may start from: which models are good at what. Everything else stays
+# behind: spend or limits, a company's refused key or empty balance, the call record, or which alerts were sent.
+LEARNING = ("index", "ev:", "tries:", "lat:", "recent:", "lastgrade:", "practice", "judge:", "use:standing", "use:learned")
 
 
 def moved(old, new, rename: tuple[str, str] | None = None) -> bool:

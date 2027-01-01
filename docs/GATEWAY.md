@@ -489,7 +489,7 @@ AJ approved OpenAI, Anthropic and xAI for private source code on 27 December 202
 | `AJ_LLM_LOW_CREDIT_USD` | Dollars left at a company that count as low | `10` |
 | `AJ_LLM_STATE_REDIS_URL` | Share credit, health, evidence and usage history across replicas and restarts | in-memory |
 | `AJ_LLM_STATE_REDIS_MOVE_TO` | Another Redis to copy that history to, once, and then use | none |
-| `AJ_LLM_STATE_FROM_ENVIRONMENT` | With the setting above: copy only this environment's history, and keep it as this service's own. `staging` lets production start from what staging learned | copies all, unchanged |
+| `AJ_LLM_STATE_FROM_ENVIRONMENT` | With the setting above: copy only what this environment has learned about models, never its spend or limits, and keep it as this service's own. `staging` lets production start from what staging learned | copies all, unchanged |
 | `AJ_LLM_ADMIN_KEY` | Owner key for the dashboard, its endpoints and the reset endpoint (32+ chars) | all of them off (503) |
 | `AJ_LLM_PROVIDER_ORDER` | Loads only these companies, in this order for `ordered` mode | every company with a key |
 | `AJ_LLM_<PROVIDER>_MODEL_<TIER>` | `ordered` mode only | cheapest in the tier |
