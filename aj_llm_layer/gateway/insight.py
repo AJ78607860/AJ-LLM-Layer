@@ -16,9 +16,9 @@ from .balances import accounts
 from .catalog import TIER_RANK
 from .types import CompletionRequest, Message, Usage
 from .brain_settings import BrainSettings
-from .evidence import HIGH_BAR, HIGH_STAKES
+from .evidence import COMPARED, HIGH_BAR, HIGH_STAKES
 from .usage import ANY_TOOL, NONE, ONLY_CHOICE, UNMATCHED, answered, clean, own_delay, percentile
-from .value import forecasts, full_cost, typical_ms
+from .value import cost_of_wrong, forecasts, full_cost, typical_ms
 
 ERROR_SHARE = .03        # a platform "needs a look" above this share of failed calls today...
 CHECK_LASTS = 3 * 3600   # seconds an hourly check still says whether a company is working
@@ -41,7 +41,7 @@ def standing(gateway, family: str) -> list[dict]:
         stale = now - graded_at > s.max_evidence_age_days * 86400
         if e["graded"] < s.min_samples:
             state = "learning"
-        elif (e["accuracy_lower_bound"] < s.min_quality or (e["failure_rate"] or 0) > s.max_failure
+        elif ((family not in COMPARED and e["accuracy_lower_bound"] < s.min_quality) or (e["failure_rate"] or 0) > s.max_failure
               or (e["latency_p95_ms"] or 0) > s.max_latency_ms):
             state = "poor"
         else:
@@ -66,7 +66,7 @@ def _full_costs(gateway, family: str, proven: list[dict]) -> dict[str, float]:
     likely = forecasts(gateway.ledger, family, [gateway.catalog.get(i) for i in ids])
     ms = typical_ms(gateway.ledger, family, ids)
     return {r["model"]: full_cost(likely[r["model"]].usd, r["correct"], r["graded"], ms.get(r["model"], 0.0),
-                                  wrong_usd=s.wrong_usd, second_usd=s.second_usd) for r in proven}
+                                  wrong_usd=cost_of_wrong(family, s.wrong_usd), second_usd=s.second_usd) for r in proven}
 
 
 def snapshot(rows: list[dict]) -> dict:
@@ -503,7 +503,7 @@ def _findings(gateway, month, boards) -> tuple[list[dict], list[dict]]:
                    or (None if cfg and r["provider"] in gateway.selector.available else "no_key")
                    or ("personal_data" if u.get("personal") and not cfg.personal_data_approved else None)
                    or (("routing_already_prefers" if place[r["model"]] < place[model] else "worse_value")
-                       if not pinned and r["tier"] == asked
+                       if not pinned and (r["tier"] == asked or family in COMPARED)
                        and gateway.config.selection == "routed" else None))
             (blocked if why else good).append((cost / r["accuracy"] if r["accuracy"] else cost, cost, r, why))
         if good:

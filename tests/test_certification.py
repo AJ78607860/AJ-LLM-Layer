@@ -3,6 +3,7 @@ import json
 import threading
 import time
 from decimal import Decimal
+from importlib import resources
 
 import pytest
 from fastapi.testclient import TestClient
@@ -31,8 +32,13 @@ def cert(monkeypatch, tmp_path):
     monkeypatch.setenv("AJ_LLM_LAYER_CERT_MAX_RUN_USD", "0.05")
     monkeypatch.setenv("AJ_LLM_LAYER_CERT_LEDGER_PATH", str(tmp_path / "ledger.sqlite3"))
     for name in ("AJ_LLM_LAYER_CERT_APPROVED_PROVIDERS", "AJ_LLM_LAYER_CERT_MAX_CONCURRENT",
-                 "AJ_LLM_LAYER_CERT_GRANT_TTL_SECONDS", "AJ_LLM_LAYER_CERT_REGISTRY_PATH"):
+                 "AJ_LLM_LAYER_CERT_GRANT_TTL_SECONDS"):
         monkeypatch.delenv(name, raising=False)
+    # The packaged registry has a real expiry date, so the tests use the same models and prices in date.
+    registry = json.loads(resources.files("aj_llm_layer.certification").joinpath("staging_registry.json").read_text())
+    current = tmp_path / "registry.json"
+    current.write_text(json.dumps({**registry, "expires_at": int(time.time()) + 86400}))
+    monkeypatch.setenv("AJ_LLM_LAYER_CERT_REGISTRY_PATH", str(current))
     return tmp_path
 
 
@@ -69,6 +75,13 @@ def report(grant, status="succeeded", attempts=None, passed=True):
     if status in ("succeeded", "failed"):
         payload["validation"] = {"passed": passed, "validator": "cert.test"}
     return call(OUTCOME, payload)
+
+
+def test_an_expired_registry_grants_nothing(cert):
+    path = cert / "registry.json"
+    path.write_text(json.dumps({**json.loads(path.read_text()), "expires_at": int(time.time()) - 1}))
+    r = call(DECIDE, decide_payload())
+    assert "REGISTRY_EXPIRED" in r.text and not r.json().get("grant")
 
 
 # --------------------------------------------------------------------------- gates

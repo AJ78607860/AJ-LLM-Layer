@@ -318,11 +318,11 @@ class UsageLedger:
 
     # -- the brain's own work (brain.py) ------------------------------------------------------------------------
     def brain_spent(self, kind: str, usd: float) -> None:
-        self.store.apply([Add(f"use:brain:{day_of(self._clock())}", {"cost": usd, kind: 1.0}, KEEP_DETAIL)])
+        self.store.apply([Add(f"use:brain:{day_of(self._clock())}", {"cost": usd, kind: 1.0, kind + "_usd": usd}, KEEP_DETAIL)])
 
     def brain_day(self) -> dict[str, float]:
         row = self.store.read_many([f"use:brain:{day_of(self._clock())}"])[0]
-        return {k: float(row.get(k, 0)) for k in ("cost", "checks", "practice", "judging")}
+        return {k: float(row.get(k, 0)) for k in ("cost", "checks", "practice", "judging", "reviews", "reviews_usd")}
 
     def checked(self, provider: str, model: str, error: str, ms: int | None) -> None:
         self.store.apply([], [Put("use:checks", provider, json.dumps(

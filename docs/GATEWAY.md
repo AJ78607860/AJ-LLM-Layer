@@ -106,6 +106,8 @@ The gateway tries the list in order. If a model fails in a way another model cou
 
 **Tool conversations stay on one model.** When an app sends tool results back, the model that asked for the tools goes first, if it may still answer.
 
+**Code review is picked across tiers.** See [choosing a code reviewer](#choosing-a-code-reviewer).
+
 High-stakes task families (`financial_analysis`) learn from results behind a high bar. A model is trusted with them only after 500 answers marked by people through `POST /v1/feedback`, at least 95% right at the low end of the range, with no more than 2% failed calls. Self-tests never count towards that. A model that does badly is moved to the back at the ordinary bar (30 results), self-tests included. Until a model passes, these questions use the untested order. This replaces roadmap decision D3, which kept them off evidence altogether.
 
 ## Every model on the market (v0.7)
@@ -190,17 +192,28 @@ One background thread (`brain.py`) wakes every 5 minutes. No call ever waits for
 | **New models:** good new models on OpenRouter's list join the ones it picks from (`newcomers.py`), and leave when they stop passing | daily | free |
 | **Checks:** asks every connected company for one word, so an outage, an empty balance or a refused key is known early, and a topped-up company is back within the hour | hourly | paid |
 | **Self-tests:** asks the models it knows least about a question it can mark itself, then re-ranks | up to 5 every 5 minutes | paid |
+| **Reviews:** gives a real code review to other models the app may use, and has the strongest mark them all (`reviews.py`) | at most one every 5 minutes | paid |
 | **Alerts:** posts `{"text": ...}` to `AJ_LLM_ALERT_URL`: a budget or limit at 80% and 100%, a platform past its daily amount, credit running low (see [below](#a-warning-before-credit-runs-out)), no credit, a refused key, more errors than usual, an outage, history storage down. Each is sent once | as they happen | free |
 | **Balances:** asks each company for our balance, limit and spend, where it shares them (`balances.py`) | every 5 minutes | free |
 | **News:** reads the AI companies' news feeds, OpenRouter's public list and the public rankings for the dashboard's News page (`news.py`) | hourly | free |
 
 - **One cap covers everything paid:** `AJ_LLM_BRAIN_USD_PER_DAY`, default $0.50 (about $15 a month at most). `0` switches paid work off. The cost also counts towards each company's spend limit. Self-tests leave the last tenth of it alone, so the hourly checks go on all day.
 - **Which new models join.** A model on OpenRouter joins if it has a price, can use tools, was first listed within a year, isn't already on the shelf, and has a published score (Artificial Analysis's intelligence index, from OpenRouter's list). Its output price sets the tier: up to $1.50 a million tokens is `fast` and needs a score of 20, up to $10 is `standard` and needs 30, above that is `smart` and needs 45. At most 40 can join, best scores first. Joining only lets a model be tried: it still has to prove itself. One whose hosts all keep prompts is used only for non-personal calls on all models. Apps on private models aren't moved to newcomers. `AJ_LLM_DISABLED_MODELS` keeps one out, and an owner's own `AJ_LLM_CATALOG_PATH` is left alone.
-- **What it can test:** mathematics, reasoning, reading code, extraction, structured data and accounting (`practice.py`, which also works out the answer), and conversation, writing and translation (`judging.py`, next point). All of it is made up. No platform's data is used and nothing a model writes is run. Kinds of task your platforms really send go first. Each model gets 30 questions per kind, then one every 3 days.
+- **What it can test:** mathematics, reasoning, reading code, extraction, structured data and accounting (`practice.py`, which also works out the answer), and conversation, writing and translation (`judging.py`, next point). All of it is made up. No platform's data is used, except when [comparing code reviewers](#choosing-a-code-reviewer), and nothing a model writes is run. Kinds of task your platforms really send go first. Each model gets 30 questions per kind, then one every 3 days.
 - **Work with no single right answer.** The task comes with a list of what a good answer must do. A program checks length and facts, then a strong model from **a different company** says whether each remaining point is met. All must be. Before it may judge, a model marks eight known answers and may get one wrong at most; it is examined again after 30 days. A verdict that can't be read doesn't count. Judging is paid from the same daily cap.
 - **What it can't test:** research, planning, documents, images and tool use. Those still need grades from the platforms. High-stakes work is left out.
 - **What it can't change:** privacy rules, data approvals, spend limits and the quality bar. Each change in ranking is recorded with its evidence and shown on the dashboard. To overrule it, use `AJ_LLM_DISABLED_MODELS`.
 - **Self-tests are narrow.** A model good at made-up sums isn't proven on your work, and another model's opinion is weaker evidence than a user's. That is why real grades replace them.
+
+### Choosing a code reviewer
+
+An app can name a tier and a company for its reviews, as Caliber QA does, and still leave the choice of model to the brain.
+
+- **How it learns.** About once every 5 minutes at most, the brain takes the latest real review and gives the same request to up to two other models. The strongest model the app may use then checks every finding against the code, without being told who wrote which review. A review is right if it found every serious bug any of them found and the code bears out, and raised no false alarm about a serious one.
+- **How it picks.** Until a model of the tier asked for has `AJ_LLM_MIN_SAMPLES` grades (30), nothing changes. From then on every model with that many grades is ranked by `best_value`, whatever its tier. There is no fixed quality bar, because even the best reviewer misses bugs. Instead a wrong review counts as $2 (`COMPARED` in `evidence.py`), so a cheaper model wins only if it finds nearly as much.
+- **Where the code goes.** Only to companies the app's own request and rules already allow: for Caliber QA, OpenAI. Only non-personal calls that name no model and send no tools are used. The latest review waits in memory for the brain's next round, then is dropped. Only right or wrong is stored.
+- **What it costs.** It comes out of `AJ_LLM_BRAIN_USD_PER_DAY`. While there are reviews to compare, self-tests leave half the allowance to them. After 30 each, a model is compared once every 3 days.
+- **Its limits.** The judge can be one of the models it marks, when the company sells only one strong model. A bug that nobody found is not noticed. So these count as the brain's own tests, and real grades (`POST /v1/feedback`) replace them after 30.
 
 ### The accounting specialist
 

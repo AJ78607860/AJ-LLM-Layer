@@ -21,6 +21,9 @@ For each request the selector builds a shortlist from the catalogue and orders i
 5. **Stronger tiers as backup.** If every model in the requested tier fails, the
    next tier up is tried (never a weaker one).
 
+Code review (`COMPARED`) is different: the brain compares models on the same real reviews (reviews.py), and once a model of
+the tier asked for has enough grades, every model with enough grades is ranked by `best_value`, weaker tiers included.
+
 A model that keeps failing (health.py) goes to the very end until it has rested.
 
 No provider is preferred by name. Order comes from evidence and price only. An app on private
@@ -43,10 +46,10 @@ from ..routing.policies import Policy
 from ..routing.tasks import FAMILIES
 from .catalog import TIER_RANK, Catalog, CatalogModel
 from .config import NOT_OPEN, NOT_PRIVATE, ONLY_WHEN_NAMED, ProviderConfig
-from .evidence import HIGH_STAKES, EvidenceLedger
+from .evidence import COMPARED, HIGH_STAKES, EvidenceLedger
 from .health import ProviderHealth
 from .types import Attempt, CompletionRequest
-from .value import Forecast, forecasts, full_cost, typical_ms
+from .value import Forecast, cost_of_wrong, forecasts, full_cost, typical_ms
 
 ALL_CAPABILITIES = frozenset().union(*FAMILIES.values())
 STRATEGIES = ("best_value", "cost_efficient", "quality_first", "balanced", "latency_sensitive")
@@ -145,6 +148,13 @@ class Selector:
             return "output_limit"
         return None
 
+    def allowed(self, request: CompletionRequest) -> list[CatalogModel]:
+        """Every awake model that may see this request, whatever its tier."""
+        wanted = {p.lower() for p in request.providers} if request.providers else None
+        tokens = estimated_input_tokens(request)
+        return [m for m in self.catalog.models if (wanted is None or m.provider in wanted)
+                and not self._gate(m, request, tokens) and not self.health.resting(m.provider, m.id)]
+
     # -- main ----------------------------------------------------------------------
     def shortlist(self, request: CompletionRequest, *, compare: bool = False) -> tuple[list[Candidate], list[Attempt], dict]:
         from .understand import resolve
@@ -154,10 +164,14 @@ class Selector:
         wanted = {p.lower() for p in request.providers} if request.providers else None
         pool: list[CatalogModel] = []
         tired: list[CatalogModel] = []
+        weaker: list[CatalogModel] = []      # may only win on evidence, never stand in untested
+        compared = request.task_family in COMPARED and (request.strategy or self.settings.strategy) == "best_value"
         for m in self.catalog.models:
             if wanted is not None and m.provider not in wanted:
                 continue
             if TIER_RANK[m.tier] < TIER_RANK[request.tier]:
+                if compared and not self._gate(m, request, input_tokens) and not self.health.resting(m.provider, m.id):
+                    weaker.append(m)
                 continue
             reason = self._gate(m, request, input_tokens)
             if reason == ONLY_WHEN_NAMED or (reason in (NOT_PRIVATE, NOT_OPEN) and wanted is None):
@@ -167,7 +181,7 @@ class Selector:
             else:
                 (tired if self.health.resting(m.provider, m.id) else pool).append(m)
 
-        likely = forecasts(self.ledger, request.task_family, (*pool, *tired), input_tokens=input_tokens,
+        likely = forecasts(self.ledger, request.task_family, (*pool, *tired, *weaker), input_tokens=input_tokens,
                            max_tokens=request.max_tokens)
 
         def price(m: CatalogModel) -> float:
@@ -175,13 +189,15 @@ class Selector:
 
         # Equal prices are broken at random, never by name: sorting by name quietly favoured one provider
         # (first live call, 26 Nov: claude-sonnet-5-5 always beat the equally priced gpt-6.2-sol).
-        tie = {m.id: self._rng.random() for m in pool}
+        tie = {m.id: self._rng.random() for m in (*pool, *weaker)}
 
         same_tier = [m for m in pool if m.tier == request.tier]
         proven, demoted, decision_info = self._rank_with_engine(same_tier, request, input_tokens, likely, tie)
+        if compared and (best := self._compared(same_tier, weaker, request.task_family, likely, tie)):
+            proven, demoted = best, [i for i in demoted if i not in best]
         untested = sorted((m for m in same_tier if m.id not in proven and m.id not in demoted),
                           key=lambda m: (price(m), tie[m.id]))
-        by_id = {m.id: m for m in pool}
+        by_id = {m.id: m for m in (*pool, *weaker)}
         ordered: list[Candidate] = [Candidate(by_id[i].provider, i, "proven") for i in proven]
         turns = {}
         if compare:
@@ -208,6 +224,22 @@ class Selector:
     def _graded(self, family: str, model_id: str) -> int:
         ev = self.ledger.evidence(family, model_id)
         return ev.samples if ev else 0
+
+    def _compared(self, asked: list[CatalogModel], weaker: list[CatalogModel], family: str,
+                  likely: dict[str, Forecast], tie: dict[str, float]) -> list[str]:
+        """Every model with enough grades, best value first. Empty until one of the tier asked for has them too, so a
+        weaker model never wins for want of a rival."""
+        s, now, known = self.settings, self._clock(), {}
+        for m in (*asked, *weaker):
+            e = self.ledger.evidence(family, m.id)
+            if e and e.samples >= s.min_samples and now - e.observed_at <= s.max_evidence_age_days * 86400 \
+                    and e.failure_rate + e.timeout_rate <= s.max_failure and e.latency_p95_ms <= s.max_latency_ms:
+                known[m.id] = e
+        if not any(m.id in known for m in asked):
+            return []
+        ms, wrong = typical_ms(self.ledger, family, known), cost_of_wrong(family, s.wrong_usd)
+        return sorted(known, key=lambda i: (full_cost(likely[i].usd, known[i].successes, known[i].samples, ms.get(i, 0.0),
+                                                      wrong_usd=wrong, second_usd=s.second_usd), tie[i]))
 
     def _rank_with_engine(self, models: list[CatalogModel], request: CompletionRequest,
                           input_tokens: int, likely: dict[str, Forecast], tie: dict[str, float]) -> tuple[list[str], list[str], dict]:

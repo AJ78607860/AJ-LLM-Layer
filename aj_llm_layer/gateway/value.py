@@ -17,7 +17,7 @@ from statistics import median
 from typing import Iterable, NamedTuple
 
 from .catalog import CatalogModel
-from .evidence import EvidenceLedger
+from .evidence import COMPARED, EvidenceLedger
 
 STEADY = 10          # calls after which a model's own habits outweigh the typical model's; also the fewest to time it by
 USUAL_INPUT = 1000   # tokens, for a comparison that isn't about one call and has no history to go by
@@ -64,6 +64,10 @@ def typical_ms(ledger: EvidenceLedger, family: str, models: Iterable[str]) -> di
         if times and all(len(t) >= STEADY for t in times.values()):
             return {m: median(t) for m, t in times.items()}
     return {}
+
+
+def cost_of_wrong(family: str, usual: float) -> float:
+    return max(usual, COMPARED.get(family, 0.0))
 
 
 def likely_right(correct: int, graded: int) -> float:
