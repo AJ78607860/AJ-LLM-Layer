@@ -9,6 +9,8 @@ One background thread wakes every few minutes and does whatever is due:
 * **Practice**, a few questions at a time: ask the models the brain knows least about something it can mark itself
   (practice.py) or another company's strong model can mark (judging.py), and feed the result to the same ranking real
   grades feed. That closes the loop: ask, mark, rank, route, and ask again where it is still unsure.
+* **Reviews**, one at a time: give a real code review to other models its app may use, and have the strongest mark them all
+  (reviews.py), so the best reviewer is found on real work.
 * **Balances**, every few minutes: what each company says we have left, our key's limit and the spend (balances.py). Free.
 * **News**, once an hour and last of all: read the AI companies' news and the public rankings (news.py). It is free.
 * **Alerts**, if `AJ_LLM_ALERT_URL` is set: budgets, limits, credit running low (credit.py), empty balances, refused
@@ -29,7 +31,7 @@ from typing import Callable
 
 import httpx
 
-from . import balances, credit, judging, newcomers, news, practice, prices
+from . import balances, credit, judging, newcomers, news, practice, prices, reviews
 from .appkeys import parse_app_keys
 from .brain_settings import BrainSettings
 from .catalog import disabled_models
@@ -37,6 +39,8 @@ from .errors import RETRY_KINDS, ErrorKind, ProviderError
 from .evidence import ENOUGH_REAL, tests_name
 from .health import Put
 from .insight import overview
+from .router import _json_in as json_in
+from .selector import estimated_input_tokens
 from .types import CompletionRequest, Message
 from .usage import DAY, KEEP_TOTALS, day_of
 
@@ -48,6 +52,8 @@ TESTS = 30                       # questions before a model is known well enough
 JUDGED_FOR = 30 * DAY            # how long a judge's exam result lasts
 AGAIN = 3 * DAY                  # then one more this often, so a model that gets worse is noticed
 PASSING = RETRY_KINDS | {ErrorKind.RATE_LIMIT}      # failures that clear by themselves, so a judge is tried again soon
+FOR_REVIEWS = .5                 # share of it self-tests leave to comparing reviews, while there are some to compare
+RIVALS = 2                       # other models given the same review
 FOR_CHECKS = .1                  # share of the day's allowance self-tests leave alone, so the hourly checks never stop
 WANTED = {"accounting"}          # practised alongside what platforms already send: Caliber's work, so it is ready early
 CHECK = CompletionRequest(messages=(Message(role="user", content="Reply with one word: ready"),), tier="fast",
@@ -64,6 +70,7 @@ class Brain:
         self._priced = ""                                        # the day this process last read prices
         self._price_again = 0.0                                  # after a failed read, when to try again
         self._unsent: set[str] = set()                           # alerts that couldn't be delivered yet
+        gateway.sampling = self.settings.usd_per_day > 0
         self._leave: dict[tuple[str, str], float] = {}           # (family, model) not to ask again before then
 
     # -- the loop ------------------------------------------------------------------
@@ -75,7 +82,7 @@ class Brain:
             self.round()
 
     def round(self) -> None:
-        for job in (self.gw.usage.flush_tools, self.prices, self.checks, self.practice, self.balances, self.alerts, self.news):
+        for job in (self.gw.usage.flush_tools, self.prices, self.checks, self.reviews, self.practice, self.balances, self.alerts, self.news):
             self._try(job)
 
     @staticmethod
@@ -105,6 +112,12 @@ class Brain:
     def spare(self) -> float:
         """What self-tests may still spend today."""
         return self.left() - FOR_CHECKS * self.settings.usd_per_day
+
+    def _for_reviews(self) -> float:
+        """What self-tests leave for comparing reviews: nothing unless a real one came lately and is worth comparing."""
+        if not self.gw.ledger.store.fetch("reviews:due"):
+            return 0.0
+        return max(0.0, FOR_REVIEWS * self.settings.usd_per_day - self.gw.usage.brain_day()["reviews_usd"])
 
     def _ask(self, m, request: CompletionRequest, kind: str):
         """One paid question. Its cost counts towards the company's limit and the brain's own."""
@@ -218,7 +231,7 @@ class Brain:
         if not self.settings.usd_per_day or not self._claim("practice", int(self.gw.wall() // EVERY), HOUR):
             return
         learned, asked, results = set(), 0, []
-        while asked < QUESTIONS and (pick := self._next(self.spare())) is not None:
+        while asked < QUESTIONS and (pick := self._next(self.spare() - self._for_reviews())) is not None:
             family, m, most = pick
             judge = None
             if family in judging.MAKERS:
@@ -250,6 +263,66 @@ class Brain:
             log.warning("self_tests asked=%d results=%s", asked, ",".join(results))
         for family in learned:
             self.gw.learn(family)
+
+    # -- reviews -------------------------------------------------------------------------
+    def _tested(self, family: str, model: str) -> tuple[int, bool]:
+        """(comparisons so far, whether another is due)"""
+        h = self.gw.ledger.store.hgetall(f"ev:{family}:{model}")
+        tests = int(h.get(tests_name(family), 0))
+        last = float(self.gw.ledger.store.fetch(f"lastgrade:{family}:{model}") or 0)
+        return tests, h.get("graded", 0) < ENOUGH_REAL and (tests < TESTS or self.gw.wall() - last >= AGAIN)
+
+    def reviews(self) -> None:
+        """Give the latest real review to other models its app may use, and mark them all. It is then forgotten."""
+        gw, sample = self.gw, self.gw.sample
+        gw.sample = None
+        if sample is None or not self.settings.usd_per_day:
+            return
+        request, result = sample
+        family, allowed = request.task_family, gw.selector.allowed(request)
+        first = next((m for m in allowed if m.id == result.model and m.provider == result.provider), None)
+        known = {m.id: self._tested(family, m.id) for m in allowed}
+        size = estimated_input_tokens(request)
+        rivals = sorted((m for m in allowed if m is not first), key=lambda m: (min(known[m.id][0], TESTS), m.cost(size, 2000), m.id))[:RIVALS]
+        judges = [m for m in allowed if m.tier == "smart"]
+        if first is None or not rivals or not judges or not any(known[m.id][1] for m in (first, *rivals)):
+            return
+        gw.ledger.store.put("reviews:due", "1", DAY)
+        pupils = [first, *rivals]
+        # The strongest, going by price, and if there is a choice one that isn't being marked.
+        judge = max(judges, key=lambda m: (m not in pupils, m.cost(1000, 1000), m.id))
+        need = sum(m.cost(size, request.max_tokens) for m in rivals) + judge.cost(size + 2000 * len(pupils), reviews.VERDICT_TOKENS)
+        if need > self.spare() or not self._claim("reviews", int(gw.wall() // EVERY), HOUR):
+            return
+        # A review that isn't one (empty, or not the JSON asked for) is wrong without asking the judge.
+        said = {first.id: (result.text, result.latency_ms, result.cost_usd)}
+        for m in rivals:
+            try:
+                raw, cost, ms = self._ask(m, request, "reviews")
+            except ProviderError as exc:
+                log.warning("review_not_compared model=%s error=%s", m.id, exc.kind.value)
+                continue
+            said[m.id] = (json_in(raw.text) if request.json_mode else raw.text.strip(), ms, cost)
+        usable = [i for i, (text, *_) in said.items() if text]
+        if len(usable) < 2:
+            return
+        self.rng.shuffle(usable)
+        who = dict(zip("ABCDEFGH", usable))
+        try:
+            raw, *_ = self._ask(judge, reviews.verdict_request(request, {a: said[i][0] for a, i in who.items()}), "reviews")
+        except ProviderError as exc:
+            log.warning("review_not_compared model=%s error=%s", judge.id, exc.kind.value)
+            return
+        right = reviews.marks(json_in(raw.text) or "", list(who))
+        if right is None:
+            log.warning("verdict_unreadable model=%s finish=%s out_tokens=%d", judge.id, raw.finish_reason, raw.usage.output_tokens)
+            return
+        marked = {i: right[a] for a, i in who.items()}
+        for i, (_, ms, cost) in said.items():
+            gw.ledger.practised(family, i, marked.get(i, False), latency_ms=ms, cost_usd=cost)
+        log.warning("reviews_compared family=%s by=%s results=%s", family, judge.id,
+                    ",".join(f"{i}:{'right' if marked.get(i) else 'wrong'}" for i in said))
+        gw.learn(family)
 
     # -- judging -------------------------------------------------------------------------
     def _judge(self, pupil):

@@ -38,12 +38,13 @@ from .app_limits import TRIES, AppLimits, cost_of
 from .catalog import Catalog, load_catalog
 from .config import APP_FAMILIES, CORE_PROVIDERS, NOT_OPEN, ONLY_WHEN_NAMED, GatewayConfig, ProviderConfig, load_config
 from .errors import FALLBACK_KINDS, MODEL_FAULTS, RETRY_KINDS, ErrorKind, GatewayError, ProviderError
-from .evidence import HIGH_STAKES, EvidenceLedger
+from .evidence import COMPARED, HIGH_STAKES, EvidenceLedger
 from .health import MemoryStore, ProviderHealth, build_store
 from .insight import snapshot, standing
 from .live import LiveCalls
 from .market import Market
 from .providers import AnthropicProvider, CompatibleProvider, OpenAIProvider, Provider, XAIProvider
+from .reviews import Sample
 from .selector import BACKUP, Candidate, Selector, SelectorSettings, estimated_input_tokens
 from .providers.base import Delta
 from .types import Attempt, CompletionRequest, CompletionResult, StreamEvent, ToolCall, Usage
@@ -116,6 +117,8 @@ class Gateway:
         self.live = LiveCalls(clock=wall)
         self.ledger.on_grade = self._graded
         self.wall = wall
+        self.sampling = False                  # the brain turns this on when it has money to compare reviews with
+        self.sample: Sample | None = None      # the latest real review, until the brain's next round
         self._clock = clock
         self._retry_delay = retry_delay
         self._sleep = sleep or (time.sleep if retry_delay else lambda seconds: None)
@@ -285,7 +288,8 @@ class Gateway:
         wants_open = request.wants_open
         request, understanding = resolve(request)
         family = APP_FAMILIES.get(app.lower())
-        if family and request.task_family not in (family, *HIGH_STAKES):
+        # A review of code about money is still a code review.
+        if family and request.task_family not in (family, *(() if family in COMPARED else HIGH_STAKES)):
             request = request.model_copy(update={"task_family": family})
             understanding = {**understanding, "family_source": "app_rule"}
         pool = self.config.pool(app, request.model_pool)
@@ -300,7 +304,11 @@ class Gateway:
                   started=started, tools=tuple((t.name, (t.description, t.parameters)) for t in request.tools), live=self.now_live(app, request))
         with self._always_counted(run, attempts, started):
             self.admit(run, attempts, started)
-            return self._complete(run, attempts, understanding, started)
+            result = self._complete(run, attempts, understanding, started)
+        if self.sampling and request.task_family in COMPARED and request.data_class == "non_personal" \
+                and request.model is None and not request.tools and result.call_id not in run.failed_checks:
+            self.sample = Sample(request, result)
+        return result
 
     def _complete(self, run: Run, attempts: list[Attempt], understanding: dict, started: float) -> CompletionResult:
         app, request, candidates = run.app, run.request, run.candidates
@@ -699,7 +707,8 @@ class Gateway:
             if not selection and run.candidates:
                 selection = run.candidates[0].selection
             request = run.request
-            if selection in _CHOSEN and self._only_choice(request):
+            won = selection == "proven" and request.task_family in COMPARED      # against every tier, so a real choice
+            if selection in _CHOSEN and not won and self._only_choice(request):
                 selection = ONLY_CHOICE
             decision = {"family": request.task_family, "tier": request.tier, "asked": run.tier_asked,
                         "picked": "" if error else model,

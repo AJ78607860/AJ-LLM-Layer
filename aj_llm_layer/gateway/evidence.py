@@ -42,6 +42,12 @@ HIGH_STAKES = frozenset({"financial_analysis"})
 HIGH_BAR = {"samples": 500, "quality": .95, "failure": .02}
 
 
+# Work where models are compared on the same real requests (reviews.py), and what a wrong answer costs there, in dollars. The
+# best of them wins whatever tier the app asked for: no fixed bar, because even the best reviewer misses things. A missed bug
+# costs far more than the review did.
+COMPARED = {"code_review": 2.0}
+
+
 def grades_kept(family: str) -> int:
     return HIGH_BAR["samples"] if family in HIGH_STAKES else RECENT
 
