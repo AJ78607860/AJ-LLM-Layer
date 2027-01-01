@@ -7,6 +7,7 @@ owner's admin key, keeps it in memory only, and reads:
     GET /v1/admin/usage/daily      daily totals per app and model, up to 13 months back
     GET /v1/admin/usage/calls      one row per call, last 30 days
     GET /v1/admin/usage/live       the calls being answered now, and those that ended in the last five minutes
+    GET /v1/admin/usage/owner      what was done with the owner's key, and every refused try of it, 13 months
     GET /v1/admin/usage/news       AI news, new models and public rankings, as last read by the brain
 
 All of it needs AJ_LLM_ADMIN_KEY. Nothing here writes: keys, budgets and routing are changed elsewhere, by hand.
@@ -143,6 +144,16 @@ def usage_calls(limit: int = Query(default=100, ge=1, le=MOST_CALLS), app: str |
         found = usage.find(since=first.timestamp(), app=app, model=model, min_cost=min_cost, text=q, limit=limit,
                            answered=None if result is None else result == "answered")
     return JSONResponse({**found, "days": usage.keep_calls // DAY}, headers=_NO_STORE)
+
+
+@router.get("/v1/admin/usage/owner", dependencies=[Depends(require_admin)])
+def usage_owner(months: int = Query(default=1, ge=1, le=14)):
+    """What was done with the owner's key and from where, newest first. Refused tries too."""
+    gateway = get_gateway()
+    now = datetime.fromtimestamp(gateway.wall(), timezone.utc)
+    last = now.year * 12 + now.month - 1
+    names = [f"{m // 12}-{m % 12 + 1:02d}" for m in range(last, last - months, -1)]
+    return JSONResponse({"months": months, "rows": gateway.usage.owner_log(names)}, headers=_NO_STORE)
 
 
 @router.get("/v1/admin/usage/live", dependencies=[Depends(require_admin)])

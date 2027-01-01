@@ -46,6 +46,7 @@ from .market import Market
 from .providers import AnthropicProvider, CompatibleProvider, OpenAIProvider, Provider, XAIProvider
 from .reviews import Sample
 from .selector import BACKUP, Candidate, Selector, SelectorSettings, estimated_input_tokens
+from .providers.anthropic import with_room
 from .providers.base import Delta
 from .types import Attempt, CompletionRequest, CompletionResult, StreamEvent, ToolCall, Usage
 from .understand import resolve
@@ -117,6 +118,7 @@ class Gateway:
         self.live = LiveCalls(clock=wall)
         self.ledger.on_grade = self._graded
         self.wall = wall
+        self.brain_seen = wall()               # when the brain last started a round (brain.py); /readyz reads it
         self.sampling = False                  # the brain turns this on when it has money to compare reviews with
         self.sample: Sample | None = None      # the latest real review, until the brain's next round
         self._clock = clock
@@ -202,8 +204,9 @@ class Gateway:
         # Two characters to a token, twice the usual estimate: code and other scripts take more tokens than prose.
         tokens = Usage(input_tokens=(len(run.request.model_dump_json()) if chars is None else chars) // 2 + 1,
                        output_tokens=tokens_out or run.request.max_tokens)
+        claude = tokens.model_copy(update={"output_tokens": with_room(tokens.output_tokens, None)[0]})
         for cand in list(run.candidates):
-            cost = self._cost(cand.model, tokens, cand.provider)
+            cost = self._cost(cand.model, claude if cand.provider == "anthropic" else tokens, cand.provider)
             if cost is None:
                 run.candidates.remove(cand)
                 attempts.append(Attempt(provider=cand.provider, model=cand.model, outcome="skipped:no_price"))
@@ -721,7 +724,7 @@ class Gateway:
                 provider=provider, model=model, ok=not error, fallback=fallback, error=error, latency_ms=latency_ms,
                 billed=tuple(run.billed), correct=False if call_id in run.failed_checks else None, call_id=call_id,
                 tries=self._tries(attempts), own_ms=None if own is None else round(own, 2), tools_sent=len(run.tools), tools_used=len(tools_used),
-                purpose="" if request.purpose == "general" else request.purpose),
+                data_class=request.data_class, purpose="" if request.purpose == "general" else request.purpose),
                 decision if run.candidates and self.config.selection == "routed" else None)
             if run.tools and not error:
                 self.usage.tools(run.app, run.tools, tools_used)

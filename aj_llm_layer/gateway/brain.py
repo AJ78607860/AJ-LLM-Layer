@@ -31,7 +31,7 @@ from typing import Callable
 
 import httpx
 
-from . import balances, credit, judging, newcomers, news, practice, prices, reviews
+from . import balances, credit, judging, newcomers, news, practice, prices, reviews, watch
 from .appkeys import parse_app_keys
 from .brain_settings import BrainSettings
 from .catalog import disabled_models
@@ -82,6 +82,7 @@ class Brain:
             self.round()
 
     def round(self) -> None:
+        self.gw.brain_seen = self.gw.wall()
         for job in (self.gw.usage.flush_tools, self.prices, self.checks, self.reviews, self.practice, self.balances, self.alerts, self.news):
             self._try(job)
 
@@ -444,4 +445,5 @@ def start(get_gateway: Callable[[], object]) -> threading.Event:
             return
         brain.run(stop)
     threading.Thread(target=work, name="aj-llm-brain", daemon=True).start()
+    watch.start(stop)
     return stop
