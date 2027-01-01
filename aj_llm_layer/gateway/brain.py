@@ -215,18 +215,24 @@ class Brain:
                         or gw.health.blocked(m.provider) or gw.health.resting(m.provider, m.id)):
                     continue
                 h = gw.ledger.store.hgetall(f"ev:{family}:{m.id}")
-                tests = int(h.get(tests_name(family), 0))
+                tests = int(h.get("private_tests" if self._at_private_hosts(m) else tests_name(family), 0))
                 if h.get("graded", 0) >= ENOUGH_REAL:
                     continue                                     # real grades say it better
                 if tests >= TESTS:
                     if now - float(gw.ledger.store.fetch(f"lastgrade:{family}:{m.id}") or 0) < AGAIN:
                         continue
                     tests = TESTS
-                due.append((family not in used, tests, worst, m.id, family, m, most))
+                first = family in WANTED and tests < TESTS and self._at_private_hosts(m)     # opens Caliber's work to it
+                due.append((family not in used, not first, tests, worst, m.id, family, m, most))
         if not due:
             return None
-        *_, family, m, most = min(due, key=lambda d: d[:4])
+        *_, family, m, most = min(due, key=lambda d: d[:5])
         return family, m, most
+
+    def _at_private_hosts(self, m) -> bool:
+        """Is this model tested at hosts that keep nothing, so that the result counts for private apps?"""
+        cfg = next((p for p in self.gw.config.providers if p.name == m.provider), None)
+        return bool(m.private_host and cfg and cfg.spec.get("routing_privacy"))
 
     def practice(self) -> None:
         if not self.settings.usd_per_day or not self._claim("practice", int(self.gw.wall() // EVERY), HOUR):
@@ -248,7 +254,7 @@ class Brain:
                                         task_family=family, data_class="non_personal", max_tokens=most,
                                         json_mode=judge is None and q.json_mode,
                                         # Tested at the hosts a private call would get, where there are any.
-                                        model_pool="private" if m.private_host else "all")
+                                        model_pool="private" if self._at_private_hosts(m) else "all")
             try:
                 raw, cost, ms = self._ask(m, request, "practice")
             except ProviderError as exc:
@@ -261,7 +267,7 @@ class Brain:
             if right is None:                       # the judge failed, not the model
                 self._leave[family, m.id] = self.gw.wall() + HOUR
                 continue
-            self.gw.ledger.practised(family, m.id, right, latency_ms=ms, cost_usd=cost)
+            self.gw.ledger.practised(family, m.id, right, latency_ms=ms, cost_usd=cost, private=self._at_private_hosts(m))
             learned.add(family)
             results.append(f"{family}/{m.id}:{'right' if right else 'wrong'}{by}")
         if results:

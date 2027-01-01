@@ -161,9 +161,13 @@ class EvidenceLedger:
             self.store.later(lambda: self.on_grade(call_id, call, correct))
         return call
 
-    def practised(self, family: str, model: str, correct: bool, *, latency_ms: int, cost_usd: float | None) -> None:
-        """A self-test result. Kept apart from real calls, which replace it as they are graded."""
+    def practised(self, family: str, model: str, correct: bool, *, latency_ms: int, cost_usd: float | None,
+                  private: bool = False) -> None:
+        """A self-test result. Kept apart from real calls, which replace it as they are graded. `private`: it was asked at a
+        host that keeps nothing, where a private app's call would go."""
         key, tests = self._key(family, model), tests_name(family)
+        if private:
+            self.store.hincr(key, "private_tests", 1)
         self.store.hincr(key, tests, 1)
         if cost_usd:
             self.store.hincr(key, tests + "_cost", cost_usd)
@@ -175,6 +179,11 @@ class EvidenceLedger:
     def practice_failed(self, family: str, model: str, *, timeout: bool) -> None:
         """A self-test the model never answered. Not a wrong answer, but it counts against its reliability."""
         self.store.push_capped(f"practice_tries:{family}:{model}", TIMED_OUT if timeout else FAILED, PRACTICE_KEPT)
+
+    def known_privately(self, family: str, model: str, enough: int) -> bool:
+        """Has it been tried enough as a private app would get it? Tests before 1 Jan 2027 went to any host."""
+        h = self.store.hgetall(self._key(family, model))
+        return h.get("private_tests", 0) >= enough or h.get("graded", 0) >= max(enough, ENOUGH_REAL)
 
     # -- read side -------------------------------------------------------------
     def tokens(self, family: str, model: str) -> Tokens:
@@ -251,7 +260,7 @@ class EvidenceLedger:
                 "checks": len(checks), "checks_right": int(sum(checks)),      # programs' verdicts, not part of `graded`
                 "accuracy": round(correct / graded, 4) if graded else None,
                 "accuracy_lower_bound": round(quality_lower(_as_model(ev)), 4) if ev else None,
-                "failure_rate": round(sum(self._reliability(family, model, h)), 4) if calls else None,
+                "failure_rate": round(sum(self._reliability(family, model, h)), 4) if calls or tests else None,
                 "latency_p95_ms": _p95(self._latency(family, model, h)) if priced else None,
                 "cost_usd": round(h.get("cost", 0.0), 6),
                 "cost_per_correct_usd": round(cost * (graded / priced) / correct, 6)

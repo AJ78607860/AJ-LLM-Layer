@@ -21,7 +21,7 @@ def build(env=None, **fails):
 def prove(gw, family="accounting", model=NEW, right=60, wrong=0, tests=True):
     for i in range(right + wrong):
         if tests:
-            gw.ledger.practised(family, model, i < right, latency_ms=500, cost_usd=.0001)
+            gw.ledger.practised(family, model, i < right, latency_ms=500, cost_usd=.0001, private=True)
         else:
             gw.ledger.grade(family, model, i < right)
 
@@ -166,5 +166,80 @@ def test_a_slow_newcomer_pays_for_being_slow():
             gw.ledger.grade("accounting", m, True)
             gw.ledger.record_attempt("accounting", m, ok=True, timeout=False, latency_ms=1500, cost_usd=.001)
     for _ in range(60):
-        gw.ledger.practised("accounting", NEW, True, latency_ms=70_000, cost_usd=.0001)
+        gw.ledger.practised("accounting", NEW, True, latency_ms=70_000, cost_usd=.0001, private=True)
     assert [c[1] for c in offered(gw)][0] != NEW
+
+
+def test_tests_at_hosts_a_private_call_would_not_use_prove_nothing_here():
+    gw, _ = build()
+    for _ in range(60):
+        gw.ledger.practised("accounting", NEW, True, latency_ms=500, cost_usd=.0001)
+    assert first_choices(gw) == {"openai", "anthropic"}
+    assert offered(gw, app="quadrahelm", model_pool="all")       # other apps go by them as before
+
+
+@pytest.mark.parametrize("stream", [False, True])
+def test_a_short_rate_limit_is_waited_out_after_a_refusal(stream):
+    gw, fakes = build(openrouter=ErrorKind.REFUSED)
+    prove(gw)
+    prove(gw, model="minimax/minimax-m3")
+    slept = []
+    gw._sleep = lambda s: (slept.append(s), [setattr(fakes[n], "fail", None) for n in ("openai", "anthropic")])
+    for n in ("openai", "anthropic"):
+        fakes[n].fail = ErrorKind.RATE_LIMIT
+    call = ask(task_family="accounting")
+    got = list(gw.stream(call, app="calibre"))[-1].result if stream else gw.complete(call, app="calibre")
+    assert got.provider in ("openai", "anthropic") and len(fakes["openrouter"].calls) == 1
+
+
+def test_a_poor_answer_then_a_refusal_still_asks_the_last_usual_company():
+    gw, fakes = build()
+    prove(gw)
+    fakes["openai"].fail = ErrorKind.REFUSED
+    fakes["anthropic"].text = '{"a": 1}'
+    for _ in range(6):                                       # whichever of the two comes first
+        got = gw.complete(ask(task_family="accounting", json_mode=True), app="calibre")
+        assert got.provider == "anthropic"
+
+
+def test_an_open_only_call_tries_the_next_proven_open_model():
+    gw, fakes = build()
+    names = [m.id for m in gw.catalog.models if m.open and m.provider == "openrouter" and m.tier == "standard" and m.private_host]
+    for m in names:
+        prove(gw, model=m)
+    answers = iter(["prose", '{"a": 1}'])
+    real = fakes["openrouter"].complete
+
+    def complete(request, model):
+        fakes["openrouter"].text = next(answers)
+        return real(request, model)
+    fakes["openrouter"].complete = complete
+    assert len(names) > 1
+    got = gw.complete(ask(task_family="accounting", json_mode=True, model_pool="open"), app="calibre")
+    assert got.text == '{"a": 1}' and len(fakes["openrouter"].calls) == 2
+
+
+def test_the_brain_tests_accounting_first_at_private_hosts_and_that_opens_the_work(monkeypatch):
+    from aj_llm_layer.gateway import brain as brain_module, practice
+    from aj_llm_layer.gateway.brain_settings import BrainSettings
+    gw, fakes = build()
+    pools, real = {}, fakes["openrouter"].complete
+
+    def complete(request, model):
+        pools.setdefault(model, set()).add(request.model_pool)
+        return real(request, model)
+    fakes["openrouter"].complete = complete
+    monkeypatch.setattr(practice.Question, "right", lambda self, text: True)
+    for _ in range(30):                                      # old tests, at any host
+        gw.ledger.practised("accounting", NEW, True, latency_ms=500, cost_usd=.0001)
+    brain = brain_module.Brain(gw, BrainSettings(usd_per_day=1000))
+    brain._claim = lambda *a: True
+    brain.practice()
+    assert pools and set.union(*pools.values()) == {"private"}
+    assert all(gw.ledger.store.hgetall(f"ev:accounting:{m}")["private_tests"] for m in pools)
+    while True:
+        family, m, _ = brain._next(1000)
+        if not (family == "accounting" and brain._at_private_hosts(m)):
+            break
+        brain.gw.ledger.practised(family, m.id, True, latency_ms=500, cost_usd=.0001, private=True)
+    assert NEW in {m for p, m, how in offered(gw) if p == "openrouter" and how == "proven"}

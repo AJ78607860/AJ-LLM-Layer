@@ -371,7 +371,8 @@ class Gateway:
                         self._sleep(self._retry_delay)
                         continue
                     if exc.kind is ErrorKind.RATE_LIMIT and attempt_no < 3 and escalate_above is None:
-                        wait = self.wait_for(name, [c for c in candidates[place + 1:] if c.provider not in rejected], left)
+                        wait = self.wait_for(name, [c for c in candidates[place + 1:] if c.provider not in rejected
+                                                    and not (usual_only and c.earned)], left)
                         if wait is not None:
                             self._pause(wait)
                             continue
@@ -414,8 +415,8 @@ class Gateway:
                     attempts[-1] = Attempt(provider=name, model=model, outcome="failed_check", latency_ms=elapsed,
                                            account=raw.account, refused=raw.refused)
                     held = held or result.model_copy(update={"attempts": tuple(attempts)})
-                    if cand.earned:
-                        usual_only = True        # the usual companies' models of this tier haven't been asked yet
+                    if cand.earned:              # the usual companies' models of this tier may not have been asked yet
+                        usual_only = self._usual_left(candidates[place + 1:])
                     else:
                         escalate_above = tier_of[model]
                     break
@@ -428,9 +429,11 @@ class Gateway:
                 rejected.add(name)
                 continue
             if last is not None and last.kind not in FALLBACK_KINDS and escalate_above is None:
-                if cand.earned:
+                if cand.earned and self._usual_left(candidates[place + 1:]):
                     usual_only = True
                     continue
+                if held is not None:
+                    continue           # all we have is an earned model's answer that won't do
                 break  # refusal: another model won't help
         if held is not None:
             held = held.model_copy(update={"attempts": tuple(attempts),
@@ -450,6 +453,10 @@ class Gateway:
                                    for a in attempts))
         self._finish(run, tuple(attempts), kind.value, None, started)
         raise GatewayError(kind, tuple(attempts), message, retry_after=self.retry_after(attempts))
+
+    @staticmethod
+    def _usual_left(others: list[Candidate]) -> bool:
+        return any(not c.earned and c.selection != BACKUP for c in others)
 
     def _left(self, request: CompletionRequest, started: float) -> float:
         """Seconds left of this call's time budget."""
@@ -569,7 +576,8 @@ class Gateway:
                         self._sleep(self._retry_delay)
                         continue
                     if exc.kind is ErrorKind.RATE_LIMIT and attempt_no < 3:
-                        wait = self.wait_for(name, [c for c in candidates[place + 1:] if c.provider not in rejected], left)
+                        wait = self.wait_for(name, [c for c in candidates[place + 1:] if c.provider not in rejected
+                                                    and not (usual_only and c.earned)], left)
                         if wait is not None:
                             self._pause(wait)
                             continue
@@ -613,7 +621,7 @@ class Gateway:
                 rejected.add(name)
                 continue
             if last is not None and last.kind not in FALLBACK_KINDS:
-                if cand.earned:
+                if cand.earned and self._usual_left(candidates[place + 1:]):
                     usual_only = True
                     continue
                 break

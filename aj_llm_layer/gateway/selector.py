@@ -162,7 +162,8 @@ class Selector:
         if not self.settings.open_to_proven or not self.providers[m.provider].spec.get("routing_privacy") or m.tier != request.tier or request.task_family in COMPARED \
                 or request.tools or any(x.tool_calls or x.tool_results for x in request.messages):
             return False
-        return self._gate(m, request.model_copy(update={"providers": (m.provider,)}), input_tokens) is None \
+        return self.ledger.known_privately(request.task_family, m.id, self.settings.min_samples) \
+            and self._gate(m, request.model_copy(update={"providers": (m.provider,)}), input_tokens) is None \
             and not self.health.resting(m.provider, m.id)
 
     def allowed(self, request: CompletionRequest) -> list[CatalogModel]:
@@ -312,8 +313,9 @@ class Selector:
         if strategy == "best_value":
             evidence = {m.id: m.evidence for m in engine_models}
             ms = typical_ms(self.ledger, request.task_family, [r.model_id for r in decision.eligible])
-            if not ms:       # real calls and self-tests can't be compared, but a slow newcomer still pays for being slow
-                ms = {i: median(t) for i in earned if (t := self.ledger.latencies(request.task_family, i, practice=False)
+            if not ms and any(r.model_id in earned for r in decision.eligible):
+                # Real calls and self-tests don't compare fairly, but a slow newcomer must not win for want of a comparison.
+                ms = {i: median(t) for i in evidence if (t := self.ledger.latencies(request.task_family, i, practice=False)
                                                        or self.ledger.latencies(request.task_family, i, practice=True))}
 
             def order(r):
