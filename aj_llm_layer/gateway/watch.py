@@ -20,7 +20,8 @@ from .brain_settings import BrainSettings
 log = logging.getLogger("aj.llm_layer.gateway.watch")
 EVERY = 120.0       # seconds
 IN_A_ROW = 2        # bad answers before the owner is told: one alone is often a passing network fault
-PARTS = {"keys": "no app key is set", "companies": "no AI company can take a call", "history": "the history store is away",
+PARTS = {"keys": "no app key is set", "companies": "no AI company can take a call",
+         "personal": "no company approved for personal data can take a call", "history": "the history store is away",
          "brain": "the brain has stopped"}
 
 
@@ -30,7 +31,7 @@ def addresses(env: dict[str, str]) -> list[str]:
     for raw in filter(None, map(str.strip, (env.get("AJ_LLM_WATCH_URLS") or "").split(","))):
         try:
             parts = urlsplit(raw)
-            good = parts.scheme == "https" and parts.hostname and not parts.username
+            good = parts.scheme == "https" and parts.hostname and not parts.username and parts.port != 0   # a bad port raises
         except ValueError:
             good = False
         if good:
@@ -83,7 +84,7 @@ class Watch:
             return ""
         if status not in ("degraded", "not_ready") or not isinstance(parts, dict):
             return f"answers, but not as AJ-LLM should (HTTP {response.status_code})."
-        down = ", ".join(text for part, text in PARTS.items() if parts.get(part) != "ok")
+        down = ", ".join(text for part, text in PARTS.items() if parts.get(part, "ok") != "ok")
         return ("can answer calls, but " if status == "degraded" else "can't answer calls: ") + down + "."
 
     def _send(self, text: str) -> bool:

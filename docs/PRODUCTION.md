@@ -31,7 +31,7 @@ Allow about 0.7 KB a call for the call record. 256 MB holds 400 days at several 
 | `AJ_LLM_CALL_LOG_DAYS` | `400`, so there is a year of calls to audit |
 | `AJ_LLM_STATE_REDIS_URL` | The store staging's history is in now |
 | `AJ_LLM_STATE_REDIS_MOVE_TO` | Production's own store |
-| `AJ_LLM_STATE_FROM_ENVIRONMENT` | `staging`: production starts from what staging has learned, and staging keeps its own |
+| `AJ_LLM_STATE_FROM_ENVIRONMENT` | Staging's own `AJ_ENVIRONMENT`, `staging`. Production starts from what it has learned about models. Spend, limits, benched companies, the call record and sent alerts stay behind |
 
 Leave out everything that starts with `AJ_LLM_LAYER_`: it belongs to the staging certification.
 
@@ -39,8 +39,8 @@ Leave out everything that starts with `AJ_LLM_LAYER_`: it belongs to the staging
 
 1. **Owner:** approve the paid plan and the store.
 2. **Owner:** put in the settings above. Secrets go straight into the host's page, never into a chat or a file.
-3. Deploy the version staging is running. The log must say `history_moved keys=N`. Then set `AJ_LLM_STATE_REDIS_URL` to production's own store too, and remove the two copying settings, so production no longer holds staging's address.
-4. Check `/readyz`: it must say `ready`, with all four parts `ok`. The first alert, "alerts are on", must reach Slack.
+3. Deploy the version staging is running. The log must say `history_moved keys=N`. `history_not_moved` means the name or an address is wrong: correct it and deploy again. Then set `AJ_LLM_STATE_REDIS_URL` to production's own store too, and remove the two copying settings, so production no longer holds staging's address.
+4. Check `/readyz`: it must say `ready`, with every part `ok`. The first alert, "alerts are on", must reach Slack.
 5. Set `AJ_LLM_WATCH_URLS` on staging to production's address.
 6. Send test calls with Caliber's new key: one ordinary, one streamed, one with the weekly limit at 0 to see it refuse. Put the limit back.
 7. Check that Caliber has its backup: its `/health` must say `llm_backup: true`.

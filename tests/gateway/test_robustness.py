@@ -16,7 +16,8 @@ from aj_llm_layer.gateway import (ErrorKind, Gateway, GatewayError, Message, Pro
 from aj_llm_layer.gateway import http as gateway_http
 from aj_llm_layer.gateway import router as gateway_router
 from aj_llm_layer.gateway.evidence import EvidenceLedger
-from aj_llm_layer.gateway.health import Add, MemoryStore, Put, RedisStore, moved
+from aj_llm_layer.gateway.app_limits import AppLimits
+from aj_llm_layer.gateway.health import Add, MemoryStore, ProviderHealth, Put, RedisStore, moved
 from aj_llm_layer.gateway.providers import AnthropicProvider, OpenAIProvider, RawCompletion
 from aj_llm_layer.gateway.providers.base import post_json
 from aj_llm_layer.gateway.responses import ResponsesError, ResponsesService
@@ -395,3 +396,29 @@ def test_a_copy_that_fails_keeps_the_old_store(two_redis):
     assert not moved(old, new)
     new.config_set("maxmemory", "0")
     assert moved(old, new) and RedisStore(new, environment="staging").hgetall("ev:writing:m") == {"calls": 7}
+
+
+def test_production_takes_staging_learning_but_not_its_money_or_troubles(two_redis):
+    old, new = two_redis
+    staging, now = RedisStore(old, environment="staging"), time.time()
+    staging.hincr("ev:accounting:m", "calls", 7)
+    staging.put("judge:5:m", "8:0", 3600)
+    AppLimits({"calibre": 100}, staging).settle("calibre", 0, 99)
+    health = ProviderHealth(staging)
+    health.record_failure("openai", ErrorKind.AUTH)
+    health.add_spend("openai", 50)
+    staging.apply([], [Put("credit:warned", "hello", "1", 3600), Put("use:calls:2026-12-30", "c", "{}", 3600)])
+    assert moved(old, new, ("staging", "production"))
+    after = RedisStore(new, environment="production")
+    assert after.hgetall("ev:accounting:m") == {"calls": 7} and after.fetch("judge:5:m") == "8:0"
+    assert AppLimits({"calibre": 100}, after).status("calibre")["left_usd"] == 100
+    assert ProviderHealth(after, spend_limits={"openai": 40}).blocked("openai") is None
+    assert len(list(new.scan_iter(match="*production:*"))) == 3      # those two and the index of names
+
+
+def test_a_wrong_environment_name_copies_nothing_and_can_be_corrected(two_redis):
+    old, new = two_redis
+    RedisStore(old, environment="default").hincr("ev:writing:m", "calls", 7)
+    assert not moved(old, new, ("staging", "production"))
+    assert moved(old, new, ("default", "production"))
+    assert RedisStore(new, environment="production").hgetall("ev:writing:m") == {"calls": 7}
