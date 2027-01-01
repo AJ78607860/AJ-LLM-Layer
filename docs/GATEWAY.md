@@ -108,7 +108,7 @@ The gateway tries the list in order. If a model fails in a way another model cou
 
 **Code review is picked across tiers.** See [choosing a code reviewer](#choosing-a-code-reviewer).
 
-High-stakes task families (`financial_analysis`) learn from results behind a high bar. A model is trusted with them only after 500 answers marked by people through `POST /v1/feedback`, at least 95% right at the low end of the range, with no more than 2% failed calls. Self-tests and verdicts sent with `X-AJ-Graded-By: check` never count towards that. A model that does badly is moved to the back at the ordinary bar (30 results), self-tests included. So is one whose latest checks (30 to 60 of them) fall below that bar, however good its marks from people. Until a model passes, these questions use the untested order. This replaces roadmap decision D3, which kept them off evidence altogether.
+High-stakes task families (`financial_analysis`) learn from results behind a high bar. A model is trusted with them only after 500 answers marked by people through `POST /v1/feedback`, at least 95% right at the low end of the range, with no more than 2% failed calls. Self-tests and verdicts sent with `X-AJ-Graded-By: check` never count towards that. A model that does badly is moved to the back at the ordinary bar (30 results), self-tests included. So is one whose latest checks (30 to 200 of them) fall below that bar (80% at most), however good its marks from people. Until a model passes, these questions use the untested order. This replaces roadmap decision D3, which kept them off evidence altogether.
 
 ## Every model on the market (v0.7)
 

@@ -30,7 +30,8 @@ from .health import Store
 LATENCY_WINDOW = 500
 CALL_TTL = 35 * 86400   # how long a call can still be graded: work approved at month end is decided weeks after the answer
 ENOUGH_REAL = 30     # graded real calls after which self-tests (practice.py) stop counting
-CHECKS_KEPT = 60     # latest programs' verdicts kept for each model on high-stakes work
+CHECKS_KEPT = 200    # latest programs' verdicts kept for each model on high-stakes work
+CHECKS_BAR = .8      # never stricter than this for checks alone: 30 perfect ones only prove 88%
 PRACTICE_KEPT = 60   # latest self-test results kept for each model and kind of task, so old behaviour fades
 OK, FAILED, TIMED_OUT = 0.0, 1.0, 2.0    # how a try ended, in the `tries:` list
 ENOUGH_TRIES = 30    # tries after which the latest alone say how reliable a model is, not its whole history
@@ -137,7 +138,7 @@ class EvidenceLedger:
             return False
         if self._clock() - float(self.store.fetch(f"lastcheck:{family}:{model}") or 0) > max_age:
             return False
-        return wilson_lower(int(sum(checks)), len(checks)) < min_quality
+        return wilson_lower(int(sum(checks)), len(checks)) < min(min_quality, CHECKS_BAR)
 
     def grade_call(self, call_id: str, correct: bool, *, app: str, new: bool = False, by: str = "person") -> dict:
         """Grade a previous call once. Only the app that made the call may grade it. `new`: the call was made a moment

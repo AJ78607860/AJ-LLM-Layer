@@ -222,7 +222,7 @@ def test_a_programs_verdict_never_wins_high_stakes_work(by):
     verdicts(gw, 500, True, by)
     row = gw.ledger.summary(FINANCE, HAIKU)
     assert "proven" not in finance(gw).values()
-    assert row["graded"] == row["self_tests"] == 0 and row["checks"] == row["checks_right"] == 60
+    assert row["graded"] == row["self_tests"] == 0 and row["checks"] == row["checks_right"] == 200
     verdicts(gw, 1, True, by, family="accounting")                                                # other work: an ordinary grade
     assert gw.ledger.summary("accounting", HAIKU)["graded"] == 1
 
@@ -237,8 +237,16 @@ def test_a_programs_verdicts_hold_a_model_back_however_good_its_marks_from_peopl
     verdicts(gw, 1, False, "check")
     assert finance(gw)[HAIKU] == "proven_poor"
     assert next(r for r in standing(gw, FINANCE) if r["model"] == HAIKU)["state"] == "poor"
-    verdicts(gw, 60, True, "check")                                                               # better since: people decide again
+    verdicts(gw, 200, True, "check")                                                              # better since: people decide again
     assert finance(gw)[HAIKU] == ("proven" if people == 500 else "untested")
+
+
+@pytest.mark.parametrize("checks", [30, 60, 200])
+def test_a_perfect_record_of_checks_never_holds_a_model_back_under_a_strict_bar(checks):
+    gw, _, _ = build(min_quality=0.95)
+    verdicts(gw, 500, True, "person")
+    verdicts(gw, checks, True, "check")
+    assert finance(gw)[HAIKU] == "proven"
 
 
 def test_blank_answers_still_cost_a_proven_model_its_place():
