@@ -38,8 +38,13 @@ services:
       # Most the brain may spend a day on checks and self-tests, in US dollars. 0 switches them off.
       - key: AJ_LLM_BRAIN_USD_PER_DAY
         value: "0.50"
+      # Other copies of the Layer to watch: production's address here, staging's on production.
+      - key: AJ_LLM_WATCH_URLS
+        sync: false
       # An https webhook (Slack-compatible) for budget, low-credit and outage alerts. Off until set.
       - key: AJ_LLM_ALERT_URL
+        sync: false
+      - key: AJ_LLM_APP_WEEKLY_LIMITS
         sync: false
       - key: AJ_LLM_APP_BUDGETS
         sync: false

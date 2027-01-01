@@ -377,6 +377,17 @@ def test_the_history_moves_once_and_whole(two_redis):
     assert moved(old, new) and after.hgetall("ev:writing:m") == {"calls": 8}        # a restart doesn't copy again
 
 
+def test_production_can_start_from_what_staging_learned(two_redis):
+    old, new = two_redis
+    RedisStore(old, environment="staging").hincr("ev:accounting:m", "calls", 7)
+    RedisStore(old, environment="other").hincr("ev:accounting:m", "calls", 99)
+    assert moved(old, new, ("staging", "production"))
+    after = RedisStore(new, environment="production")
+    assert after.hgetall("ev:accounting:m") == {"calls": 7} and after.keys("ev:") == ["ev:accounting:m"]
+    assert RedisStore(new, environment="staging").hgetall("ev:accounting:m") == {}
+    assert RedisStore(old, environment="staging").hgetall("ev:accounting:m") == {"calls": 7}       # staging keeps its own
+
+
 def test_a_copy_that_fails_keeps_the_old_store(two_redis):
     old, new = two_redis
     RedisStore(old, environment="staging").hincr("ev:writing:m", "calls", 7)

@@ -25,7 +25,7 @@ import re
 import secrets
 
 from ..errors import ErrorKind, ProviderError
-from ..providers.anthropic import token_counts
+from ..providers.anthropic import token_counts, with_room
 from ..providers.base import JSON_ONLY, cached_tokens
 from .items import Call, Conversation, Image, Kept, Msg, Result, Text, to_responses_items
 
@@ -173,8 +173,6 @@ def _anthropic_tool_choice(choice):
     return None, None
 
 
-SHORT_ANSWER = 2048
-THINKING_ROOM = 1024
 _EFFORT = {"none": "low", "minimal": "low", "low": "low", "medium": "medium", "high": "high", "xhigh": "xhigh",
            "max": "max"}
 
@@ -190,8 +188,7 @@ def anthropic_request(model: str, instructions: str | None, convo: Conversation,
     if wants_json(req.get("text")):
         system.append(JSON_ONLY)
     most, effort = int(req.get("max_output_tokens") or 4096), _EFFORT.get(_asked_effort(req))
-    if most < SHORT_ANSWER:       # Claude's thinking counts towards the limit, and used to leave nothing for the answer
-        most, effort = most + THINKING_ROOM, effort or "low"
+    most, effort = with_room(most, effort)
     body = {"model": model, "messages": messages, "max_tokens": most}
     if effort:
         body["output_config"] = {"effort": effort}

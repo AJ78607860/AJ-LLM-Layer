@@ -5,9 +5,10 @@ for the task and where the call came from (`ORIGIN`). No prompt, answer or key i
 
 What is kept (all days are UTC, all keys carry their own expiry):
 
-* `use:calls:<day>`   one row per call, 30 days (AJ_LLM_CALL_LOG_DAYS)
+* `use:calls:<day>`   one row per call, 30 days (AJ_LLM_CALL_LOG_DAYS, up to 400)
 * `use:detail:<day>`  per app: calls by task family, by selection reason and by quarter hour,
                         and how many were answered or failed in each hour, 62 days
+* `use:owner:<month>` what was done with the owner's key, and every refused try of it, 430 days
 * `use:auth:<day>`    failed sign-ins per app, 62 days
 * `use:day:<day>`     daily totals per app, provider and model, 430 days (more than 13 months)
 * `use:month:<month>` monthly totals per app, provider, model and task family, 430 days
@@ -36,6 +37,7 @@ DAY = 86400
 KEEP_CALLS = 30 * DAY      # one row per call; AJ_LLM_CALL_LOG_DAYS changes it
 KEEP_DETAIL = 62 * DAY
 KEEP_TOTALS = 430 * DAY   # 13 months is at most 397 days
+OWNER_MOST = 200          # different uses of the owner's key written in an hour
 SEP = "|"
 UNMATCHED = "?"
 ONLY_CHOICE = "only_choice"   # the app named a company that sells one model of the tier asked for: nothing was chosen
@@ -74,8 +76,8 @@ def call_log_seconds(env: dict[str, str]) -> int:
         days = int(env.get("AJ_LLM_CALL_LOG_DAYS") or KEEP_CALLS // DAY)
     except ValueError:
         days = 0
-    if not 1 <= days <= 90:
-        log.warning("AJ_LLM_CALL_LOG_DAYS must be 1 to 90: using %d", KEEP_CALLS // DAY)
+    if not 1 <= days <= 400:
+        log.warning("AJ_LLM_CALL_LOG_DAYS must be 1 to 400: using %d", KEEP_CALLS // DAY)
         return KEEP_CALLS
     return days * DAY
 
@@ -127,6 +129,7 @@ class Call:
     tools_sent: int = 0
     tools_used: int = 0
     tries: tuple[dict, ...] = ()  # every model and account asked, in order, when there is more to say than who answered
+    data_class: str = ""          # what the app said the call held: personal, code or non_personal
     purpose: str = ""             # the app's own label for the call: lower-case letters, digits and _ only
 
 
@@ -210,6 +213,7 @@ class UsageLedger:
         self._tools: dict[str, dict[str, float]] = {}   # key -> field -> amount, waiting to be written
         self._sizes: dict[tuple[str, str], int] = {}    # (app, tool) -> tokens its definition takes
         self._tools_flushed = 0.0
+        self._owner_seen: dict[tuple, int] = {}         # (action, detail, address) -> hour it was last written
 
     # -- writing -------------------------------------------------------------------
     def record(self, call: Call, decision: dict | None = None) -> None:
@@ -256,6 +260,29 @@ class UsageLedger:
             due = now - self._flushed >= 1
         if due:
             self.flush()
+
+    def owner(self, action: str, detail: str = "", *, always: bool = False) -> None:
+        """Something done, or tried, with the owner's key. The dashboard asks again every minute, so the same thing from
+        the same address is written once an hour, unless `always`. Past OWNER_MOST different ones in an hour, the rest are left out: a
+        flood of bad keys must not fill the store."""
+        try:
+            now, origin = self._clock(), ORIGIN.get()
+            hour, key = int(now // 3600), (action, detail, origin.get("address", ""))
+            with self._lock:
+                self._owner_seen = {k: h for k, h in self._owner_seen.items() if h == hour}
+                if not always and (key in self._owner_seen or len(self._owner_seen) >= OWNER_MOST):
+                    return
+                self._owner_seen[key] = hour
+            row = {"at": int(now), "action": action, "detail": detail, "address": origin.get("address", ""),
+                   "client": origin.get("client", "")}
+            self.store.apply([], [Put(f"use:owner:{month_of(now)}", secrets.token_hex(12), json.dumps(row), KEEP_TOTALS)])
+        except Exception as exc:  # noqa: BLE001 - the record must never lock the owner out
+            log.warning("owner_action_not_recorded error=%s", type(exc).__name__)
+
+    def owner_log(self, months: Iterable[str]) -> list[dict]:
+        """Newest first."""
+        return sorted((json.loads(v) for row in self.store.read_many([f"use:owner:{m}" for m in months]) for v in row.values()),
+                      key=lambda r: -r["at"])
 
     def flush(self) -> None:
         with self._lock:

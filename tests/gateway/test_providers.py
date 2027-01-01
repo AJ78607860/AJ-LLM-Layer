@@ -108,7 +108,7 @@ def test_anthropic_success_and_wire_format():
     assert seen["headers"]["x-api-key"] == "ak"
     assert seen["headers"]["anthropic-version"] == "2023-06-01"
     body = seen["body"]
-    assert body["system"] == "sys" and body["max_tokens"] == 99 and body["model"] == "claude-x"
+    assert body["system"] == "sys" and body["max_tokens"] == 99 + 1024 and body["output_config"] == {"effort": "low"} and body["model"] == "claude-x"
     assert "temperature" not in body and "top_p" not in body  # current Claude models reject sampling params (400)
     assert [m["role"] for m in body["messages"]] == ["user", "assistant", "user"]
     assert body["messages"][0]["content"] == "a\n\nb"

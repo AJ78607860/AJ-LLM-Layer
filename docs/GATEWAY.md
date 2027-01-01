@@ -266,6 +266,16 @@ With `AJ_LLM_ALERT_URL` set, `credit.py` checks the companies' own figures every
 - **The first message** after switching on says what is and isn't watched. It comes again if that changes.
 - **To get them in Slack:** create a Slack app with an incoming webhook, choose where it posts, and put its address in `AJ_LLM_ALERT_URL`. The address is a password: keep it out of chats and code.
 
+## When the Layer itself is down
+
+Every app depends on the Layer, so three things cover an outage of its own:
+
+- **`GET /readyz`** says whether calls can be answered, one word for each part: `keys`, `companies`, `history`, `brain`. It is `503` when calls can't be answered, and `200` with `degraded` when they can but a part needs a look. It names no app, company or figure. Use `/healthz` for the host's own health check, because a restart cures none of these.
+- **Two copies watch each other** (`watch.py`). Put the other copy's address in `AJ_LLM_WATCH_URLS`. Every two minutes its `/readyz` is read, and two bad answers in a row send one alert to `AJ_LLM_ALERT_URL`. Another follows when it works again. It is free. If the host takes both copies down at once, nobody is left to say so: the host's own notifications cover that.
+- **The app keeps a backup.** The Layer can't answer for itself once it is down, so an app that must not stop needs its own way to a model. It should use it only when `/healthz` doesn't answer either, never because the Layer refused a call (a spending limit). Caliber does this by running the same gateway inside itself.
+
+Going to production: [PRODUCTION.md](PRODUCTION.md).
+
 ## Using it
 
 **Over HTTP (recommended, works from any language):**
@@ -292,6 +302,8 @@ POST /v1/feedback      {"call_id","correct"}
 GET  /v1/models        leaderboard
 GET  /v1/supermarket   every model this app may choose, with price and privacy rating
 GET  /v1/status        per provider: key present, approval, available, bench, spend
+GET  /healthz          the process is running. For the host's own health check
+GET  /readyz           calls can really be answered. For a monitor outside; needs no key
 ```
 
 **In-process (Python services):** `from aj_llm_layer.gateway import Gateway`, then `Gateway().complete(...)`, `.stream(...)`, `.feedback(...)` and `.leaderboard()`.
@@ -387,6 +399,7 @@ GET /v1/admin/usage/daily?days=397&app=calibre  daily totals per app and model
 GET /v1/admin/usage/market?status=picked          every model on the market, OpenRouter first, and who sells it
 GET /v1/admin/usage/calls?limit=100&app=calibre one row per call, last 30 days
 GET /v1/admin/usage/live                         the calls being answered now, and the last five minutes
+GET /v1/admin/usage/owner?months=1               what was done with the owner's key, and refused tries of it
 GET /v1/admin/usage/news                         what the News page shows, as last read
 ```
 
@@ -407,13 +420,14 @@ With a `period`, the calls endpoint returns only the calls in it, and how many m
 
 The extra keys can manage an account, so give each the least it needs. OpenRouter's can be limited to Billing, read only ([create it here](https://openrouter.ai/settings/management-keys)). [OpenAI's](https://platform.openai.com/settings/organization/admin-keys) and [Anthropic's](https://platform.claude.com/keys/admin-keys) are full admin keys, and Anthropic's needs an organisation, not an individual account. The Layer only reads with them, sends each to its own company alone, and never uses them for a call. If a company fails to answer, its last figures stay, with their time.
 
-**What is recorded** (`usage.py`): app, provider, model, task family, tier, tokens in and out, cost, latency, how the call ended, why that model was chosen, and the grade once there is one. Each call's row also keeps the app's short `purpose` label and where the call came from: the `X-AJ-Source` header, the client program and the address. Never a prompt, an answer or a key.
+**What is recorded** (`usage.py`): app, provider, model, task family, tier, tokens in and out, cost, latency, how the call ended, why that model was chosen, and the grade once there is one. Each call's row also keeps what the app said the call held (`data_class`: personal, private code or not personal), its short `purpose` label and where the call came from: the `X-AJ-Source` header, the client program and the address. Never a prompt, an answer or a key.
 
 **Say where calls come from.** Send `X-AJ-Source`, such as a repository or a workflow (`LLMClient(..., source="billing worker")` does this). It is a label for the owner to read and is never trusted. Don't put personal data in it or in `purpose`. `AJ_LLM_KEY_NOTES` adds the owner's own note about each key.
 
 | Kept | For |
 |---|---|
-| One row per call, with its purpose and origin | 30 days (`AJ_LLM_CALL_LOG_DAYS`, 1 to 90) |
+| One row per call, with its purpose and origin | 30 days (`AJ_LLM_CALL_LOG_DAYS`, 1 to 400) |
+| What was done with the owner's key, from which address and program, and every refused try of it | 430 days |
 | Daily detail (task family, reason chosen, quarter hour) and failed sign-ins | 62 days |
 | Daily totals per app and model, monthly totals per app, model and task family | 430 days (over 13 months) |
 
@@ -467,13 +481,15 @@ AJ approved OpenAI, Anthropic and xAI for private source code on 27 December 202
 | `AJ_LLM_APP_WEEKLY_LIMITS` | `{"quadrahelm":250}` USD per week (from Monday, UTC) for each app. **Stops its calls** once the next one might not fit: `402` with `app_limit` (`429` on `/v1/responses`). An amount that can't be read counts as 0. An app reads its own with `GET /v1/limit`. Needs `AJ_LLM_STATE_REDIS_URL` to survive a restart | no limits |
 | `AJ_LLM_DAILY_ALERTS` | `{"caliber_qa":20}` USD for each app in one day (UTC). Raises one alert that day; never blocks a call. `0` switches one off | `caliber_qa` 20 |
 | `OPENROUTER_MANAGEMENT_KEY`, `OPENROUTER_MANAGEMENT_KEY_2`, `OPENAI_ADMIN_KEY`, `ANTHROPIC_ADMIN_KEY` | Read the account's balance, limit and spend for the dashboard and alerts. Never used for a call | those figures say which key they need |
-| `AJ_LLM_CALL_LOG_DAYS` | Days each call's row is kept, 1 to 90 | 30 |
+| `AJ_LLM_CALL_LOG_DAYS` | Days each call's row is kept, 1 to 400. About 0.7 KB a call | 30 |
 | `AJ_LLM_KEY_NOTES` | JSON notes shown beside each key, such as `{"qa": "Code review on GitHub"}` | none |
 | `AJ_LLM_BRAIN_USD_PER_DAY` | Most the brain may spend a day on checks and self-tests. 0 switches them off | 0.50 |
 | `AJ_LLM_ALERT_URL` | https webhook for alerts, Slack-compatible | no alerts |
+| `AJ_LLM_WATCH_URLS` | Addresses of other copies of the Layer to watch, with commas between them. Needs `AJ_LLM_ALERT_URL` | none |
 | `AJ_LLM_LOW_CREDIT_USD` | Dollars left at a company that count as low | `10` |
 | `AJ_LLM_STATE_REDIS_URL` | Share credit, health, evidence and usage history across replicas and restarts | in-memory |
 | `AJ_LLM_STATE_REDIS_MOVE_TO` | Another Redis to copy that history to, once, and then use | none |
+| `AJ_LLM_STATE_FROM_ENVIRONMENT` | With the setting above: copy only this environment's history, and keep it as this service's own. `staging` lets production start from what staging learned | copies all, unchanged |
 | `AJ_LLM_ADMIN_KEY` | Owner key for the dashboard, its endpoints and the reset endpoint (32+ chars) | all of them off (503) |
 | `AJ_LLM_PROVIDER_ORDER` | Loads only these companies, in this order for `ordered` mode | every company with a key |
 | `AJ_LLM_<PROVIDER>_MODEL_<TIER>` | `ordered` mode only | cheapest in the tier |
@@ -486,7 +502,13 @@ Generate a key: `python -c "import secrets; print(secrets.token_urlsafe(48))"`.
 - OpenRouter prices were read from its live list on 2026-12-28. Other prices added that day come from the LiteLLM list and are marked `price_verified: false`, except DeepSeek's.
 - An unknown model ID doesn't break anything. The gateway falls through to the next model.
 
+## Short limits on Claude
+
+Claude's thinking counts towards `max_tokens`. Below 2,048 it gets 1,024 more to think in and thinks at low effort unless the call sets `effort`, on `/v1/complete` as on `/v1/responses`. A short limit used to leave nothing for the answer.
+
 ## Going live (each step needs owner approval)
+
+The current steps are in [PRODUCTION.md](PRODUCTION.md). These were the first ones.
 
 1. Merge this PR.
 2. Staging:
@@ -501,5 +523,4 @@ Generate a key: `python -c "import secrets; print(secrets.token_urlsafe(48))"`.
 ## Not yet built
 
 - Images and audio.
-- Budgets that block calls (CostOS). `AJ_LLM_APP_BUDGETS` only raises alerts.
 - Reusing answers to repeated prompts. It would mean keeping replies, which the Layer never does.
