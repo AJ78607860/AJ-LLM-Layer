@@ -236,11 +236,12 @@ class Gateway:
         if request.model_pool != "private" or request.model or request.providers or request.wants_open \
                 or not (first or any(a.outcome.startswith(_FALLBACK_SKIPS) for a in skipped)):
             return []
-        names = tuple(n for n in self.config.backups if n in self._providers and n not in {c.provider for c in first})
+        names = tuple(n for n in self.config.backups if n in self._providers)
         if not names:
             return []
         found = self.selector.shortlist(request.model_copy(update={"providers": names}))[0]
-        return [replace(c, selection=BACKUP) for c in found]
+        asked = {(c.provider, c.model) for c in first}
+        return [replace(c, selection=BACKUP) for c in found if (c.provider, c.model) not in asked]
 
     def retry_after(self, attempts) -> float | None:
         """Seconds until the first of these providers that said "too many requests" may be asked again."""

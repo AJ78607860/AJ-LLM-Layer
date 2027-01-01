@@ -22,7 +22,8 @@ AJ_LLM_APP_MODELS                       optional JSON {"calibre": "private", "qu
                                         models each app may use (see APP_MODELS below)
 AJ_LLM_PRIVATE_PROVIDERS                providers the owner confirms as private, on top of those rated private
 AJ_LLM_AUTO_PROVIDERS                   providers the Layer may pick by itself for an app on private models,
-                                        default "openai,anthropic"; others need naming in the request
+                                        default "openai,anthropic"; others need naming in the request, or a model
+                                        proven for the task (AJ_LLM_OPEN_TO_PROVEN=off stops that)
 AJ_LLM_OFF_PROVIDERS                    companies not used even with a key set, default "qwen,moonshot,zai" (their models
                                         come from OpenRouter); "none" to use every company with a key
 AJ_LLM_SECOND_KEY_FIRST                 companies whose second key (<KEY>_2) is used first, with the first as its backup,
@@ -68,8 +69,9 @@ KNOWN_PROVIDERS = tuple(SPECS)
 # Privacy ratings that count as private. "routed": a gateway that passes calls on, where the Layer demands
 # hosts that keep nothing on every private call. "setting", "unclear" and "weak" don't count.
 PRIVATE_RATINGS = frozenset({"private", "routed"})
-# Picked by the Layer itself for an app on private models. Any other company is used only by a request that names
-# it in `providers`, so adding a key doesn't send an app's existing traffic to a new company.
+# Picked by the Layer itself for an app on private models. Any other company is used by a request that names it in
+# `providers`, or for a model already proven at that kind of task (selector._earned; owner's choice, 1 Jan 2027). So adding
+# a key never sends an app's traffic to an untested model.
 AUTO_PROVIDERS = ("openai", "anthropic")
 # Asked on a private call only when every company above has failed. It must be rated private, and the call's data must
 # be approved for it as usual. Owner's choice, 31 Dec 2026.
