@@ -7,7 +7,7 @@ from aj_llm_layer.gateway.catalog import TIER_RANK
 from aj_llm_layer.gateway.types import CompletionRequest, Message
 
 NOW = 1_798_459_200.0            # 28 Dec 2026
-ROUTER = {"OPENAI_API_KEY": "o", "OPENROUTER_API_KEY": "r"}
+ROUTER = {"OPENAI_API_KEY": "o", "ANTHROPIC_API_KEY": "a", "OPENROUTER_API_KEY": "r"}
 
 
 def row(model, tin, tout, score, *, tools=True, days=30, context=200_000, **more):
@@ -87,12 +87,19 @@ def test_a_model_whose_hosts_keep_prompts_is_only_for_open_calls(pool, data, off
     assert ("maker/keeps-prompts-1" in names) is offered and "maker/quick-1" in names
 
 
-def test_an_app_on_private_models_is_never_moved_to_a_newcomer():
+def test_an_app_on_private_models_is_never_moved_to_an_untested_newcomer():
     gw, state = shop(GOOD)
     renew(gw, state)
     ask = CompletionRequest(messages=(Message(role="user", content="hi"),), tier="fast", task_family="conversation", data_class="non_personal")
     request, _ = gw.resolve(ask, "calibre")
-    assert {c.provider for c in gw.selector.shortlist(request)[0]} == {"openai"}
+    assert {c.provider for c in gw.selector.shortlist(request)[0]} == {"openai", "anthropic"}
+
+
+@pytest.mark.parametrize("env,name", [({}, "x-ai/grok-4.7"), ({"XAI_API_KEY": "x"}, None)])
+def test_a_model_we_have_no_direct_key_for_joins_through_openrouter(env, name):
+    gw, state = shop([row("x-ai/grok-4.7", 2, 6, 34)], env)
+    renew(gw, state)
+    assert list(joined(gw)) == ([name] if name else [])
 
 
 def test_every_tier_has_a_rule():

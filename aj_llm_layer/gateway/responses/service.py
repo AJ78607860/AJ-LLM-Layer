@@ -211,7 +211,7 @@ class ResponsesService:
         instructions = body.get("instructions")
 
         request, understanding = self.gw.resolve(self._routing_request(body, convo, data_class, model_pool), app)
-        candidates, attempts, _ = self.gw.ready(request, app)
+        candidates, attempts, _ = self.gw.ready(request, app, open_to_proven=False)     # only OpenAI and Anthropic have this API
         candidates = [c for c in candidates if c.selection != BACKUP]      # a gateway can't take this API's calls
         if previous is not None:   # keep a tool loop on the model that started it, when it's still usable
             sticky = [c for c in candidates if (c.provider, c.model) == (previous.provider, previous.model)]

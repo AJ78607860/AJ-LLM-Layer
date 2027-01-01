@@ -486,7 +486,7 @@ def _findings(gateway, month, boards) -> tuple[list[dict], list[dict]]:
         cheaper = []
         for r in rows.values():
             if not _may_use(gateway, app, r, provider) or limited and r["provider"] != provider:
-                continue      # the Layer never moves an app to a company it has to name itself
+                continue      # a saving there isn't promised: only some of an app's calls may go to it
             per_call = gateway._cost(r["model"], Usage(input_tokens=int(u.get("in", 0) / done),
                                                        output_tokens=int(u.get("out", 0) / done)))
             if r["model"] != model and per_call is not None and per_call * done < u["cost"] * (1 - MIN_FINDING_SHARE):
@@ -527,7 +527,8 @@ def _findings(gateway, month, boards) -> tuple[list[dict], list[dict]]:
 
 
 def _may_use(gateway, app: str, row: dict, provider: str) -> bool:
-    """Whether the Layer could send this app's calls to that model by itself."""
+    """Whether the Layer could send this app's calls to that model by itself, whatever the call. A proven OpenRouter model may also
+    win some of a private app's calls (selector._earned), which isn't counted here."""
     cfg = next((p for p in gateway.config.providers if p.name == row["provider"]), None)
     if cfg is None or row["provider"] == provider:
         return True

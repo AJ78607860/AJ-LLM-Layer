@@ -6,11 +6,12 @@ the brain picks from; one that stops passing, or is no longer sold, leaves it. T
 A model joins when it has all of these:
 * a price, tool use, and a first listing within the last year;
 * a published score (Artificial Analysis's intelligence index, which OpenRouter's list carries) at or above its tier's;
-* no copy already on the shelf, and no variant suffix such as `:free`.
+* no copy already on the shelf from a company we have a key for, and no variant suffix such as `:free`.
 
 Its tier comes from its price, so it competes with models that cost about the same. Joining only lets a model be tried:
 it has to earn its place on evidence like any other. Privacy rules and data approvals are untouched, a model no
-zero-retention host sells is kept from private calls, and an app on private models still gets OpenRouter only by name.
+zero-retention host sells is kept from private calls, and an app on private models gets a newcomer only once it is proven
+(selector.py).
 """
 from __future__ import annotations
 
@@ -40,12 +41,15 @@ def tier_of(item) -> str | None:
     return tier if item.score >= lowest else None
 
 
-def shelved(catalog: Catalog, listed: dict, now: float, disabled: set[str] = frozenset()) -> tuple[Catalog, list[dict]]:
-    """The catalogue with today's newcomers, and what joined or left. An empty list, such as a failed read, changes nothing."""
+def shelved(catalog: Catalog, listed: dict, now: float, disabled: set[str] = frozenset(),
+            keyed: set[str] | None = None) -> tuple[Catalog, list[dict]]:
+    """The catalogue with today's newcomers, and what joined or left. An empty list, such as a failed read, changes nothing.
+    `keyed`: the companies we have a key for. A model we could only buy from a company without one doesn't count as ours,
+    or its entry would keep OpenRouter's copy out (Grok, until 1 Jan 2027)."""
     if not listed:
         return catalog, []
     ours = [m for m in catalog.models if not m.joined]
-    before, known = {m.id: m for m in catalog.models if m.joined}, {bare(m.id) for m in ours}
+    before, known = {m.id: m for m in catalog.models if m.joined}, {bare(m.id) for m in ours if keyed is None or m.provider in keyed}
     good = [(item, tier) for item in listed.values() if item.model not in disabled and bare(item.model) not in known
             and now - item.released <= YEAR and (tier := tier_of(item))]
     good.sort(key=lambda x: (-x[0].score, x[0].output, x[0].model))
@@ -64,7 +68,7 @@ def shelved(catalog: Catalog, listed: dict, now: float, disabled: set[str] = fro
 def refresh(gateway, disabled: set[str]) -> list[dict]:
     if SELLER not in gateway.selector.available:
         return []
-    catalog, changes = shelved(gateway.catalog, gateway.market.live(SELLER), gateway.wall(), disabled)
+    catalog, changes = shelved(gateway.catalog, gateway.market.live(SELLER), gateway.wall(), disabled, gateway.selector.available)
     if catalog is not gateway.catalog:
         gateway.use_catalog(catalog)
         log.warning("newcomers shelf=%s joined=%s left=%s", sum(m.joined for m in catalog.models),
