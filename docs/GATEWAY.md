@@ -464,6 +464,7 @@ AJ approved OpenAI, Anthropic and xAI for private source code on 27 December 202
 | `AJ_LLM_CODE_PROVIDERS` | Providers approved for private source code (`data_class: "code"`). Separate from personal data | same as `AJ_LLM_PERSONAL_DATA_PROVIDERS` |
 | `AJ_LLM_SPEND_LIMITS` | `{"openai":20,"anthropic":50}` USD per month | no limit |
 | `AJ_LLM_APP_BUDGETS` | `{"aj_assistant":320,"calibre":420}` USD per month for each app. Raises an alert on the dashboard; never blocks a call | no budgets |
+| `AJ_LLM_APP_WEEKLY_LIMITS` | `{"quadrahelm":250}` USD per week (from Monday, UTC) for each app. **Stops its calls** once the next one might not fit: `402` with `app_limit` (`429` on `/v1/responses`). An amount that can't be read counts as 0. An app reads its own with `GET /v1/limit`. Needs `AJ_LLM_STATE_REDIS_URL` to survive a restart | no limits |
 | `AJ_LLM_DAILY_ALERTS` | `{"caliber_qa":20}` USD for each app in one day (UTC). Raises one alert that day; never blocks a call. `0` switches one off | `caliber_qa` 20 |
 | `OPENROUTER_MANAGEMENT_KEY`, `OPENROUTER_MANAGEMENT_KEY_2`, `OPENAI_ADMIN_KEY`, `ANTHROPIC_ADMIN_KEY` | Read the account's balance, limit and spend for the dashboard and alerts. Never used for a call | those figures say which key they need |
 | `AJ_LLM_CALL_LOG_DAYS` | Days each call's row is kept, 1 to 90 | 30 |

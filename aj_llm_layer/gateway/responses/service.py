@@ -12,12 +12,13 @@ app's existing error handling keeps working.
 """
 from __future__ import annotations
 
+import json
 import logging
 import time
 from dataclasses import dataclass
 from typing import Iterator
 
-from ..errors import FALLBACK_KINDS, MODEL_FAULTS, RETRY_KINDS, ErrorKind, ProviderError
+from ..errors import FALLBACK_KINDS, MODEL_FAULTS, RETRY_KINDS, ErrorKind, GatewayError, ProviderError
 from ..providers.base import Delta
 from ..types import Attempt, CompletionRequest, Message, Usage
 from .events import Events
@@ -41,6 +42,7 @@ _BUILD = {"openai": (openai_request, "/responses", openai_output),
 
 # Failure -> (HTTP status, OpenAI error type, OpenAI error code). Credit problems keep OpenAI's
 # `insufficient_quota` code so callers classify them exactly as before.
+NO_OUTPUT_LIMIT = 64_000     # tokens held against an app's weekly limit when the call names no maximum
 _ERROR = {
     ErrorKind.QUOTA: (429, "insufficient_quota", "insufficient_quota"),
     ErrorKind.RATE_LIMIT: (429, "rate_limit_error", "rate_limit_exceeded"),
@@ -49,6 +51,7 @@ _ERROR = {
     ErrorKind.AUTH: (503, "server_error", "upstream_auth"),        # the Layer's provider key, not the caller's
     ErrorKind.NOT_CONFIGURED: (503, "server_error", "no_provider_available"),
     ErrorKind.TOO_COSTLY: (503, "server_error", "call_too_large"),
+    ErrorKind.APP_LIMIT: (429, "insufficient_quota", "app_limit"),
     ErrorKind.BAD_REQUEST: (400, "invalid_request_error", "upstream_rejected"),
     ErrorKind.REFUSED: (400, "invalid_request_error", "content_policy_violation"),
 }
@@ -218,6 +221,13 @@ class ResponsesService:
                   live=self.gw.now_live(app, request))
 
         started = time.monotonic()
+        try:
+            most = body.get("max_output_tokens")     # without one, the company's own maximum applies
+            self.gw.admit(run, attempts, self.gw._clock(), chars=len(json.dumps([body, convo.items], default=str)),
+                          tokens_out=most if isinstance(most, int) and most > 0 else NO_OUTPUT_LIMIT)
+        except GatewayError as exc:
+            status, etype, code = _ERROR[exc.kind]
+            raise ResponsesError(status, str(exc), etype, code, attempts=exc.attempts) from None
         try:
             return (yield from self._run(
                 run, attempts, started, body=body, convo=convo, previous=previous, data_class=data_class, tools=tools,

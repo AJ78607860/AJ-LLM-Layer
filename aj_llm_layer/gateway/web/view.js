@@ -45,7 +45,7 @@ const inWords = (n) => ['no', 'one', 'two', 'three', 'four', 'five', 'six', 'sev
 const familyName = (f) => plain(f);
 const provider = (p) => ({ openai: 'OpenAI', anthropic: 'Anthropic', xai: 'xAI', openrouter: 'OpenRouter', deepseek: 'DeepSeek', qwen: 'Alibaba Qwen', moonshot: 'Moonshot', zai: 'Z.ai', gemini: 'Google Gemini', bedrock: 'Amazon Bedrock', minimax: 'MiniMax' }[p] || plain(p));
 const unbroken = (id) => id.replace(/-/g, '\u2060-\u2060');
-const ENDED = { timeout: 'timed out', rate_limit: 'rate limited', unavailable: 'provider outage', quota: 'out of credit', auth: 'provider refused our key', refused: 'refused', bad_request: 'request not accepted', not_configured: 'no model available', too_costly: 'too large a call for the account', internal: 'gateway fault' };
+const ENDED = { timeout: 'timed out', rate_limit: 'rate limited', unavailable: 'provider outage', quota: 'out of credit', auth: 'provider refused our key', refused: 'refused', bad_request: 'request not accepted', not_configured: 'no model available', too_costly: 'too large a call for the account', app_limit: 'over its weekly limit', internal: 'gateway fault' };
 /* the likely range of a quality score, and how many of its grades are real answers */
 const range = (r) => r.accuracy_lower_bound == null ? '–' : r.accuracy_upper_bound == null ? pc(r.accuracy_lower_bound) : `${Math.round(r.accuracy_lower_bound * 100)}–${pc(r.accuracy_upper_bound)}`;
 const marks = (r) => r.self_tests ? `${num(r.graded - r.self_tests)} real, ${num(r.self_tests)} own tests` : r.graded ? num(r.graded) + ' real' : '0';
@@ -55,7 +55,7 @@ const tryText = (t, same) => `${provider(t.provider)}${t.account ? ' account ' +
 const failedTries = (c) => (c.tries || []).filter((t) => t.outcome !== 'ok').map((t) => tryText(t, c.model));
 const accountOf = (c) => { const last = c.ok && (c.tries || []).filter((t) => t.outcome === 'ok').pop(); return last && last.account || ''; };
 const ended = (k) => ENDED[k] || plain(k).toLowerCase();
-const MOSTLY = { timeout: 'timeouts', rate_limit: 'rate limits', unavailable: 'provider outages', refused: 'refusals', bad_request: 'requests not accepted', too_costly: 'calls too large for the account', internal: 'gateway faults' };
+const MOSTLY = { timeout: 'timeouts', rate_limit: 'rate limits', unavailable: 'provider outages', refused: 'refusals', bad_request: 'requests not accepted', too_costly: 'calls too large for the account', app_limit: 'calls over its weekly limit', internal: 'gateway faults' };
 const mostly = (k) => MOSTLY[k] || ended(k);
 
 function viewModel(d, ui) {
