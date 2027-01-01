@@ -485,7 +485,7 @@ class RedisStore:
 
         def parse(raw):
             return raw.decode() if isinstance(raw, bytes) else raw
-        if key.startswith("lastgrade:"):
+        if key.startswith(("lastgrade:", "lastcheck:")):
             return self._read(key, ask, parse, lambda: self._local.fetch(key))
         # A call id or a grade: what this process wrote is known here at once; anything else is asked of Redis.
         known = self._local.fetch(key) if self._remember else None

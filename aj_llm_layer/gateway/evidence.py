@@ -24,12 +24,13 @@ from math import ceil
 from typing import Callable, NamedTuple
 
 from ..routing.contracts import Evidence
-from ..routing.eligibility import quality_lower
+from ..routing.eligibility import quality_lower, wilson_lower
 from .health import Store
 
 LATENCY_WINDOW = 500
 CALL_TTL = 35 * 86400   # how long a call can still be graded: work approved at month end is decided weeks after the answer
 ENOUGH_REAL = 30     # graded real calls after which self-tests (practice.py) stop counting
+CHECKS_KEPT = 60     # latest programs' verdicts kept for each model on high-stakes work
 PRACTICE_KEPT = 60   # latest self-test results kept for each model and kind of task, so old behaviour fades
 OK, FAILED, TIMED_OUT = 0.0, 1.0, 2.0    # how a try ended, in the `tries:` list
 ENOUGH_TRIES = 30    # tries after which the latest alone say how reliable a model is, not its whole history
@@ -122,18 +123,26 @@ class EvidenceLedger:
         self.store.put(f"lastgrade:{family}:{model}", str(int(self._clock())), 180 * 86400)
 
     def checked(self, family: str, model: str, correct: bool) -> None:
-        """A program's verdict on high-stakes work. It counts as a self-test does: it can hold a model back, and never
-        helps one past HIGH_BAR, which takes answers marked by people."""
-        key, tests = self._key(family, model), tests_name(family)
-        self.store.hincr(key, tests, 1)
-        self.store.hincr(key, "checked", 1)      # these were real calls, so their cost is already counted
-        self.store.push_capped(f"{tests}:{family}:{model}", float(correct), PRACTICE_KEPT)
-        self.store.put(f"lastgrade:{family}:{model}", str(int(self._clock())), 180 * 86400)
+        """A program's verdict on high-stakes work, kept apart from people's marks and from self-tests. It never helps a
+        model past HIGH_BAR and never makes old marks look fresh. Enough bad ones hold a model back (fails_checks)."""
+        self.store.push_capped(f"checks:{family}:{model}", float(correct), CHECKS_KEPT)
+        self.store.put(f"lastcheck:{family}:{model}", str(int(self._clock())), 180 * 86400)
+
+    def fails_checks(self, family: str, model: str, *, min_samples: int, min_quality: float, max_age: float) -> bool:
+        """Do programs' verdicts alone show this model is bad at high-stakes work, however good its marks from people?"""
+        if family not in HIGH_STAKES:
+            return False
+        checks = self.store.get_list(f"checks:{family}:{model}")
+        if len(checks) < min(min_samples, CHECKS_KEPT):
+            return False
+        if self._clock() - float(self.store.fetch(f"lastcheck:{family}:{model}") or 0) > max_age:
+            return False
+        return wilson_lower(int(sum(checks)), len(checks)) < min_quality
 
     def grade_call(self, call_id: str, correct: bool, *, app: str, new: bool = False, by: str = "person") -> dict:
         """Grade a previous call once. Only the app that made the call may grade it. `new`: the call was made a moment
-        ago, so nobody can have graded it and there is nothing to ask the store. `by`: "person", or "check" when a
-        program decided; they differ only for high-stakes work."""
+        ago, so nobody can have graded it and there is nothing to ask the store. `by`: "person"; anything
+        else is a program's verdict. They differ only for high-stakes work."""
         raw = self.store.fetch(f"call:{call_id}")
         if raw is None:
             raise KeyError("unknown or expired call")
@@ -143,7 +152,7 @@ class EvidenceLedger:
         if not new and self.store.fetch(f"graded:{call_id}") is not None:
             raise ValueError("call already graded")
         self.store.put(f"graded:{call_id}", "1", CALL_TTL)
-        if by == "check" and call["family"] in HIGH_STAKES:
+        if by != "person" and call["family"] in HIGH_STAKES:
             self.checked(call["family"], call["model"], correct)
         else:
             self.grade(call["family"], call["model"], correct)
@@ -225,8 +234,10 @@ class EvidenceLedger:
         ev = self.evidence(family, model)
         cost, priced = h.get("cost", 0.0), calls
         if tests:
-            cost, priced = cost + h.get(tests_name(family) + "_cost", 0.0), calls + int(h.get(tests_name(family), 0) - h.get("checked", 0))
+            cost, priced = cost + h.get(tests_name(family) + "_cost", 0.0), calls + int(h.get(tests_name(family), 0))
+        checks = self.store.get_list(f"checks:{family}:{model}") if family in HIGH_STAKES else []
         return {"calls": calls, "graded": graded, "self_tests": tests, "correct": correct,
+                "checks": len(checks), "checks_right": int(sum(checks)),      # programs' verdicts, not part of `graded`
                 "accuracy": round(correct / graded, 4) if graded else None,
                 "accuracy_lower_bound": round(quality_lower(_as_model(ev)), 4) if ev else None,
                 "failure_rate": round(sum(self._reliability(family, model, h)), 4) if calls else None,

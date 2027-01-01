@@ -108,7 +108,7 @@ The gateway tries the list in order. If a model fails in a way another model cou
 
 **Code review is picked across tiers.** See [choosing a code reviewer](#choosing-a-code-reviewer).
 
-High-stakes task families (`financial_analysis`) learn from results behind a high bar. A model is trusted with them only after 500 answers marked by people through `POST /v1/feedback`, at least 95% right at the low end of the range, with no more than 2% failed calls. Self-tests and verdicts sent with `X-AJ-Graded-By: check` never count towards that. A model that does badly is moved to the back at the ordinary bar (30 results), self-tests included. Until a model passes, these questions use the untested order. This replaces roadmap decision D3, which kept them off evidence altogether.
+High-stakes task families (`financial_analysis`) learn from results behind a high bar. A model is trusted with them only after 500 answers marked by people through `POST /v1/feedback`, at least 95% right at the low end of the range, with no more than 2% failed calls. Self-tests and verdicts sent with `X-AJ-Graded-By: check` never count towards that. A model that does badly is moved to the back at the ordinary bar (30 results), self-tests included. So is one whose latest checks (30 to 60 of them) fall below that bar, however good its marks from people. Until a model passes, these questions use the untested order. This replaces roadmap decision D3, which kept them off evidence altogether.
 
 ## Every model on the market (v0.7)
 
@@ -173,8 +173,8 @@ company and model that answered one of the brain's own test questions. Each mode
 ## How it learns which model is best
 
 - **Every call is measured automatically:** success or failure, timeouts, latency and real cost, recorded for each task family and model. Failures count over the latest 200 tries. Refusals about our own account (no credit, a bad key, too many requests) never count against a model.
-- **Correctness comes from grading.** Each reply includes a `call_id`. Send `POST /v1/feedback {"call_id": "...", "correct": true|false}` from the app's own checks, from a user's thumbs up or down, or from an evaluation run. A call can be graded once, within 35 days, and only by the app that made it.
-- **Say who decided.** Send `X-AJ-Graded-By: check` when a program decided, and `person` (or nothing) when a person did. Both count the same, except for high-stakes work: there a program's verdict counts like a self-test.
+- **Correctness comes from grading.** Each reply includes a `call_id`. Send `POST /v1/feedback {"call_id": "...", "correct": true|false}` from the app's own checks, from a user's thumbs up or down, or from an evaluation run. A call can be graded once, within 35 days, and only by the app that made it. Without Redis, a busy Layer forgets calls sooner.
+- **Say who decided.** Send `X-AJ-Graded-By: check` when a program decided, and `person` (or nothing) when a person did. Both count the same, except for high-stakes work: there a program's verdict can only hold a model back.
 - **Objective checks grade automatically.** If an answer was asked for as JSON and isn't valid JSON, it is graded wrong. A code fence round valid JSON is fine, and `/v1/complete` removes it.
 - **`GET /v1/models?task_family=coding`** is the leaderboard. For each model it shows price, calls, graded answers, accuracy and its lower bound, failure rate, p95 latency and cost per correct answer.
 
@@ -432,7 +432,7 @@ The extra keys can manage an account, so give each the least it needs. OpenRoute
 | Daily detail (task family, reason chosen, quarter hour) and failed sign-ins | 62 days |
 | Daily totals per app and model, monthly totals per app, model and task family | 430 days (over 13 months) |
 
-- **History needs Redis.** Without `AJ_LLM_STATE_REDIS_URL` it is lost on restart, and the dashboard says so. Use an instance that saves to disk and has the `noeviction` policy, or old totals can vanish early. Allow roughly 0.7 KB per call for the 30 days of rows, plus about 10 MB for 13 months of totals.
+- **History needs Redis.** Without `AJ_LLM_STATE_REDIS_URL` it is lost on restart, and the dashboard says so. Use an instance that saves to disk and has the `noeviction` policy, or old totals can vanish early. Allow roughly 0.7 KB per call for the 30 days of rows, about 0.5 KB per call for the 35 days it can be graded, and about 10 MB for 13 months of totals.
 - **History starts on the day this is deployed.** Earlier calls can't be recovered.
 - **Counting never blocks an answer.** If Redis is down, calls carry on and the dashboard says figures may be missing.
 - Days and months are UTC. Costs are token usage at catalogue prices, not the provider's invoice.

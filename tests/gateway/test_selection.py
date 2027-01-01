@@ -207,31 +207,68 @@ def test_a_model_that_is_bad_at_finance_is_held_back_at_the_usual_bar():
     assert found["claude-haiku-5-5"] == "proven_poor" and found["gpt-6.1-terra"] == "untested"
 
 
-def test_a_programs_verdict_never_wins_high_stakes_work():
-    from aj_llm_layer.gateway.evidence import HIGH_BAR
-    gw, _, _ = build()
+FINANCE, HAIKU = "financial_analysis", "claude-haiku-5-5"
 
-    def call(family, correct, by):
-        cid = gw.ledger.new_call(family=family, model="claude-haiku-5-5", provider="anthropic", app="calibre")
+
+def verdicts(gw, n, correct, by, family=FINANCE):
+    for _ in range(n):
+        cid = gw.ledger.new_call(family=family, model=HAIKU, provider="anthropic", app="calibre")
         gw.feedback(cid, correct, app="calibre", by=by)
-    for _ in range(HIGH_BAR["samples"]):
-        call("financial_analysis", True, "check")
-    row = gw.ledger.summary("financial_analysis", "claude-haiku-5-5")
-    assert "proven" not in finance(gw).values() and row["graded"] == row["self_tests"] == 60      # kept as self-tests are
-    for _ in range(60):
-        call("financial_analysis", False, "check")
-    assert finance(gw)["claude-haiku-5-5"] == "proven_poor"                                       # it can still hold one back
-    call("accounting", True, "check")                                                             # other work: an ordinary grade
-    row = gw.ledger.summary("accounting", "claude-haiku-5-5")
-    assert row["graded"] == 1 and row["self_tests"] == 0
 
 
-def test_checked_calls_are_not_counted_twice_in_the_cost():
+@pytest.mark.parametrize("by", ["check", "Check", "robot"])
+def test_a_programs_verdict_never_wins_high_stakes_work(by):
     gw, _, _ = build()
-    for _ in range(4):
-        gw.ledger.record_attempt("financial_analysis", "claude-haiku-5-5", ok=True, timeout=False, latency_ms=900, cost_usd=0.01)
-        gw.ledger.checked("financial_analysis", "claude-haiku-5-5", True)
-    assert gw.ledger.summary("financial_analysis", "claude-haiku-5-5")["cost_per_correct_usd"] == pytest.approx(0.01)
+    verdicts(gw, 500, True, by)
+    row = gw.ledger.summary(FINANCE, HAIKU)
+    assert "proven" not in finance(gw).values()
+    assert row["graded"] == row["self_tests"] == 0 and row["checks"] == row["checks_right"] == 60
+    verdicts(gw, 1, True, by, family="accounting")                                                # other work: an ordinary grade
+    assert gw.ledger.summary("accounting", HAIKU)["graded"] == 1
+
+
+@pytest.mark.parametrize("people", [0, 29, 30, 500])
+def test_a_programs_verdicts_hold_a_model_back_however_good_its_marks_from_people(people):
+    from aj_llm_layer.gateway.insight import standing
+    gw, _, _ = build()
+    verdicts(gw, people, True, "person")
+    verdicts(gw, 29, False, "check")
+    assert finance(gw)[HAIKU] == ("proven" if people == 500 else "untested")                      # too few to say
+    verdicts(gw, 1, False, "check")
+    assert finance(gw)[HAIKU] == "proven_poor"
+    assert next(r for r in standing(gw, FINANCE) if r["model"] == HAIKU)["state"] == "poor"
+    verdicts(gw, 60, True, "check")                                                               # better since: people decide again
+    assert finance(gw)[HAIKU] == ("proven" if people == 500 else "untested")
+
+
+def test_blank_answers_still_cost_a_proven_model_its_place():
+    gw, _, _ = build()
+    verdicts(gw, 500, True, "person")
+    for _ in range(30):
+        cid = gw.ledger.new_call(family=FINANCE, model=HAIKU, provider="anthropic", app="calibre")
+        gw.ledger.grade_call(cid, False, app="calibre", new=True)                                 # what the router does
+    assert finance(gw)[HAIKU] == "untested"
+
+
+def test_a_programs_verdict_does_not_make_old_marks_from_people_fresh():
+    gw, _, clock = build()
+    verdicts(gw, 500, True, "person")
+    clock.now += 61 * 86400
+    assert finance(gw)[HAIKU] == "untested"
+    verdicts(gw, 1, True, "check")
+    assert finance(gw)[HAIKU] == "untested"
+
+
+def test_a_late_grade_does_not_keep_that_days_calls_longer():
+    from types import SimpleNamespace
+    from aj_llm_layer.gateway.usage import day_of
+    gw, _, clock = build()
+    made, day = clock.now, 86400
+    kept = {}
+    gw.usage.store = SimpleNamespace(read_many=lambda keys: [{"c1": "{}"}], apply=lambda adds, sets: kept.update({s[0]: s[3] for s in sets}))
+    clock.now = made + 29 * day
+    gw.usage.graded("c1", {"app": "calibre", "provider": "anthropic", "model": HAIKU, "family": "accounting", "at": made}, True)
+    assert day <= kept[f"use:calls:{day_of(made)}"] <= 2 * day              # 30 days from the day of the call, not from the grade
 
 
 def test_unknown_task_family_rejected():

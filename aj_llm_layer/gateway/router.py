@@ -390,7 +390,7 @@ class Gateway:
                     raw = replace(raw, text=as_json)
                 failed_check = (not raw.text.strip() and not raw.tool_calls) or (request.json_mode and as_json is None)
                 if failed_check:
-                    self.ledger.grade_call(call_id, False, app=app, new=True, by="check")  # objective check failed
+                    self.ledger.grade_call(call_id, False, app=app, new=True)  # objective check failed
                     run.failed_checks.add(call_id)
                 fallback = any(a.outcome != "ok" and (not a.outcome.startswith("skipped:")
                                                       or a.outcome.startswith(_FALLBACK_SKIPS))
@@ -578,7 +578,7 @@ class Gateway:
                 if as_json is not None:
                     raw = replace(raw, text=as_json)
                 if (not raw.text.strip() and not raw.tool_calls) or (request.json_mode and as_json is None):
-                    self.ledger.grade_call(call_id, False, app=app, new=True, by="check")
+                    self.ledger.grade_call(call_id, False, app=app, new=True)
                     run.failed_checks.add(call_id)
                 fallback = any(a.outcome != "ok" and (not a.outcome.startswith("skipped:")
                                                       or a.outcome.startswith(_FALLBACK_SKIPS))

@@ -244,7 +244,8 @@ class UsageLedger:
             key = f"use:calls:{day_of(at)}"
             raw = self.store.read_many([key])[0].get(call_id) if call.get("at") else None
             if raw:
-                sets.append(Put(key, call_id, json.dumps({**json.loads(raw), "correct": correct}), self.keep_calls))
+                sets.append(Put(key, call_id, json.dumps({**json.loads(raw), "correct": correct}),
+                                max(1, int((at // 86400 + 1) * 86400 + self.keep_calls - self._clock()))))   # a late grade never keeps the day longer
             self.store.apply(grade_increments(call["app"], call["provider"], call["model"], call["family"],
                                               correct, at), sets)
         except Exception as exc:  # noqa: BLE001
