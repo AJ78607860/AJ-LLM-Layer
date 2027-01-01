@@ -207,6 +207,33 @@ def test_a_model_that_is_bad_at_finance_is_held_back_at_the_usual_bar():
     assert found["claude-haiku-5-5"] == "proven_poor" and found["gpt-6.1-terra"] == "untested"
 
 
+def test_a_programs_verdict_never_wins_high_stakes_work():
+    from aj_llm_layer.gateway.evidence import HIGH_BAR
+    gw, _, _ = build()
+
+    def call(family, correct, by):
+        cid = gw.ledger.new_call(family=family, model="claude-haiku-5-5", provider="anthropic", app="calibre")
+        gw.feedback(cid, correct, app="calibre", by=by)
+    for _ in range(HIGH_BAR["samples"]):
+        call("financial_analysis", True, "check")
+    row = gw.ledger.summary("financial_analysis", "claude-haiku-5-5")
+    assert "proven" not in finance(gw).values() and row["graded"] == row["self_tests"] == 60      # kept as self-tests are
+    for _ in range(60):
+        call("financial_analysis", False, "check")
+    assert finance(gw)["claude-haiku-5-5"] == "proven_poor"                                       # it can still hold one back
+    call("accounting", True, "check")                                                             # other work: an ordinary grade
+    row = gw.ledger.summary("accounting", "claude-haiku-5-5")
+    assert row["graded"] == 1 and row["self_tests"] == 0
+
+
+def test_checked_calls_are_not_counted_twice_in_the_cost():
+    gw, _, _ = build()
+    for _ in range(4):
+        gw.ledger.record_attempt("financial_analysis", "claude-haiku-5-5", ok=True, timeout=False, latency_ms=900, cost_usd=0.01)
+        gw.ledger.checked("financial_analysis", "claude-haiku-5-5", True)
+    assert gw.ledger.summary("financial_analysis", "claude-haiku-5-5")["cost_per_correct_usd"] == pytest.approx(0.01)
+
+
 def test_unknown_task_family_rejected():
     with pytest.raises(ValueError):
         req(task_family="astrology")
@@ -261,6 +288,22 @@ def test_feedback_teaches_the_leaderboard(client):
     board = c.get("/v1/models?task_family=writing", headers=H(KEY_A)).json()
     top = board["families"]["writing"][0]
     assert top["model"] == out["model"] and top["graded"] == 1 and top["correct"] == 1
+
+
+@pytest.mark.parametrize("header, by", [(None, "person"), ("person", "person"), ("check", "check"), ("robot", "check")])
+def test_feedback_says_who_decided(client, caplog, header, by):
+    c, _ = client
+    out = c.post("/v1/complete", json={"messages": [{"role": "user", "content": "hi"}],
+                                       "data_class": "non_personal"}, headers=H(KEY_A)).json()
+    with caplog.at_level("INFO"):
+        r = c.post("/v1/feedback", json={"call_id": out["call_id"], "correct": True},
+                   headers={**H(KEY_A), **({"X-AJ-Graded-By": header} if header else {})})
+    assert r.status_code == 200 and f"correct=True by={by}" in caplog.text
+
+
+def test_an_answer_can_still_be_graded_after_month_end(client):
+    from aj_llm_layer.gateway.evidence import CALL_TTL
+    assert CALL_TTL >= 31 * 86400
 
 
 def test_feedback_only_from_the_app_that_made_the_call(client):

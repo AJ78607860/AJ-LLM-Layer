@@ -387,7 +387,7 @@ class Gateway:
                     raw = replace(raw, text=as_json)
                 failed_check = (not raw.text.strip() and not raw.tool_calls) or (request.json_mode and as_json is None)
                 if failed_check:
-                    self.ledger.grade_call(call_id, False, app=app, new=True)  # objective check failed
+                    self.ledger.grade_call(call_id, False, app=app, new=True, by="check")  # objective check failed
                     run.failed_checks.add(call_id)
                 fallback = any(a.outcome != "ok" and (not a.outcome.startswith("skipped:")
                                                       or a.outcome.startswith(_FALLBACK_SKIPS))
@@ -575,7 +575,7 @@ class Gateway:
                 if as_json is not None:
                     raw = replace(raw, text=as_json)
                 if (not raw.text.strip() and not raw.tool_calls) or (request.json_mode and as_json is None):
-                    self.ledger.grade_call(call_id, False, app=app, new=True)
+                    self.ledger.grade_call(call_id, False, app=app, new=True, by="check")
                     run.failed_checks.add(call_id)
                 fallback = any(a.outcome != "ok" and (not a.outcome.startswith("skipped:")
                                                       or a.outcome.startswith(_FALLBACK_SKIPS))
@@ -608,10 +608,11 @@ class Gateway:
         self._finish(run, tuple(attempts), kind.value, None, started)
         yield StreamEvent(type="error", error=kind.value, attempts=tuple(attempts), text=message)
 
-    def feedback(self, call_id: str, correct: bool, *, app: str) -> dict:
-        call = self.ledger.grade_call(call_id, correct, app=app)
-        log.info("llm_feedback app=%s family=%s model=%s correct=%s",
-                 app, call["family"], call["model"], correct)
+    def feedback(self, call_id: str, correct: bool, *, app: str, by: str = "person") -> dict:
+        """`by`: who decided, "person" or "check" (a program). Only a person's verdict can win a model high-stakes work."""
+        call = self.ledger.grade_call(call_id, correct, app=app, by=by)
+        log.info("llm_feedback app=%s family=%s model=%s correct=%s by=%s",
+                 app, call["family"], call["model"], correct, by)
         return {"call_id": call_id, "model": call["model"], "task_family": call["family"],
                 "recorded": True}
 
