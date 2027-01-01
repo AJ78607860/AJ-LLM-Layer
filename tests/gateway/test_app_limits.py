@@ -122,6 +122,19 @@ def test_responses_spend_counts():
     assert status["spent_usd"] > 0 and status["held_usd"] == 0
 
 
+def test_a_streamed_response_is_stopped_before_it_begins_and_a_closed_one_keeps_no_hold():
+    body = {"input": "hi"}
+    gw, fakes = build({"AJ_LLM_APP_WEEKLY_LIMITS": '{"quadrahelm": 0}'})
+    with pytest.raises(ResponsesError) as caught:
+        next(ResponsesService(gw).stream(body, app="quadrahelm", data_class="non_personal"))
+    assert caught.value.code == "app_limit" and not fakes["openai"].sent and not fakes["anthropic"].sent
+    gw, _ = build({"AJ_LLM_APP_WEEKLY_LIMITS": '{"quadrahelm": 100}'})
+    stream = ResponsesService(gw).stream(body, app="quadrahelm", data_class="non_personal")
+    next(stream)
+    stream.close()                                     # the app hung up
+    assert gw.app_limits.status("quadrahelm")["held_usd"] == 0
+
+
 @pytest.mark.parametrize("raw, limits", [
     (None, {}), ('{"A": 5}', {"a": 5.0}), ("not json", {}), ("[1]", {}),
     ('{"a": "lots", "b": -1, "c": true, "d": 2}', {"a": 0.0, "b": 0.0, "c": 0.0, "d": 2.0})])
