@@ -9,7 +9,7 @@ from fastapi.testclient import TestClient
 
 from aj_llm_layer import service_auth
 from aj_llm_layer.api import app
-from aj_llm_layer.certification import config as cert_config, service
+from aj_llm_layer.certification import config as cert_config, registry, service
 from aj_llm_layer.certification.ledger import BudgetRefused, Ledger, LedgerUnavailable
 
 KEY = "dummy-certification-test-key-0123456789-abcdef"
@@ -33,7 +33,19 @@ def cert(monkeypatch, tmp_path):
     for name in ("AJ_LLM_LAYER_CERT_APPROVED_PROVIDERS", "AJ_LLM_LAYER_CERT_MAX_CONCURRENT",
                  "AJ_LLM_LAYER_CERT_GRANT_TTL_SECONDS", "AJ_LLM_LAYER_CERT_REGISTRY_PATH"):
         monkeypatch.delenv(name, raising=False)
+    # The shipped price list runs out on a fixed day (1 January 2027 for the first one), on purpose. These tests
+    # are about everything else, so they use it with a later day; ``test_an_expired_price_list_grants_nothing`` doesn't.
+    current = registry._raw() | {"expires_at": int(time.time()) + 7 * 86400}
+    (tmp_path / "registry.json").write_text(json.dumps(current))
+    monkeypatch.setenv("AJ_LLM_LAYER_CERT_REGISTRY_PATH", str(tmp_path / "registry.json"))
     return tmp_path
+
+
+def test_an_expired_price_list_grants_nothing(cert):
+    past = json.loads((cert / "registry.json").read_text()) | {"expires_at": int(time.time()) - 1}
+    (cert / "registry.json").write_text(json.dumps(past))
+    decision = call(DECIDE, decide_payload()).json()
+    assert decision["grant"] is None and decision["refusal"] == "REGISTRY_EXPIRED"
 
 
 def _body(payload) -> bytes:
