@@ -151,7 +151,7 @@ class Gateway:
 
     # -- candidate selection -------------------------------------------------
     def _candidates(self, request: CompletionRequest,
-                    app: str = "unknown") -> tuple[list[Candidate], list[Attempt], dict]:
+                    app: str = "unknown", open_to_proven: bool = True) -> tuple[list[Candidate], list[Attempt], dict]:
         if request.model is not None:
             name = request.providers[0].lower()
             reason = self._provider_gate(name, request) or self._closed(name, request.model, request)
@@ -160,7 +160,8 @@ class Gateway:
             return [Candidate(name, request.model, "pinned")], [], {}
         if self.config.selection == "routed":
             return self.selector.shortlist(request, compare=request.model_pool == "all"
-                                           and self.config.app_models.get(app.lower()) == "compare")
+                                           and self.config.app_models.get(app.lower()) == "compare",
+                                           open_to_proven=open_to_proven)
         return self._ordered(request)
 
     def _provider_gate(self, name: str, request: CompletionRequest) -> str | None:
@@ -220,14 +221,15 @@ class Gateway:
         raise GatewayError(ErrorKind.APP_LIMIT, tuple(attempts),
                            "this app has reached its weekly spending limit in the AJ LLM Layer")
 
-    def ready(self, request: CompletionRequest, app: str) -> tuple[list[Candidate], list[Attempt], dict]:
+    def ready(self, request: CompletionRequest, app: str, *,
+              open_to_proven: bool = True) -> tuple[list[Candidate], list[Attempt], dict]:
         """`_candidates`, but if everyone who may answer is only pausing for a moment, wait and look again."""
-        found = self._candidates(request, app)
+        found = self._candidates(request, app, open_to_proven)
         if not found[0]:
             wait = self.retry_after(found[1])
             if wait is not None and wait <= MOST_WAIT:
                 self._pause(wait)
-                found = self._candidates(request, app)
+                found = self._candidates(request, app, open_to_proven)
         return self._same_model(request, app, found[0]) + self._backups(request, *found[:2]), found[1], found[2]
 
     def _backups(self, request: CompletionRequest, first: list[Candidate], skipped: list[Attempt]) -> list[Candidate]:
@@ -324,11 +326,14 @@ class Gateway:
         tier_of = {m.id: m.tier for m in self.catalog.models}
         rank = {"fast": 0, "standard": 1, "smart": 2}
         rejected: set[str] = set()   # providers that answered 400: try a different provider, not their other models
+        usual_only = False                     # an earned model's answer wouldn't do: ask only the app's usual companies now
         for place, cand in enumerate(candidates):
             name, model = cand.provider, cand.model
             if escalate_above is not None and rank.get(tier_of.get(model, ""), -1) <= rank[escalate_above]:
                 continue
-            if cand.selection == BACKUP and (held is not None or rejected):
+            if usual_only and cand.earned:
+                continue
+            if cand.selection == BACKUP and (held is not None or rejected or usual_only):
                 break                     # a first choice did answer, or the request itself is wrong
             if name in rejected:
                 attempts.append(Attempt(provider=name, model=model, outcome="skipped:bad_request"))
@@ -365,7 +370,7 @@ class Gateway:
                     if exc.kind in RETRY_KINDS and attempt_no == 1 and left > LEAST_LEFT + self._retry_delay:
                         self._sleep(self._retry_delay)
                         continue
-                    if exc.kind is ErrorKind.RATE_LIMIT and attempt_no < 3 and held is None:
+                    if exc.kind is ErrorKind.RATE_LIMIT and attempt_no < 3 and escalate_above is None:
                         wait = self.wait_for(name, [c for c in candidates[place + 1:] if c.provider not in rejected], left)
                         if wait is not None:
                             self._pause(wait)
@@ -402,14 +407,17 @@ class Gateway:
                     usage=raw.usage, cost_usd=None if spent is None else round(spent, 8),
                     latency_ms=int((self._clock() - started) * 1000),
                     fallback_used=fallback, attempts=tuple(attempts), call_id=call_id,
-                    selection=cand.selection if held is None else "escalated",
+                    selection=cand.selection if escalate_above is None else "escalated",
                     task_family=family, tier=request.tier, understanding=understanding)
                 if failed_check and model in tier_of:
                     # Empty or not the JSON asked for: try a stronger model, keep this as a last resort.
                     attempts[-1] = Attempt(provider=name, model=model, outcome="failed_check", latency_ms=elapsed,
                                            account=raw.account, refused=raw.refused)
                     held = held or result.model_copy(update={"attempts": tuple(attempts)})
-                    escalate_above = tier_of[model]
+                    if cand.earned:
+                        usual_only = True        # the usual companies' models of this tier haven't been asked yet
+                    else:
+                        escalate_above = tier_of[model]
                     break
                 self._finish(run, result.attempts, "ok", result, started)
                 return result
@@ -420,6 +428,9 @@ class Gateway:
                 rejected.add(name)
                 continue
             if last is not None and last.kind not in FALLBACK_KINDS and escalate_above is None:
+                if cand.earned:
+                    usual_only = True
+                    continue
                 break  # refusal: another model won't help
         if held is not None:
             held = held.model_copy(update={"attempts": tuple(attempts),
@@ -484,9 +495,12 @@ class Gateway:
         last: ProviderError | None = None
         spent: float | None = None
         rejected: set[str] = set()
+        usual_only = False
         for place, cand in enumerate(candidates):
             name, model = cand.provider, cand.model
-            if cand.selection == BACKUP and rejected:
+            if usual_only and cand.earned:
+                continue
+            if cand.selection == BACKUP and (rejected or usual_only):
                 break                     # the request itself is wrong
             if name in rejected:
                 attempts.append(Attempt(provider=name, model=model, outcome="skipped:bad_request"))
@@ -599,6 +613,9 @@ class Gateway:
                 rejected.add(name)
                 continue
             if last is not None and last.kind not in FALLBACK_KINDS:
+                if cand.earned:
+                    usual_only = True
+                    continue
                 break
         if last is not None:
             kind, message = last.kind, f"all providers failed (last: {last})"

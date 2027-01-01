@@ -168,8 +168,13 @@ class EvidenceLedger:
         if cost_usd:
             self.store.hincr(key, tests + "_cost", cost_usd)
         self.store.push_capped(f"{tests}:{family}:{model}", float(correct), PRACTICE_KEPT)
+        self.store.push_capped(f"practice_tries:{family}:{model}", OK, PRACTICE_KEPT)
         self.store.push_capped(f"practice_lat:{family}:{model}", float(latency_ms), PRACTICE_KEPT)
         self.store.put(f"lastgrade:{family}:{model}", str(int(self._clock())), 180 * 86400)
+
+    def practice_failed(self, family: str, model: str, *, timeout: bool) -> None:
+        """A self-test the model never answered. Not a wrong answer, but it counts against its reliability."""
+        self.store.push_capped(f"practice_tries:{family}:{model}", TIMED_OUT if timeout else FAILED, PRACTICE_KEPT)
 
     # -- read side -------------------------------------------------------------
     def tokens(self, family: str, model: str) -> Tokens:
@@ -193,12 +198,17 @@ class EvidenceLedger:
         return graded + len(tests), correct + int(sum(tests)), len(tests)
 
     def _reliability(self, family: str, model: str, h: dict) -> tuple[float, float]:
-        """(failure rate, timeout rate) of the latest tries, so an old outage stops counting."""
+        """(failure rate, timeout rate) of the latest tries, so an old outage stops counting. Until there are enough real
+        ones, self-tests count as tries too, so one bad minute doesn't decide for a model with few real calls."""
         tries = self.store.get_list(f"tries:{family}:{model}")
         if len(tries) >= ENOUGH_TRIES:
             return tries.count(FAILED) / len(tries), tries.count(TIMED_OUT) / len(tries)
-        calls = max(int(h.get("calls", 0)), 1)
-        return min(1.0, h.get("failures", 0) / calls), min(1.0, h.get("timeouts", 0) / calls)
+        tests = self.store.get_list(f"practice_tries:{family}:{model}")
+        # Tests answered before tries were kept (1 Jan 2027) count as answered.
+        answered = max(tests.count(OK), min(int(h.get(tests_name(family), 0)), PRACTICE_KEPT))
+        calls = max(int(h.get("calls", 0)) + answered + tests.count(FAILED) + tests.count(TIMED_OUT), 1)
+        return min(1.0, (h.get("failures", 0) + tests.count(FAILED)) / calls), \
+            min(1.0, (h.get("timeouts", 0) + tests.count(TIMED_OUT)) / calls)
 
     def _latency(self, family: str, model: str, h: dict) -> list[float]:
         return self.store.get_list(f"lat:{family}:{model}" if h.get("calls") else f"practice_lat:{family}:{model}")

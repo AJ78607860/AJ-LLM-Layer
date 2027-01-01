@@ -35,7 +35,7 @@ from . import balances, credit, judging, newcomers, news, practice, prices, revi
 from .appkeys import parse_app_keys
 from .brain_settings import BrainSettings
 from .catalog import disabled_models
-from .errors import RETRY_KINDS, ErrorKind, ProviderError
+from .errors import MODEL_FAULTS, RETRY_KINDS, ErrorKind, ProviderError
 from .evidence import ENOUGH_REAL, tests_name
 from .health import Put
 from .insight import overview
@@ -246,12 +246,16 @@ class Brain:
             asked += 1
             request = CompletionRequest(messages=(Message(role="user", content=q.prompt),), tier=m.tier,
                                         task_family=family, data_class="non_personal", max_tokens=most,
-                                        json_mode=judge is None and q.json_mode, model_pool="all")
+                                        json_mode=judge is None and q.json_mode,
+                                        # Tested at the hosts a private call would get, where there are any.
+                                        model_pool="private" if m.private_host else "all")
             try:
                 raw, cost, ms = self._ask(m, request, "practice")
             except ProviderError as exc:
                 wait = HOUR if exc.kind is ErrorKind.RATE_LIMIT else DAY
                 self._leave[family, m.id] = self.gw.wall() + wait  # says nothing about how good its answers are
+                if exc.kind in MODEL_FAULTS:                       # but it does about how reliable it is
+                    self.gw.ledger.practice_failed(family, m.id, timeout=exc.kind is ErrorKind.TIMEOUT)
                 continue
             right, by = (q.right(raw.text), "") if judge is None else self._marked(judge, q, raw.text)
             if right is None:                       # the judge failed, not the model

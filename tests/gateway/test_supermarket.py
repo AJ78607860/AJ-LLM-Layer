@@ -434,7 +434,7 @@ def test_the_price_list_is_sound_and_long_prompts_cost_their_own_price():
 def test_the_responses_endpoint_takes_the_users_choice(shop):
     gw, _, http = shop
     seen = []
-    gw._candidates = lambda request, app: seen.append(request.model_pool) or ([], [], {})
+    gw._candidates = lambda request, app, *_: seen.append(request.model_pool) or ([], [], {})
     for header, pool in ((None, "all"), ("private", "private"), ("all", "all"), ("nonsense", "private")):
         http.post("/v1/responses", json={"input": "hi"}, headers={
             "Authorization": "Bearer " + "q" * 40, **({"X-AJ-Model-Pool": header} if header else {})})

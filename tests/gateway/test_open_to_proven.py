@@ -1,14 +1,21 @@
-"""A model of any private company may answer an app on private models, but only once it is proven for that kind of task."""
+"""An OpenRouter model may answer an app on private models, but only once it is proven for that kind of task."""
 import pytest
 
-from aj_llm_layer.gateway import Message, SelectorSettings
+from aj_llm_layer.gateway import ErrorKind, Message, SelectorSettings
 from aj_llm_layer.gateway.evidence import HIGH_BAR
 from aj_llm_layer.gateway.types import ToolDef
 
-from .test_backup import OUT, ask, build
+from .test_backup import OUT, ask
+from .test_backup import build as build_gateway
 
 NEW = "xiaomi/mimo-v2.6-pro"          # standard tier at OpenRouter, sold by a host that keeps nothing
 TOOL = ToolDef(name="look", description="d", parameters={"type": "object", "properties": {}})
+
+
+def build(env=None, **fails):
+    gw, fakes = build_gateway(env, **fails)
+    gw.selector.settings = SelectorSettings(explore_rate=0)        # the one call in twenty that tries something else
+    return gw, fakes
 
 
 def prove(gw, family="accounting", model=NEW, right=60, wrong=0, tests=True):
@@ -107,3 +114,57 @@ def test_a_conversation_that_used_tools_stays_with_the_usual_companies():
     talk = (Message(role="user", content="hi"), Message(role="assistant", content="", tool_calls=(ToolCall(id="1", name="look", arguments={}),)),
             Message(role="user", content="", tool_results=(ToolResult(call_id="1", content="x"),)))
     assert "openrouter" not in first_choices(gw, messages=talk)
+
+
+def test_a_company_called_directly_stays_closed_even_when_proven():
+    gw, _ = build({"XAI_API_KEY": "x", "AJ_LLM_CODE_PROVIDERS": "openai,xai"})
+    prove(gw, model="grok-4.7")
+    assert first_choices(gw) == {"openai", "anthropic"} and first_choices(gw, data_class="code") == {"openai"}
+
+
+@pytest.mark.parametrize("tier,model", [("standard", NEW), ("smart", "z-ai/glm-5.4")])
+def test_an_answer_that_will_not_do_goes_on_to_the_usual_companies(tier, model):
+    gw, fakes = build()
+    fakes["openai"].text = fakes["anthropic"].text = '{"a": 1}'
+    prove(gw, model=model)
+    got = gw.complete(ask(task_family="accounting", tier=tier, json_mode=True), app="calibre")
+    assert got.provider in ("openai", "anthropic") and got.tier == tier and got.text == '{"a": 1}'
+    assert gw.catalog.get(got.model).tier == tier and got.selection != "escalated"
+    assert fakes["openrouter"].calls == [model]
+
+
+def test_a_refusal_goes_on_to_the_usual_companies():
+    gw, fakes = build(openrouter=ErrorKind.REFUSED)
+    prove(gw)
+    prove(gw, model="minimax/minimax-m3")
+    assert gw.complete(ask(task_family="accounting"), app="calibre").provider in ("openai", "anthropic")
+    assert list(gw.stream(ask(task_family="accounting"), app="calibre"))[-1].result.provider in ("openai", "anthropic")
+    assert len(fakes["openrouter"].calls) == 2          # one each: its other models aren't asked
+
+
+def test_the_responses_api_never_sees_them():
+    gw, _ = build()
+    prove(gw)
+    request, _ = gw.resolve(ask(task_family="accounting"), "calibre")
+    assert {c.provider for c in gw.ready(request, "calibre", open_to_proven=False)[0] if c.selection != "backup"} == {"openai", "anthropic"}
+
+
+def test_reliability_counts_self_tests_both_ways():
+    gw, _ = build()
+    prove(gw)
+    gw.ledger.record_attempt("accounting", NEW, ok=False, timeout=False, latency_ms=1, cost_usd=None)
+    assert "openrouter" in first_choices(gw)             # one bad minute isn't a verdict
+    for _ in range(30):
+        gw.ledger.practice_failed("accounting", NEW, timeout=True)
+    assert "openrouter" not in first_choices(gw)
+
+
+def test_a_slow_newcomer_pays_for_being_slow():
+    gw, _ = build()
+    for m in ("gpt-6.2-sol", "claude-sonnet-5-5"):
+        for _ in range(60):
+            gw.ledger.grade("accounting", m, True)
+            gw.ledger.record_attempt("accounting", m, ok=True, timeout=False, latency_ms=1500, cost_usd=.001)
+    for _ in range(60):
+        gw.ledger.practised("accounting", NEW, True, latency_ms=70_000, cost_usd=.0001)
+    assert [c[1] for c in offered(gw)][0] != NEW

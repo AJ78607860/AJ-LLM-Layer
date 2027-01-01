@@ -38,7 +38,7 @@ def test_streaming_keeps_to_it_too():
     gw, _ = build()
     request, _ = gw.resolve(req(model_pool="open"), "quadrahelm")
     seen = []
-    gw._candidates = lambda r, app: seen.append(r.wants_open) or ([], [], {})
+    gw._candidates = lambda r, app, *_: seen.append(r.wants_open) or ([], [], {})
     list(gw.stream(request, app="quadrahelm"))          # settling a settled request changes nothing
     assert seen == [True]
 

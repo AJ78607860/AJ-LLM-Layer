@@ -27,8 +27,8 @@ the tier asked for has enough grades, every model with enough grades is ranked b
 A model that keeps failing (health.py) goes to the very end until it has rested.
 
 No provider is preferred by name. Order comes from evidence and price only. An app on private
-models is offered the companies in `AJ_LLM_AUTO_PROVIDERS`, any its request names, and a model of any other private
-company once it is proven for that kind of task (`_earned`). Until then it never answers such an app.
+models is offered the companies in `AJ_LLM_AUTO_PROVIDERS`, any its request names, and a model sold through a gateway
+that guarantees hosts which keep nothing (OpenRouter) once it is proven for that kind of task (`_earned`).
 """
 from __future__ import annotations
 
@@ -38,6 +38,7 @@ import random
 from dataclasses import dataclass
 from decimal import Decimal
 from itertools import groupby
+from statistics import median
 from typing import Callable
 
 from ..routing.contracts import Authorization, Model, Price, Snapshot
@@ -65,6 +66,7 @@ class Candidate:
     provider: str
     model: str
     selection: str  # proven | untested | compare | explore | resting | proven_poor | stronger_tier | pinned | ordered | backup
+    earned: bool = False   # from a company this app gets only proven models of: if its answer won't do, the usual ones are asked
 
 
 @dataclass(frozen=True)
@@ -78,7 +80,7 @@ class SelectorSettings:
     explore_rate: float = 0.05
     wrong_usd: float = 0.05      # what a wrong answer costs you, for best_value
     second_usd: float = 0.0005   # what a second of waiting costs you, for best_value
-    open_to_proven: bool = True  # may a proven model of any private company answer an app on private models?
+    open_to_proven: bool = True  # may a proven OpenRouter model answer an app on private models?
 
     @classmethod
     def from_env(cls, env: dict[str, str] | None = None) -> "SelectorSettings":
@@ -153,10 +155,11 @@ class Selector:
 
     def _earned(self, m: CatalogModel, request: CompletionRequest, input_tokens: int) -> bool:
         """May this model answer an app on private models if it turns out to be proven? Its company isn't one the Layer picks
-        from by itself, so every other rule must hold: private, approved for this data, a host that keeps nothing. Two kinds
-        of call stay out, because the brain's tests say nothing about them: those with tools, and reviews (COMPARED), which
+        from by itself, so it must be sold through a gateway that can be told to use only hosts that keep nothing
+        (`routing_privacy`), and every other rule holds: private, approved for this data. A company called directly, such as
+        xAI, keeps calls for a while, so it stays out. Two kinds of call stay out too, because the brain's tests say nothing about them: those with tools, and reviews (COMPARED), which
         have no quality bar to pass."""
-        if not self.settings.open_to_proven or m.tier != request.tier or request.task_family in COMPARED \
+        if not self.settings.open_to_proven or not self.providers[m.provider].spec.get("routing_privacy") or m.tier != request.tier or request.task_family in COMPARED \
                 or request.tools or any(x.tool_calls or x.tool_results for x in request.messages):
             return False
         return self._gate(m, request.model_copy(update={"providers": (m.provider,)}), input_tokens) is None \
@@ -170,7 +173,8 @@ class Selector:
                 and not self._gate(m, request, tokens) and not self.health.resting(m.provider, m.id)]
 
     # -- main ----------------------------------------------------------------------
-    def shortlist(self, request: CompletionRequest, *, compare: bool = False) -> tuple[list[Candidate], list[Attempt], dict]:
+    def shortlist(self, request: CompletionRequest, *, compare: bool = False,
+                  open_to_proven: bool = True) -> tuple[list[Candidate], list[Attempt], dict]:
         from .understand import resolve
         request, _ = resolve(request)
         input_tokens = estimated_input_tokens(request)
@@ -189,7 +193,7 @@ class Selector:
                     weaker.append(m)
                 continue
             reason = self._gate(m, request, input_tokens)
-            if reason == ONLY_WHEN_NAMED and self._earned(m, request, input_tokens):
+            if reason == ONLY_WHEN_NAMED and open_to_proven and self._earned(m, request, input_tokens):
                 earned.append(m)
             elif reason == ONLY_WHEN_NAMED or (reason in (NOT_PRIVATE, NOT_OPEN) and wanted is None):
                 continue                  # not on offer for this request, so not worth reporting as skipped
@@ -209,14 +213,15 @@ class Selector:
         tie = {m.id: self._rng.random() for m in (*pool, *weaker, *earned)}
 
         same_tier = [m for m in pool if m.tier == request.tier]
-        proven, demoted, decision_info = self._rank_with_engine([*same_tier, *earned], request, input_tokens, likely, tie)
+        proven, demoted, decision_info = self._rank_with_engine([*same_tier, *earned], request, input_tokens, likely, tie,
+                                                                {m.id for m in earned})
         demoted = [i for i in demoted if i not in {m.id for m in earned}]
         if compared and (best := self._compared(same_tier, weaker, request.task_family, likely, tie)):
             proven, demoted = best, [i for i in demoted if i not in best]
         untested = sorted((m for m in same_tier if m.id not in proven and m.id not in demoted),
                           key=lambda m: (price(m), tie[m.id]))
         by_id = {m.id: m for m in (*pool, *weaker, *earned)}
-        ordered: list[Candidate] = [Candidate(by_id[i].provider, i, "proven") for i in proven]
+        ordered: list[Candidate] = [Candidate(by_id[i].provider, i, "proven", by_id[i] in earned) for i in proven]
         turns = {}
         if compare:
             used = {m.id: self.ledger.turns(request.task_family, m.id) for m in same_tier if m.id not in demoted}
@@ -260,7 +265,8 @@ class Selector:
                                                       wrong_usd=wrong, second_usd=s.second_usd), tie[i]))
 
     def _rank_with_engine(self, models: list[CatalogModel], request: CompletionRequest,
-                          input_tokens: int, likely: dict[str, Forecast], tie: dict[str, float]) -> tuple[list[str], list[str], dict]:
+                          input_tokens: int, likely: dict[str, Forecast], tie: dict[str, float],
+                          earned: set[str] = frozenset()) -> tuple[list[str], list[str], dict]:
         if not models:
             return [], [], {"status": "NO_CANDIDATES"}
         now = int(self._clock())
@@ -306,6 +312,9 @@ class Selector:
         if strategy == "best_value":
             evidence = {m.id: m.evidence for m in engine_models}
             ms = typical_ms(self.ledger, request.task_family, [r.model_id for r in decision.eligible])
+            if not ms:       # real calls and self-tests can't be compared, but a slow newcomer still pays for being slow
+                ms = {i: median(t) for i in earned if (t := self.ledger.latencies(request.task_family, i, practice=False)
+                                                       or self.ledger.latencies(request.task_family, i, practice=True))}
 
             def order(r):
                 e = evidence[r.model_id]
