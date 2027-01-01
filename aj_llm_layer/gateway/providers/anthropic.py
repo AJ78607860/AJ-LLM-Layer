@@ -21,6 +21,13 @@ from .base import Delta, RawCompletion, StreamItem, generic_status, parse_argume
 NAME = "anthropic"
 DEFAULT_BASE_URL = "https://api.anthropic.com/v1"
 API_VERSION = "2023-06-01"
+SHORT_ANSWER = 2048         # below this many tokens a call gets THINKING_ROOM more and thinks at low effort
+THINKING_ROOM = 1024
+
+
+def with_room(most: int, effort: str | None) -> tuple[int, str | None]:
+    """(max_tokens, effort) to send. Claude's thinking counts towards the limit, and a short one left nothing for the answer."""
+    return (most + THINKING_ROOM, effort or "low") if most < SHORT_ANSWER else (most, effort)
 
 
 def classify(status: int, payload: dict) -> ProviderError:
@@ -78,7 +85,8 @@ class AnthropicProvider:
         if request.json_mode:
             system = (system + "\n\n" if system else "") + \
                 "Respond with a single valid JSON object and nothing else."
-        body: dict = {"model": model, "max_tokens": request.max_tokens,
+        most, effort = with_room(request.max_tokens, request.effort)
+        body: dict = {"model": model, "max_tokens": most,
                       "messages": _merge_turns(request)}
         if system:
             body["system"] = system
@@ -87,8 +95,8 @@ class AnthropicProvider:
                              for t in request.tools]
             if request.tool_choice == "none":
                 body["tool_choice"] = {"type": "none"}
-        if request.effort:
-            body["output_config"] = {"effort": request.effort}
+        if effort:
+            body["output_config"] = {"effort": effort}
         # No temperature/top_p/top_k: current Claude models reject sampling parameters
         # with HTTP 400 invalid_request_error, which made every Anthropic call fail as bad_request on staging.
         return body

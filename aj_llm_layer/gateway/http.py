@@ -122,16 +122,22 @@ def caller(authorization: str | None = Header(default=None), x_aj_app: str | Non
     return _authenticate(authorization, x_aj_app)
 
 
-def require_admin(authorization: str | None = Header(default=None)) -> None:
+def require_admin(request: Request, authorization: str | None = Header(default=None)) -> None:
     """The owner's key (AJ_LLM_ADMIN_KEY). App keys never open an admin route."""
     if not _enabled():
         raise HTTPException(status_code=404, detail="not found")
     admin = os.getenv("AJ_LLM_ADMIN_KEY") or ""
     if len(admin) < MIN_KEY_CHARS:
         raise HTTPException(status_code=503, detail="admin key not configured")
+    _note_origin(request)
+    action = f"{request.method} {request.scope['route'].path}"
     supplied = (authorization or "")[7:] if (authorization or "").startswith("Bearer ") else ""
     if not supplied.isascii() or not secrets.compare_digest(supplied.encode(), admin.encode()):
+        if authorization:       # a bare visit isn't a try
+            get_gateway().usage.owner("refused", action)
         raise HTTPException(status_code=401, detail="unauthorized")
+    get_gateway().usage.owner("used", " ".join([action, *map(str, request.path_params.values())]),
+                              always=request.method != "GET")       # a change is always on record
 
 
 # A request may carry its JSON body base64-encoded, marked with the header
@@ -401,6 +407,29 @@ def reset_provider(provider: str, _admin: None = Depends(require_admin)):
     gateway.health.reset(provider)
     log.warning("provider_reset provider=%s", provider)
     return {"provider": provider, **gateway.health.status(provider)}
+
+
+BRAIN_LATE = 3600.0     # seconds without a new round before the brain counts as stopped; a slow one takes minutes
+
+
+@router.get("/readyz")
+def readyz():
+    """Whether calls can really be answered, for a monitor outside: one word for each part, never a name or a figure.
+    503 when they can't; 200 with "degraded" when they can but something needs a look. Everything is read from memory,
+    so asking is free. A host's own health check should use /healthz instead: a restart cures none of this."""
+    if not _enabled():
+        raise HTTPException(status_code=404, detail="not found")
+    gateway = get_gateway()
+    parts = {"keys": bool(_app_keys()),
+             "companies": any(p.private and p.name in gateway.selector.available and not gateway.health.blocked(p.name)
+                              for p in gateway.config.providers)}
+    able = all(parts.values())
+    history = gateway.usage.store.describe()
+    parts |= {"history": history["ok"] and history["kind"] == "redis",
+              "brain": gateway.wall() - gateway.brain_seen < BRAIN_LATE}
+    return JSONResponse(status_code=200 if able else 503, headers={"Cache-Control": "no-store"}, content={
+        "status": "ready" if all(parts.values()) else "degraded" if able else "not_ready",
+        "parts": {name: "ok" if fine else "down" for name, fine in parts.items()}})
 
 
 @router.get("/v1/status")

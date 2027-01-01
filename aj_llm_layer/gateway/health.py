@@ -647,8 +647,9 @@ class ProviderHealth:
 MOVED = "aj-llm:gateway-moved"       # set in the new Redis once everything has been copied
 
 
-def moved(old, new) -> bool:
+def moved(old, new, rename: tuple[str, str] | None = None) -> bool:
     """Copy everything the gateway keeps from one Redis to another, once. True: use the new one from now on.
+    With `rename` (from, to), only the first environment's history is copied, and it becomes the second's.
 
     The old one is only read, never changed, so it stays as a backup. If anything goes wrong before the copy is
     complete the answer is False and the old one stays in use; the next start begins again from the top."""
@@ -659,7 +660,8 @@ def moved(old, new) -> bool:
         log.warning("history_move_unknown error=%s; using the new store", type(exc).__name__)
         return True
     try:
-        keys, copied = list(old.scan_iter(match=RedisStore.PREFIX + "*", count=500)), 0
+        ours, theirs = (f"{RedisStore.PREFIX}{name}:" if name else RedisStore.PREFIX for name in rename or ("", ""))
+        keys, copied = list(old.scan_iter(match=ours + "*", count=500)), 0
         for start in range(0, len(keys), 200):
             some = keys[start:start + 200]
             read = old.pipeline(transaction=False)
@@ -670,7 +672,8 @@ def moved(old, new) -> bool:
             write = new.pipeline(transaction=False)
             for key, value, ttl in zip(some, found[::2], found[1::2]):
                 if value is not None and ttl != 0:              # None: it expired since the scan
-                    write.restore(key, max(ttl, 0), value, replace=True)
+                    name = key.decode() if isinstance(key, bytes) else key
+                    write.restore(theirs + name[len(ours):], max(ttl, 0), value, replace=True)
                     copied += 1
             write.execute()
         if copied < len(keys) * .9:
@@ -689,12 +692,15 @@ def build_store(env: dict[str, str]) -> Store:
         return MemoryStore()
     try:
         import redis
+        here = (env.get("AJ_ENVIRONMENT") or "default").strip().lower()
+        source = (env.get("AJ_LLM_STATE_FROM_ENVIRONMENT") or "").strip().lower()
         target = (env.get("AJ_LLM_STATE_REDIS_MOVE_TO") or "").strip()
         if target and target != url and moved(redis.Redis.from_url(url, socket_timeout=10, socket_connect_timeout=5),
-                                              redis.Redis.from_url(target, socket_timeout=10, socket_connect_timeout=5)):
+                                              redis.Redis.from_url(target, socket_timeout=10, socket_connect_timeout=5),
+                                              (source, here) if source and source != here else None):
             url = target
         client = redis.Redis.from_url(url, socket_timeout=0.5, socket_connect_timeout=0.5)
-        return RedisStore(client, environment=(env.get("AJ_ENVIRONMENT") or "default").strip().lower(),
+        return RedisStore(client, environment=here,
                           remember=REMEMBER)
     except Exception as exc:
         log.warning("health_store_unavailable error=%s; using memory", type(exc).__name__)

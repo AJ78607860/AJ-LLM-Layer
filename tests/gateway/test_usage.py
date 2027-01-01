@@ -187,7 +187,7 @@ def test_no_prompt_answer_or_free_text_is_ever_stored():
     assert SECRET not in kept
     assert set(gw.usage.calls()[0]) - {"tries"} == {"id", "app", "family", "tier", "personal", "selection", "first_pick", "provider",
                                         "model", "ok", "fallback", "error", "latency_ms", "correct", "at", "tokens_in",
-                                        "tokens_out", "cost_usd", "own_ms", "tools_sent", "tools_used", "purpose"}
+                                        "tokens_out", "cost_usd", "own_ms", "tools_sent", "tools_used", "purpose", "data_class"}
     assert gw.usage.calls()[0]["purpose"] == "secret_purpose"     # a label of a-z, 0-9 and _, for the owner's call log
 
 
@@ -239,7 +239,7 @@ def test_calls_older_than_30_days_are_not_returned():
     assert gw.usage.calls() == []
 
 
-@pytest.mark.parametrize("setting, days", [("", 30), ("7", 7), ("90", 90), ("0", 30), ("91", 30), ("soon", 30)])
+@pytest.mark.parametrize("setting, days", [("", 30), ("7", 7), ("400", 400), ("0", 30), ("401", 30), ("soon", 30)])
 def test_the_owner_can_choose_how_long_calls_are_kept(setting, days):
     assert call_log_seconds({"AJ_LLM_CALL_LOG_DAYS": setting}) == days * DAY
 
