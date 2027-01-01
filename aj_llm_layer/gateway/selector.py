@@ -265,7 +265,7 @@ class Selector:
                             input_per_million=_money(likely[m.id].input_rate),
                             output_per_million=_money(likely[m.id].output_rate * likely[m.id].output_tokens
                                                       / request.max_tokens),
-                            cached_per_million=Decimal(str(m.cached))),
+                            cached_per_million=_money(m.cached)),
                 evidence=self.ledger.evidence(request.task_family, m.id)))
         registry = Snapshot(version=self.catalog.version, expires_at=now + 86400,
                             models=tuple(engine_models))

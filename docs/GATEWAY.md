@@ -270,7 +270,7 @@ With `AJ_LLM_ALERT_URL` set, `credit.py` checks the companies' own figures every
 
 Every app depends on the Layer, so three things cover an outage of its own:
 
-- **`GET /readyz`** says whether calls can be answered, one word for each part: `keys`, `companies`, `history`, `brain`. It is `503` when calls can't be answered, and `200` with `degraded` when they can but a part needs a look. It names no app, company or figure. Use `/healthz` for the host's own health check, because a restart cures none of these.
+- **`GET /readyz`** says whether calls can be answered, one word for each part: `keys`, `companies`, `personal` (a company approved for personal data), `history`, `brain`. A company with an empty balance, a refused key or three failures in a row counts as out until it has answered again. It is `503` when calls can't be answered, and `200` with `degraded` when they can but a part needs a look. It names no app, company or figure. Use `/healthz` for the host's own health check, because a restart cures none of these.
 - **Two copies watch each other** (`watch.py`). Put the other copy's address in `AJ_LLM_WATCH_URLS`. Every two minutes its `/readyz` is read, and two bad answers in a row send one alert to `AJ_LLM_ALERT_URL`. Another follows when it works again. It is free. If the host takes both copies down at once, nobody is left to say so: the host's own notifications cover that.
 - **The app keeps a backup.** The Layer can't answer for itself once it is down, so an app that must not stop needs its own way to a model. It should use it only when `/healthz` doesn't answer either, never because the Layer refused a call (a spending limit). Caliber does this by running the same gateway inside itself.
 
@@ -489,7 +489,7 @@ AJ approved OpenAI, Anthropic and xAI for private source code on 27 December 202
 | `AJ_LLM_LOW_CREDIT_USD` | Dollars left at a company that count as low | `10` |
 | `AJ_LLM_STATE_REDIS_URL` | Share credit, health, evidence and usage history across replicas and restarts | in-memory |
 | `AJ_LLM_STATE_REDIS_MOVE_TO` | Another Redis to copy that history to, once, and then use | none |
-| `AJ_LLM_STATE_FROM_ENVIRONMENT` | With the setting above: copy only this environment's history, and keep it as this service's own. `staging` lets production start from what staging learned | copies all, unchanged |
+| `AJ_LLM_STATE_FROM_ENVIRONMENT` | With the setting above: copy only what this environment has learned about models, never its spend or limits, and keep it as this service's own. `staging` lets production start from what staging learned | copies all, unchanged |
 | `AJ_LLM_ADMIN_KEY` | Owner key for the dashboard, its endpoints and the reset endpoint (32+ chars) | all of them off (503) |
 | `AJ_LLM_PROVIDER_ORDER` | Loads only these companies, in this order for `ordered` mode | every company with a key |
 | `AJ_LLM_<PROVIDER>_MODEL_<TIER>` | `ordered` mode only | cheapest in the tier |

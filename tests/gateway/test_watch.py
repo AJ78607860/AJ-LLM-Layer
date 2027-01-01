@@ -41,7 +41,7 @@ def test_ready_says_which_part_is_down_and_nothing_else(live, monkeypatch):
     brain.round()
     assert parts(client) == (200, "ready", set())
     gw.health.record_failure("openai", ErrorKind.QUOTA)
-    assert parts(client)[1] == "ready"                      # Anthropic can still answer
+    assert parts(client)[0] == 200                          # Anthropic can still answer
     gw.health.record_failure("anthropic", ErrorKind.AUTH)
     assert parts(client) == (503, "not_ready", {"companies"})
     gw.health.reset("openai")
@@ -51,6 +51,32 @@ def test_ready_says_which_part_is_down_and_nothing_else(live, monkeypatch):
     monkeypatch.setenv("AJ_LLM_GATEWAY_ENABLED", "false")
     assert client.get("/readyz").status_code == 404
     assert client.get("/healthz").status_code == 200
+
+
+def test_an_outage_lasts_until_a_company_has_answered_again(live):
+    client, gw, brain, clock = live
+    for name in ("openai", "anthropic"):
+        gw.health.record_failure(name, ErrorKind.QUOTA)
+    clock.now += 700                        # the rest is over, but nobody has paid
+    assert parts(client)[0] == 503
+    gw.health.record_success("openai", 0.0)
+    gw.health.record_success("anthropic", 0.0)
+    assert parts(client)[1] == "ready"
+    for name in ("openai", "anthropic"):    # down, on whichever model is tried
+        for model in ("a", "b", "c"):
+            gw.health.note(name, model, ErrorKind.UNAVAILABLE)
+    assert parts(client)[0] == 503
+    gw.health.note("anthropic", "c", None)
+    assert parts(client)[0] == 200
+
+
+def test_personal_calls_have_a_part_of_their_own(live):
+    client, gw, *_ = live
+    approved = {p.name for p in gw.config.providers if p.personal_data_approved}
+    assert approved and approved != {"openai", "anthropic"}
+    for name in approved:
+        gw.health.record_failure(name, ErrorKind.QUOTA)
+    assert parts(client) == (200, "degraded", {"personal"})
 
 
 def test_history_kept_only_in_memory_is_not_ready_for_production(live):
@@ -121,7 +147,7 @@ def test_an_alert_that_was_not_delivered_is_sent_later(other):
 
 
 def test_only_https_addresses_are_watched():
-    env = {"AJ_LLM_WATCH_URLS": "https://a.example/x, http://b.example,https://u:p@c.example,nonsense,https://a.example"}
+    env = {"AJ_LLM_WATCH_URLS": "https://a.example/x, http://b.example,https://u:p@c.example,nonsense,https://d.example:abc,https://a.example"}
     assert watch.addresses(env) == ["https://a.example"] and watch.addresses({}) == []
 
 

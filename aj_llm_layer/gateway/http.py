@@ -420,12 +420,14 @@ def readyz():
     if not _enabled():
         raise HTTPException(status_code=404, detail="not found")
     gateway = get_gateway()
-    parts = {"keys": bool(_app_keys()),
-             "companies": any(p.private and p.name in gateway.selector.available and not gateway.health.blocked(p.name)
-                              for p in gateway.config.providers)}
+    answering = [p for p in gateway.config.providers
+                 if p.private and p.name in gateway.selector.available and gateway.health.answering(p.name)]
+    parts = {"keys": bool(_app_keys()), "companies": bool(answering)}
     able = all(parts.values())
     history = gateway.usage.store.describe()
-    parts |= {"history": history["ok"] and history["kind"] == "redis",
+    parts |= {"personal": not answering or any(p.personal_data_approved for p in answering)
+              or not any(p.personal_data_approved for p in gateway.config.providers),
+              "history": history["ok"] and history["kind"] == "redis",
               "brain": gateway.wall() - gateway.brain_seen < BRAIN_LATE}
     return JSONResponse(status_code=200 if able else 503, headers={"Cache-Control": "no-store"}, content={
         "status": "ready" if all(parts.values()) else "degraded" if able else "not_ready",

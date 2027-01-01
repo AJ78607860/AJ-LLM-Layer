@@ -547,6 +547,7 @@ class ProviderHealth:
         self.store = store or MemoryStore()
         self.spend_limits = dict(spend_limits or {})
         self._clock = clock
+        self._failing: dict[str, int] = {}       # company -> failures in a row over all its models, this process's own
 
     def month(self) -> str:
         return time.strftime("%Y-%m", time.gmtime(self._clock()))
@@ -561,6 +562,14 @@ class ProviderHealth:
         if limit is not None and self.store.get_spend(provider, self.month()) >= limit:
             return "spend_limit_reached"
         return None
+
+    def answering(self, provider: str) -> bool:
+        """Whether a call to this company would likely be answered, for /readyz. Stricter than `blocked`: an empty
+        balance or a refused key counts until the company has answered again, because a rest that ran out cures
+        neither. So do failures in a row, whichever of its models they were."""
+        bench = self.store.get_bench(provider)
+        return not (self.blocked(provider) or bench and bench.kind in (ErrorKind.QUOTA, ErrorKind.AUTH)
+                    or self._failing.get(provider, 0) >= FAILURES_IN_A_ROW)
 
     def bench_reason(self, provider: str) -> ErrorKind | None:
         bench = self.store.get_bench(provider)
@@ -607,6 +616,7 @@ class ProviderHealth:
 
     def reset(self, provider: str) -> None:
         """Owner action after topping up credits or fixing a key."""
+        self._failing.pop(provider, None)
         self.store.clear_bench(provider)
 
     # -- models that keep failing ----------------------------------------------
@@ -619,9 +629,12 @@ class ProviderHealth:
         name = f"model:{provider}/{model}"
         before = self.store.get_bench(name)
         if failure is None:
+            self._failing.pop(provider, None)
             if before is not None:
                 self.store.clear_bench(name)
         elif failure in STRUGGLING:
+            if failure is not ErrorKind.NOT_CONFIGURED:      # one model that is gone says nothing about the company
+                self._failing[provider] = self._failing.get(provider, 0) + 1
             now, strikes = self._clock(), (before.strikes if before else 0) + 1
             over = strikes - FAILURES_IN_A_ROW
             seconds = QUOTA_BACKOFF[min(over, len(QUOTA_BACKOFF) - 1)] if over >= 0 else 0
@@ -645,11 +658,15 @@ class ProviderHealth:
 
 
 MOVED = "aj-llm:gateway-moved"       # set in the new Redis once everything has been copied
+# What another environment may start from: which models are good at what. Everything else stays
+# behind: spend or limits, a company's refused key or empty balance, the call record, or which alerts were sent.
+LEARNING = ("index", "ev:", "tries:", "lat:", "recent:", "lastgrade:", "practice", "judge:", "use:standing", "use:learned")
 
 
 def moved(old, new, rename: tuple[str, str] | None = None) -> bool:
     """Copy everything the gateway keeps from one Redis to another, once. True: use the new one from now on.
-    With `rename` (from, to), only the first environment's history is copied, and it becomes the second's.
+    With `rename` (from, to), only what the first environment has learned is copied (LEARNING), and it becomes
+    the second's. Nothing to copy is a failure: the name is most likely wrong.
 
     The old one is only read, never changed, so it stays as a backup. If anything goes wrong before the copy is
     complete the answer is False and the old one stays in use; the next start begins again from the top."""
@@ -662,6 +679,10 @@ def moved(old, new, rename: tuple[str, str] | None = None) -> bool:
     try:
         ours, theirs = (f"{RedisStore.PREFIX}{name}:" if name else RedisStore.PREFIX for name in rename or ("", ""))
         keys, copied = list(old.scan_iter(match=ours + "*", count=500)), 0
+        if rename:
+            keys = [k for k in keys if (k.decode() if isinstance(k, bytes) else k)[len(ours):].startswith(LEARNING)]
+            if not keys:
+                raise RuntimeError("nothing was learned under that name")
         for start in range(0, len(keys), 200):
             some = keys[start:start + 200]
             read = old.pipeline(transaction=False)
