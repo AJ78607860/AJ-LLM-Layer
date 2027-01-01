@@ -18,14 +18,19 @@ An app already written against the OpenAI Responses API (AJ Assistant) switches 
 - `instructions` and `input` (a string, or messages with text and images).
 - Tool items: `function_call` and `function_call_output`.
 - `tools`: function tools, plus the hosted `web_search`.
-- `tool_choice`, `max_output_tokens`, `temperature`, `text.format` (JSON) and `previous_response_id`.
+- `tool_choice`, `max_output_tokens`, `temperature`, `reasoning.effort`, `text.format` (JSON) and `previous_response_id`.
+- `stream: true`, answered with OpenAI's own events, so the official SDK reads it unchanged.
 
 **OpenAI** receives the request in its own Responses format. Hosted tools work as before. Nothing is stored at OpenAI (`store: false`).
 
 **Anthropic** receives a translation:
 - tools become tool_use and tool_result blocks;
 - `web_search` becomes Anthropic's server web search;
-- images become image blocks.
+- images become image blocks;
+- the pages Claude's web search drew on come back as `url_citation` annotations, and each search as a `web_search_call`;
+- Claude's thinking goes back to it with the tool results, and is dropped once the user speaks again;
+- Claude's thinking counts towards `max_output_tokens`, so below 2,048 it gets 1,024 more to think in and thinks at low effort;
+- a conversation that ends with the assistant gets a short "Continue.", because Claude refuses to go on from its own words.
 
 If a request needs something Anthropic can't do, such as `file_search`, `computer_use` or a non-https image, Anthropic is skipped for that call rather than failing.
 
@@ -40,7 +45,9 @@ If a request needs something Anthropic can't do, such as `file_search`, `compute
 - an outage → `503`;
 - a bad request → `400`.
 
-**Not yet supported:** `stream: true`, `file_id` inputs, and hosted tools other than web search on Anthropic.
+**Streaming.** Text goes out as it is written; JSON answers, tool calls, searches and sources go out whole at the end. Messages come first in a streamed answer's `output`. Until a model starts to answer, a failure is an ordinary HTTP error and other models are tried. Once text has been sent no other model takes over, and a failure is a `response.failed` event.
+
+**Not yet supported:** `file_id` inputs, and hosted tools other than web search on Anthropic.
 
 **Contract evidence:** the real `openai==3.20.0` SDK, the version AJ pins, completed a tool call, a chained follow-up, an unknown chain and an all-providers-out-of-credit case against the running service. It passed on both the Anthropic and the OpenAI route.
 
@@ -48,14 +55,15 @@ If a request needs something Anthropic can't do, such as `file_search`, `compute
 
 Apps can leave `task_family` and `tier` as `"auto"`, which is the default. The Layer then reads the question itself (`understand.py`), locally and in microseconds. It costs no tokens and sends nothing anywhere, in line with the Layer's zero-router-LLM rule.
 
-- **Task family** comes from code, maths, translation, writing, extraction, JSON, research, planning, travel, finance and document cues. Ambiguous questions become `conversation`.
+- **Task family** comes from code, maths, translation, writing, extraction, JSON, research, planning, travel, finance, accounting and document cues. Ambiguous questions become `conversation`.
 - **Tier:**
-  - `smart` for high-stakes questions (health and emergencies, money and debt, legal and housing rights), irreversible actions (deleting or wiping data, cancelling, moving or committing money, trading), proofs, deep or multi-step requests, large code or very long inputs. The high-stakes word list is deliberately broad: a false alarm costs pennies, a miss can cost far more;
+  - `smart` for high-stakes questions (health and emergencies, money and debt, legal and housing rights), irreversible actions (deleting or wiping data, cancelling, moving or committing money, trading), proofs, deep or multi-step requests, large code or very long inputs. The high-stakes word list is deliberately broad, because a miss can cost far more than a false alarm;
+  - a risky word that is plainly harmless where it stands doesn't count (`stakes.py`): a "Pay button", "the baby is asleep" in a text to translate, a blank row to delete in Excel, a payment to record in the books. Such a question gets `standard`, never `fast`, and the signal `risk:word_only`. Medicines, symptoms, debt and law always count. Only fixed names of things ("Pay button") are eased when the call has tools, comes through `/v1/responses`, or follows a high-stakes question;
   - `fast` only for small talk ("hi", "thanks") and short translation, extraction and writing;
   - `standard` otherwise, including any general question that matches no category.
-- **Accuracy (author-measured, not independent evidence):** on the 35 questions in `tests/fixtures/understand_cases.v1.json` it gets 34/35 families and 35/35 tiers. The questions and labels were written by the same author as the rules, and 5 tier labels were revised on 25 Nov after review (four general questions from fast to standard, one landlord email to smart). Treat this as a regression guard. A real accuracy figure needs an independently labelled set.
+- **Accuracy (author-measured, not independent evidence):** on the 35 questions in `tests/fixtures/understand_cases.v1.json` it gets 34/35 families and 35/35 tiers. The questions and labels were written by the same author as the rules, and 5 tier labels were revised on 25 Nov after review (four general questions from fast to standard, one landlord email to smart). Treat this as a regression guard. A real accuracy figure needs an independently labelled set. The same goes for `stakes_cases.v1.json`: 59 easy questions with a risky word in them, 54 of which used to go to the top tier, and 73 risky ones, which must all still reach it.
 - **What the reply shows:** the family and tier used, and `understanding` (whether each came from the app or the Layer, the confidence, and the names of the rules that fired; never any text).
-- **App labels win.** AJ, for example, can keep sending what its own analyser decided.
+- **App labels win,** except for Caliber, whose calls all count as accounting (see [the accounting specialist](#the-accounting-specialist)), and Caliber QA, whose calls count as `code_review`. AJ, for example, can keep sending what its own analyser decided.
 - **Escalation:** if a model's answer fails an objective check (it's empty, or JSON was asked for and the answer isn't valid JSON), the Layer grades it wrong and tries a stronger tier. If nothing passes, it returns the best answer it got.
 
 The vocabulary follows AJ's existing analysers (`core/router/analysis.py` and `universal_ai_gateway/classifier.py`), generalised so every app gets the same behaviour.
@@ -98,7 +106,7 @@ The gateway tries the list in order. If a model fails in a way another model cou
 
 **Tool conversations stay on one model.** When an app sends tool results back, the model that asked for the tools goes first, if it may still answer.
 
-High-stakes task families (`financial_analysis`) never get promoted on evidence. The engine keeps them for restricted, owner-approved models (roadmap decision D3). Until that exists they use the untested order.
+High-stakes task families (`financial_analysis`) learn from results behind a high bar. A model is trusted with them only after 500 answers marked by people through `POST /v1/feedback`, at least 95% right at the low end of the range, with no more than 2% failed calls. Self-tests never count towards that. A model that does badly is moved to the back at the ordinary bar (30 results), self-tests included. Until a model passes, these questions use the untested order. This replaces roadmap decision D3, which kept them off evidence altogether.
 
 ## Every model on the market (v0.7)
 
@@ -148,10 +156,11 @@ OpenRouter can answer `402` while the account has credit. The Layer tells the ca
 - one call that could cost more than it allows at once: only that call moves to the next model (`too_costly`);
 - no credit, or the key's own limit used up: OpenRouter rests as out of credit.
 
-**Two accounts at one company.** Add `_2` to a key's name, such as `OPENROUTER_API_KEY_2`, for a second account. The first is used until it turns a call down for credit, a limit or its key. The same call then goes to the second at once, which stays first choice for 10 minutes (20 seconds after a rate limit). The company rests only when both refuse. This works for every company except OpenAI, Anthropic and xAI. The Budgets page shows both OpenRouter accounts.
+**Two accounts at one company.** Add `_2` to a key's name, such as `OPENROUTER_API_KEY_2`, for a second account. The first is used until it turns a call down for credit, a limit or its key. The same call then goes to the second at once, which stays first choice for 10 minutes (20 seconds after a rate limit). The company rests only when both refuse. This works for every company except OpenAI, Anthropic and xAI. At OpenRouter the second account goes first and the first is its backup, because the first is low on credit; `AJ_LLM_SECOND_KEY_FIRST=none` puts the first back in front. The Budgets page shows both OpenRouter accounts. In the log, `company_answered … account=1` says which account answered a test, and `key_limit company=openrouter account=1 limit=…` shows each key's spending limit, never the key.
 
 The log line `provider_refused` gives any company's own code for a refusal, never its message. `company_answered` names each
-company and model that answered one of the brain's own test questions.
+company and model that answered one of the brain's own test questions. Each model is also asked one word a week, and
+`model_check_failed` names any that can't answer.
 
 **Good to know**
 - The same open model at two hosts keeps two records, named `host/model`.
@@ -181,21 +190,34 @@ One background thread (`brain.py`) wakes every 5 minutes. No call ever waits for
 | **New models:** good new models on OpenRouter's list join the ones it picks from (`newcomers.py`), and leave when they stop passing | daily | free |
 | **Checks:** asks every connected company for one word, so an outage, an empty balance or a refused key is known early, and a topped-up company is back within the hour | hourly | paid |
 | **Self-tests:** asks the models it knows least about a question it can mark itself, then re-ranks | up to 5 every 5 minutes | paid |
-| **Alerts:** posts `{"text": ...}` to `AJ_LLM_ALERT_URL`: a budget or limit at 80% and 100%, no credit, a refused key, more errors than usual, an outage, history storage down. Each is sent once | as they happen | free |
+| **Alerts:** posts `{"text": ...}` to `AJ_LLM_ALERT_URL`: a budget or limit at 80% and 100%, a platform past its daily amount, credit running low (see [below](#a-warning-before-credit-runs-out)), no credit, a refused key, more errors than usual, an outage, history storage down. Each is sent once | as they happen | free |
 | **Balances:** asks each company for our balance, limit and spend, where it shares them (`balances.py`) | every 5 minutes | free |
 | **News:** reads the AI companies' news feeds, OpenRouter's public list and the public rankings for the dashboard's News page (`news.py`) | hourly | free |
 
 - **One cap covers everything paid:** `AJ_LLM_BRAIN_USD_PER_DAY`, default $0.50 (about $15 a month at most). `0` switches paid work off. The cost also counts towards each company's spend limit. Self-tests leave the last tenth of it alone, so the hourly checks go on all day.
 - **Which new models join.** A model on OpenRouter joins if it has a price, can use tools, was first listed within a year, isn't already on the shelf, and has a published score (Artificial Analysis's intelligence index, from OpenRouter's list). Its output price sets the tier: up to $1.50 a million tokens is `fast` and needs a score of 20, up to $10 is `standard` and needs 30, above that is `smart` and needs 45. At most 40 can join, best scores first. Joining only lets a model be tried: it still has to prove itself. One whose hosts all keep prompts is used only for non-personal calls on all models. Apps on private models aren't moved to newcomers. `AJ_LLM_DISABLED_MODELS` keeps one out, and an owner's own `AJ_LLM_CATALOG_PATH` is left alone.
-- **What it can test:** mathematics, reasoning, reading code, extraction and structured data (`practice.py`, which also works out the answer), and conversation, writing and translation (`judging.py`, next point). All of it is made up. No platform's data is used and nothing a model writes is run. Kinds of task your platforms really send go first. Each model gets 30 questions per kind, then one every 3 days.
+- **What it can test:** mathematics, reasoning, reading code, extraction, structured data and accounting (`practice.py`, which also works out the answer), and conversation, writing and translation (`judging.py`, next point). All of it is made up. No platform's data is used and nothing a model writes is run. Kinds of task your platforms really send go first. Each model gets 30 questions per kind, then one every 3 days.
 - **Work with no single right answer.** The task comes with a list of what a good answer must do. A program checks length and facts, then a strong model from **a different company** says whether each remaining point is met. All must be. Before it may judge, a model marks eight known answers and may get one wrong at most; it is examined again after 30 days. A verdict that can't be read doesn't count. Judging is paid from the same daily cap.
 - **What it can't test:** research, planning, documents, images and tool use. Those still need grades from the platforms. High-stakes work is left out.
 - **What it can't change:** privacy rules, data approvals, spend limits and the quality bar. Each change in ranking is recorded with its evidence and shown on the dashboard. To overrule it, use `AJ_LLM_DISABLED_MODELS`.
 - **Self-tests are narrow.** A model good at made-up sums isn't proven on your work, and another model's opinion is weaker evidence than a user's. That is why real grades replace them.
 
+### The accounting specialist
+
+`accounting` is its own kind of task, so the brain keeps a separate record of which models are good at bookkeeping. It trains no model and adds no database, no tools and no extra step to a call: it is one more leaderboard, `GET /v1/models?task_family=accounting` and on the dashboard.
+
+- **What it tests:** seven jobs, drawn at random: double-entry postings, VAT owed, bank reconciliation, depreciation and disposals, prepayments and accruals, exchange gains and losses, and checking supplier invoices for duplicates, short deliveries and wrong totals. Stronger models get harder versions. A program makes up the figures and marks the answers, so no judge is paid. Every rule needed is in the question: this tests bookkeeping, not knowledge of a country's tax law.
+- **When:** from the first day, alongside the work platforms already send (`WANTED` in `brain.py`), inside the same daily cap.
+- **Which calls use it:** every call from Caliber (`calibre`), whatever label it came with (`APP_FAMILIES` in `config.py`). The exception is `financial_analysis`, which keeps its own label and its higher bar. The strength asked for (`tier`), the privacy rules and the data approvals don't change. From other apps: calls labelled `"task_family": "accounting"`, and calls left on `auto` whose latest message is about bookkeeping (`understand.py`).
+- **What it doesn't change:** `financial_analysis` keeps its higher bar, and Caliber stays on private models. The winner for Caliber is the best model it is allowed to use, not the best on the list.
+- **Real grades beat self-tests.** When a person corrects a posting, send `POST /v1/feedback` with `"correct": false`, and `true` when one is approved unchanged.
+
+Public accounting scores are a reference, never evidence for routing. The dashboard's News page already shows Artificial Analysis's accounting scores. For bookkeeping itself see [DualEntry](https://www.dualentry.com/benchmark) (101 cases, run by an accounting software company) and [Mercor's AccountingBench](https://www.mercor.com/apex/apex-accounting-leaderboard/) (month-end closes).
+
 ## Speed, and the tools platforms send (v0.8)
 
 - **Storage is never waited for.** Evidence and health are remembered for 5 seconds and refreshed in the background; writes are queued. Other replicas' news can be a few seconds late. If a replica is killed, writes still in its queue are lost.
+- **A Redis outage loses nothing** if the Layer keeps running: up to 30,000 writes (about two thousand calls) are kept in order and written once Redis is back. A write Redis took without managing to say so can be counted twice.
 - **The Layer's own delay is measured on every call:** total time inside the gateway, less the wait for the provider. The dashboard shows a typical call and the slowest 1 in 20 for each platform. It doesn't include the network between the platform and the Layer.
 - **Tools are counted, never touched.** The Layer passes on exactly the tools a platform sends. For each platform the dashboard shows how many go with each call, about how many tokens they take, and which no model asked for in 30 days (at least 30 calls), and suggests dropping those. Only names, sizes and counts are kept.
 - **A platform can trim its own list:** `GET /v1/tools/review` (or `LLMClient.tool_review()`) returns its `unused` tools. Keep any that are rare but needed.
@@ -215,6 +237,21 @@ OpenAI and Anthropic don't offer an API to read a prepaid balance, so the Layer 
 3. **Shared state.** With `AJ_LLM_STATE_REDIS_URL` set, every worker and replica sees the same benches, spend and evidence. Without it, each process tracks its own. If Redis goes down, the gateway falls back to memory and never blocks a reply.
    To move to another Redis, set `AJ_LLM_STATE_REDIS_MOVE_TO` to its address and leave `AJ_LLM_STATE_REDIS_URL` alone. The next start copies everything across, once, and uses the new one. The old one is only read, and stays in use if the copy fails. Calls answered by the old version while the new one starts are missing from the new history. The log says `history_moved keys=N`.
 4. **Topped up?** `POST /v1/admin/providers/<name>/reset` with the admin key (`AJ_LLM_ADMIN_KEY`) puts the provider back in use immediately.
+
+### A warning before credit runs out
+
+With `AJ_LLM_ALERT_URL` set, `credit.py` checks the companies' own figures every 5 minutes. It warns twice at most, and starts afresh after a top-up or when a limit starts again:
+
+| | Low | Nearly gone |
+|---|---|---|
+| Credit left | `AJ_LLM_LOW_CREDIT_USD` ($10), or 3 days at the recent pace | a quarter of that, or 1 day |
+| A key's own limit (OpenRouter) | 20% left | 5% left |
+
+- **Watched:** DeepSeek with the key calls use. OpenRouter needs a management key for each account; without one only the key's own limit is watched.
+- **Can't be watched:** OpenAI and Anthropic don't share a prepaid balance. The alert comes once a call or the hourly check has been refused, so switch on automatic top-up there.
+- **Two accounts:** when one turns a call down over credit or its limit and the other takes over, that is reported once a week.
+- **The first message** after switching on says what is and isn't watched. It comes again if that changes.
+- **To get them in Slack:** create a Slack app with an incoming webhook, choose where it posts, and put its address in `AJ_LLM_ALERT_URL`. The address is a password: keep it out of chats and code.
 
 ## Using it
 
@@ -245,6 +282,15 @@ GET  /v1/status        per provider: key present, approval, available, bench, sp
 ```
 
 **In-process (Python services):** `from aj_llm_layer.gateway import Gateway`, then `Gateway().complete(...)`, `.stream(...)`, `.feedback(...)` and `.leaderboard()`.
+
+## Prompt caching on Claude
+
+Anthropic bills text it has just read at a tenth of the input price or less, but only where a request marks it, and marking costs a quarter more the first time. OpenAI, xAI and DeepSeek do this by themselves. So the Layer marks only text that is likely to come again within five minutes (`providers/prompt_cache.py`):
+
+- the tools and instructions, on a call with tools, in a conversation, or when the same instructions went to the same model in the last five minutes;
+- the newest message, on a call with tools, or in a conversation whose instructions don't change.
+
+An app gets the most from it by keeping what changes (the time, the user) at the end of its instructions, below the line `--- CONTEXT FOR THIS USER AND THIS REQUEST ---`: everything above it is then cached. `input_tokens` counts all the text read, the cost follows Anthropic's real bill, and the `llm_call` and `llm_responses` log lines show `cached` and `stored` tokens.
 
 ## Tools, thinking and streaming on `/v1/complete` (v0.6)
 
@@ -290,11 +336,13 @@ takes over mid-answer. A stream that is cut off, or that the app stops, is count
 
 `GET /dashboard` opens a page for the owner. `/login` opens the same page, and `/` leads there, on whichever domain the service answers. It asks for `AJ_LLM_ADMIN_KEY`, keeps it in the tab's memory only (a reload forgets it) and shows:
 
+- **Health bar,** on every page: how things are in a few words; a light each for the gateway, the AI companies, platforms, budgets, keys and history; and one bar for each of the last 24 hours. Green is fine, amber needs a look, red means no answers are getting through, and an empty light means not known. Point at a light or an hour for the detail, or choose a light to open its page. An hour is amber above 3% failed calls (at least three) or when its only calls failed, and red when at least half failed (at least three). Hours are counted from the release that added the bar, so earlier ones are empty. If the page can't reach the gateway, the bar turns red at the next refresh, within a minute. A window between 900 and 1,130 pixels wide leaves out the 24 hours.
 - **Live:** the jobs being done now, which platform asked and which model is answering, what just finished and the busiest models of the last five minutes. It is read from the memory of the process that answers, every second while the page is open, so a gateway run as several processes shows one process's calls at a time. Calls that don't go through the Layer aren't on it, nor are the brain's own checks.
 - **Platforms:** calls, spend, tokens, errors, p50 and p95 latency, quality, cost per right answer and models used, for each app.
 - **Models:** which are used most and which cost most.
-- **Brain:** how many calls were chosen on evidence, were trying an untested model, or were forced; one real decision explained; the leaderboard per task family; and what changed as grades came in.
-- **Savings:** where the same work would cost less at the same quality, with the evidence, and a plan.
+- **Brain:** how many calls were chosen on evidence, were trying an untested model, or were forced (the platform named its model, or a company that sells only one at the tier asked for); one real decision explained; the leaderboard per task family; and what changed as grades came in.
+- **Savings:** where the same work would cost less on a model that isn't proven worse, with the evidence, and a plan. It is a forecast. Two ranges that overlap don't prove two models equal, and the page says when the grades include the brain's own tests.
+- **Calls:** each call's model, company and account (1 or 2, never a key), and every try that was refused or failed before it ended, with why. A platform's page counts single failed tries apart from calls that failed.
 - **Keys:** active keys, skipped entries and why, last call, failed sign-ins.
 - **Tools and delay**, on each platform's page: tools sent, tools never used, and the delay the Layer adds.
 - **Budgets:** each AI company's balance, limit and spend; spend against app budgets and provider limits, and the day each passed 80% and 100%.
@@ -337,14 +385,14 @@ With a `period`, the calls endpoint returns only the calls in it, and how many m
 
 | Company | Balance | Limit | Spend this month |
 |---|---|---|---|
-| OpenRouter | needs `OPENROUTER_MANAGEMENT_KEY` | each key's own, and what is left of it | each key's |
+| OpenRouter | needs `OPENROUTER_MANAGEMENT_KEY`, and `OPENROUTER_MANAGEMENT_KEY_2` for the second account | each key's own, and what is left of it | each key's |
 | OpenAI | not shared | needs `OPENAI_ADMIN_KEY`: the key's own limit, or the account's | needs `OPENAI_ADMIN_KEY`: the whole account's |
 | Anthropic | not shared | not shared | needs `ANTHROPIC_ADMIN_KEY`: the whole account's, up to a day behind |
 | DeepSeek, Moonshot | yes | not shared | not shared |
 | Portkey | not shared | not shared | yes, if the key may read analytics |
 | Every other company | not read | not read | not read: only what the Layer counted |
 
-The three extra keys can manage an account, so give each the least it needs. OpenRouter's can be limited to Billing, read only ([create it here](https://openrouter.ai/settings/management-keys)). [OpenAI's](https://platform.openai.com/settings/organization/admin-keys) and [Anthropic's](https://platform.claude.com/keys/admin-keys) are full admin keys, and Anthropic's needs an organisation, not an individual account. The Layer only reads with them, sends each to its own company alone, and never uses them for a call. If a company fails to answer, its last figures stay, with their time.
+The extra keys can manage an account, so give each the least it needs. OpenRouter's can be limited to Billing, read only ([create it here](https://openrouter.ai/settings/management-keys)). [OpenAI's](https://platform.openai.com/settings/organization/admin-keys) and [Anthropic's](https://platform.claude.com/keys/admin-keys) are full admin keys, and Anthropic's needs an organisation, not an individual account. The Layer only reads with them, sends each to its own company alone, and never uses them for a call. If a company fails to answer, its last figures stay, with their time.
 
 **What is recorded** (`usage.py`): app, provider, model, task family, tier, tokens in and out, cost, latency, how the call ended, why that model was chosen, and the grade once there is one. Each call's row also keeps the app's short `purpose` label and where the call came from: the `X-AJ-Source` header, the client program and the address. Never a prompt, an answer or a key.
 
@@ -388,6 +436,7 @@ AJ approved OpenAI, Anthropic and xAI for private source code on 27 December 202
 | `AJ_LLM_<PROVIDER>_BASE_URL` | A company's address. Needed for Azure, Amazon Bedrock, Cloudflare and Databricks, where it is your own (`base_url_example`) | from `providers.json` |
 | `AJ_LLM_APP_MODELS` | `{"calibre":"private","quadrahelm":"compare"}`: which models each app may use. Added to the built-in rules; unreadable → every app on private | built-in rules above |
 | `AJ_LLM_AUTO_PROVIDERS` | Companies the Layer may pick by itself for an app on private models | `openai,anthropic` |
+| `AJ_LLM_SECOND_KEY_FIRST` | Companies whose second key (`<KEY>_2`) is used first, with the first key as its backup. `none` to use the first key first | `openrouter` |
 | `AJ_LLM_OFF_PROVIDERS` | Companies not called directly, even with a key set. `none` to use every company with a key | `qwen,moonshot,zai` |
 | `AJ_LLM_BACKUP_PROVIDERS` | Private companies used for a private call only when those have all failed. `none` for no backup | `openrouter` |
 | `AJ_LLM_PRIVATE_PROVIDERS` | Companies you confirm as private, such as `mistral` once its training switch is off | none |
@@ -403,11 +452,13 @@ AJ approved OpenAI, Anthropic and xAI for private source code on 27 December 202
 | `AJ_LLM_SPEND_LIMITS` | `{"openai":20,"anthropic":50}` USD per month | no limit |
 | `AJ_LLM_APP_BUDGETS` | `{"aj_assistant":320,"calibre":420}` USD per month for each app. Raises an alert on the dashboard; never blocks a call | no budgets |
 | `AJ_LLM_APP_WEEKLY_LIMITS` | `{"quadrahelm":250}` USD per week (from Monday, UTC) for each app. **Stops its calls** once the next one might not fit: `402` with `app_limit` (`429` on `/v1/responses`). An amount that can't be read counts as 0. An app reads its own with `GET /v1/limit`. Needs `AJ_LLM_STATE_REDIS_URL` to survive a restart | no limits |
-| `OPENROUTER_MANAGEMENT_KEY`, `OPENAI_ADMIN_KEY`, `ANTHROPIC_ADMIN_KEY` | Read the account's balance, limit and spend for the dashboard. Never used for a call | those figures say which key they need |
+| `AJ_LLM_DAILY_ALERTS` | `{"caliber_qa":20}` USD for each app in one day (UTC). Raises one alert that day; never blocks a call. `0` switches one off | `caliber_qa` 20 |
+| `OPENROUTER_MANAGEMENT_KEY`, `OPENROUTER_MANAGEMENT_KEY_2`, `OPENAI_ADMIN_KEY`, `ANTHROPIC_ADMIN_KEY` | Read the account's balance, limit and spend for the dashboard and alerts. Never used for a call | those figures say which key they need |
 | `AJ_LLM_CALL_LOG_DAYS` | Days each call's row is kept, 1 to 90 | 30 |
 | `AJ_LLM_KEY_NOTES` | JSON notes shown beside each key, such as `{"qa": "Code review on GitHub"}` | none |
 | `AJ_LLM_BRAIN_USD_PER_DAY` | Most the brain may spend a day on checks and self-tests. 0 switches them off | 0.50 |
 | `AJ_LLM_ALERT_URL` | https webhook for alerts, Slack-compatible | no alerts |
+| `AJ_LLM_LOW_CREDIT_USD` | Dollars left at a company that count as low | `10` |
 | `AJ_LLM_STATE_REDIS_URL` | Share credit, health, evidence and usage history across replicas and restarts | in-memory |
 | `AJ_LLM_STATE_REDIS_MOVE_TO` | Another Redis to copy that history to, once, and then use | none |
 | `AJ_LLM_ADMIN_KEY` | Owner key for the dashboard, its endpoints and the reset endpoint (32+ chars) | all of them off (503) |
@@ -436,7 +487,6 @@ Generate a key: `python -c "import secrets; print(secrets.token_urlsafe(48))"`.
 
 ## Not yet built
 
-- Streaming and tool calling on `/v1/responses` (they are on `/v1/complete` since v0.6).
 - Images and audio.
 - Budgets that block calls (CostOS). `AJ_LLM_APP_BUDGETS` only raises alerts.
 - Reusing answers to repeated prompts. It would mean keeping replies, which the Layer never does.

@@ -23,6 +23,8 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
+from .stakes import what_matters
+
 VERSION = "aj.understand.v1"
 _SCAN = 8000  # characters of the latest user message examined
 
@@ -90,6 +92,18 @@ _FAMILY_RULES: dict[str, list[tuple[str, re.Pattern, float]]] = {
                        r"balance sheet", r"p&l", r"profit and loss", r"tax return", r"mortgage", r"pension",
                        r"dividend", r"roi", r"budget forecast", r"financial model"), 2.0),
     ],
+    # Bookkeeping. Just under financial_analysis's weight, so a tie stays with that restricted family.
+    "accounting": [
+        ("bookkeeping", _w(r"accounting", r"accountants?", r"book-?keep\w*", r"journal entr(?:y|ies)", r"double[- ]entry",
+                           r"debits?", r"credit notes?", r"(?:general|nominal|purchase|sales) ledger", r"trial balance",
+                           r"chart of accounts", r"nominal codes?", r"accru(?:al|als|ed expenses?)", r"prepayments?",
+                           r"depreciat\w+", r"amorti[sz]ation", r"vat", r"accounts (?:payable|receivable)",
+                           r"trade (?:payables|receivables|debtors|creditors)", r"aged (?:debtors|creditors)",
+                           r"(?:bank|account|supplier|ledger|intercompany) reconciliations?",
+                           r"reconcil(?:e|es|ed|ing) (?:\w+ ){0,4}(?:bank|accounts?|statements?|ledger|invoices?|"
+                           r"payments?|transactions?)", r"month[- ]end close", r"suspense account", r"ifrs", r"gaap",
+                           r"frs 10[125]"), 1.9),
+    ],
     "document_understanding": [
         ("document", _w(r"(?:this|the|attached) (?:document|contract|pdf|report|paper|policy|agreement)",
                         r"clause", r"terms and conditions", r"section \d"), 2.0),
@@ -102,8 +116,8 @@ _DEPTH = _w(r"step by step", r"in depth", r"in detail", r"thorough(?:ly)?", r"co
             r"edge cases?", r"optimi[sz]e", r"complex", r"multi-?step", r"root cause", r"concurren\w+",
             r"race condition", r"security (?:review|vulnerabilit\w+)", r"critically", r"nuanced")
 # High-stakes topics: a wrong or shallow answer can hurt someone's health, money or legal position.
-# Matching any of these forces the smart tier. Kept broad on purpose: a false alarm costs a few
-# pence, a miss can cost far more (review of PR #23, 25 Nov).
+# Matching any of these forces the smart tier. Kept broad on purpose: a miss can cost far more than a
+# false alarm (review of PR #23, 25 Nov). stakes.py first takes out words that are plainly harmless where they stand.
 _HIGH_RISK = re.compile(r"\b(?:" + "|".join([
     # health and emergencies
     r"symptoms?", r"diagnos\w*", r"dosage", r"dose", r"overdos\w*", r"medications?", r"medicines?",
@@ -155,8 +169,12 @@ class Understanding:
     version: str = VERSION
 
 
-def understand(messages, system: str | None = None, *, json_mode: bool = False) -> Understanding:
-    """Classify a conversation. `messages` is a sequence of objects with .role/.content."""
+def _risky(text: str) -> bool:
+    return bool(_IRREVERSIBLE.search(text) or _HIGH_RISK.search(text))
+
+
+def understand(messages, system: str | None = None, *, json_mode: bool = False, may_act: bool = False) -> Understanding:
+    """Classify a conversation. `messages` is a sequence of objects with .role/.content. `may_act`: the model has tools."""
     latest = next((m.content for m in reversed(messages) if m.role == "user" and m.content), "")
     text = latest[:_SCAN]
     total_chars = sum(m.chars() if hasattr(m, "chars") else len(m.content) for m in messages) + len(system or "")
@@ -178,6 +196,10 @@ def understand(messages, system: str | None = None, *, json_mode: bool = False) 
     # Travel and finance are specialisations of planning / reasoning.
     if "travel_planning" in scores and "planning" in scores:
         scores["travel_planning"] += scores.pop("planning")
+    # Bookkeeping is full of sums, tables and JSON: those are how it is done, not what is asked.
+    if "accounting" in scores:
+        for part in ("mathematics", "structured_data", "reasoning"):
+            scores.pop(part, None)
 
     ranked = sorted(scores.items(), key=lambda kv: (-kv[1], kv[0]))
     if not ranked or ranked[0][1] < 1.5 or _SIMPLE.match(text) and len(text) < 60:
@@ -189,10 +211,16 @@ def understand(messages, system: str | None = None, *, json_mode: bool = False) 
         family = ranked[0][0]
         confidence = round(min(0.95, 0.5 + (top - second) / (2 * top)), 2)
 
-    irreversible = bool(_IRREVERSIBLE.search(text))
+    asked = [m.content[:_SCAN] for m in messages if m.role == "user" and m.content]
+    weighed = what_matters(text, family, may_act=may_act, risky_before=any(map(_risky, asked[-6:-1])))
+    eased = _risky(text) and not _risky(weighed)
+    if eased:
+        signals.append("risk:word_only")
+    irreversible = bool(_IRREVERSIBLE.search(weighed))
     if irreversible:
         signals.append("risk:irreversible_action")
-    risk = "high" if irreversible or _HIGH_RISK.search(text) or family == "financial_analysis" else "low"
+    risk = "high" if irreversible or _HIGH_RISK.search(weighed) or "financial_analysis" in (
+        family, *(scores if family == "accounting" else ())) else "low"
     if risk == "high" and family == "conversation":
         family = "reasoning"  # health / legal questions need careful reasoning, not chit-chat
         signals.append("family:high_risk_reasoning")
@@ -209,7 +237,7 @@ def understand(messages, system: str | None = None, *, json_mode: bool = False) 
             or approx_tokens > 30_000):
         tier = "smart"
         signals.append("tier:smart")
-    elif (len(text) < 400 and depth == 0 and requirements < 3 and not _PRECISION.search(text)
+    elif (not eased and len(text) < 400 and depth == 0 and requirements < 3 and not _PRECISION.search(text)
           and (family in {"translation", "extraction", "structured_data", "writing"}
                or (family == "conversation" and _SIMPLE.match(text) and len(text) < 60))):
         tier = "fast"
@@ -228,7 +256,9 @@ def resolve(request):
     info = {"family_source": "app", "tier_source": "app"}
     if request.task_family != "auto" and request.tier != "auto":
         return request, info
-    u = understand(request.messages, request.system, json_mode=request.json_mode)
+    # Only /v1/responses sets input_chars. Agents use it, and their tools aren't on this copy of the request.
+    may_act = bool(request.tools) or request.input_chars > 0
+    u = understand(request.messages, request.system, json_mode=request.json_mode, may_act=may_act)
     update = {}
     if request.task_family == "auto":
         update["task_family"] = u.task_family

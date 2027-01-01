@@ -16,7 +16,8 @@ from .balances import accounts
 from .catalog import TIER_RANK
 from .types import CompletionRequest, Message, Usage
 from .brain_settings import BrainSettings
-from .usage import ANY_TOOL, NONE, UNMATCHED, answered, clean, own_delay, percentile
+from .evidence import HIGH_BAR, HIGH_STAKES
+from .usage import ANY_TOOL, NONE, ONLY_CHOICE, UNMATCHED, answered, clean, own_delay, percentile
 from .value import forecasts, full_cost, typical_ms
 
 ERROR_SHARE = .03        # a platform "needs a look" above this share of failed calls today...
@@ -27,8 +28,6 @@ MIN_FINDING_SHARE = .05  # and it must be at least 5% cheaper
 FORCED_SHARE = .1
 BUDGET_WARNING = .8
 TRYING = {"untested", "explore", "compare"}
-FORCED = {"pinned", "ordered"}
-RESTRICTED_FAMILIES = {"financial_analysis"}   # routing never promotes these on evidence (decision D3)
 
 
 # -- the brain ---------------------------------------------------------------------
@@ -46,9 +45,13 @@ def standing(gateway, family: str) -> list[dict]:
               or (e["latency_p95_ms"] or 0) > s.max_latency_ms):
             state = "poor"
         else:
-            state = "learning" if stale or family in RESTRICTED_FAMILIES else "proven"
+            short = family in HIGH_STAKES and (
+                e["graded"] < HIGH_BAR["samples"] or e["accuracy_lower_bound"] < HIGH_BAR["quality"]
+                or (e["failure_rate"] or 0) > HIGH_BAR["failure"])
+            state = "learning" if stale or short else "proven"
         rows.append({"model": m.id, "provider": m.provider, "tier": m.tier, "state": state, "stale": stale,
-                     "restricted": family in RESTRICTED_FAMILIES, "list_price": m.input + m.output, **e})
+                     "restricted": family in HIGH_STAKES, "list_price": m.input + m.output,
+                     "accuracy_upper_bound": round(_upper(e["correct"], e["graded"]), 4) if e["graded"] else None, **e})
     rank = {"proven": 0, "learning": 1, "poor": 2}
     value = _full_costs(gateway, family, [r for r in rows if r["state"] == "proven"]) if s.strategy == "best_value" else {}
     rows.sort(key=lambda r: (rank[r["state"]], value.get(r["model"], 0.0),
@@ -180,10 +183,31 @@ def overview(gateway, *, apps: list[str], skipped: tuple[SkippedEntry, ...] = ()
                                if failed.get(UNMATCHED) else None}},
         "findings": findings, "not_suggested": rejected,
         "spend_by_month": [{"month": m, "spend": sum(v.get("cost", 0) for v in months[m].values())} for m in month_names],
-        "alerts": _alerts(platforms, providers, days, in_month, gateway)}
+        "alerts": _alerts(platforms, providers, days, in_month, gateway), "hours": _hours(usage, now)}
     out["storage"] = usage.store.describe()
     out["plan"] = _plan(out)
     out["attention"] = _attention(out)
+    return out
+
+
+def _hours(usage, now: datetime) -> list[dict]:
+    """Calls answered and failed, by every platform, in each of the last 24 clock hours, oldest first. The last is the
+    hour now running. `state` is "good", "warn", "bad", or "none" when no call was recorded."""
+    this = now.replace(minute=0, second=0, microsecond=0)
+    wanted = [this - timedelta(hours=n) for n in range(23, -1, -1)]
+    by_day = {}
+    for date in {_iso(h) for h in wanted}:
+        counts = by_day[date] = {"ok": {}, "bad": {}}
+        for (_, kind), row in usage.detail([date]).items():
+            for hour, n in row.items() if kind in counts else ():
+                counts[kind][hour] = counts[kind].get(hour, 0) + n
+    out = []
+    for h in wanted:
+        ok, bad = (int(by_day[_iso(h)][kind].get(str(h.hour), 0)) for kind in ("ok", "bad"))
+        many = bad >= ERROR_CALLS
+        state = ("none" if not ok + bad else "bad" if many and bad >= ok else
+                 "warn" if not ok or (many and bad / (ok + bad) > ERROR_SHARE) else "good")
+        out.append({"at": int(h.timestamp()), "answered": ok, "failed": bad, "state": state})
     return out
 
 
@@ -203,6 +227,7 @@ def _add_days(rows) -> dict[tuple, dict[str, float]]:
 def _totals(this, month) -> dict:
     day = _of(this)
     return {"calls": int(day.get("calls", 0)), "failed": int(day.get("failed", 0)), "spend": day.get("cost", 0.0),
+            "failed_tries": sum(_errors(day, "up:").values()),
             "p50_ms": _latency(day, .5), "p95_ms": _latency(day, .95), "tokens": int(day.get("in", 0) + day.get("out", 0)),
             "per_call": day.get("cost", 0.0) / answered(day) if answered(day) > 0 and not day.get("unpriced") else None,
             "spend_month": sum(v.get("cost", 0) for v in month.values()), "unpriced": int(day.get("unpriced", 0))}
@@ -242,6 +267,8 @@ def _platform(gateway, app, key, this, month, days, in_month, recent, detail, fa
     return {
         "id": app, "key": key, "private": gateway.config.pool(app, None) == "private", "note": _key_notes().get(app, ""), "calls": calls, "failed": bad, "fallback": int(day.get("fallback", 0)),
         "stopped": int(day.get("stopped", 0)),
+        "failed_tries": _errors(day, "up:"), "spend_today": now_row.get("cost", 0.0),
+        "daily_alert": gateway.config.daily_alerts.get(app),
         "errors": _errors(day), "error_share_today": wrong / lately if lately else 0.0, "errors_today": _errors(now_row),
         "tokens_in": int(day.get("in", 0)), "tokens_out": int(day.get("out", 0)), "unpriced": int(day.get("unpriced", 0)),
         "spend": day.get("cost", 0.0), "spend_month": total, "spend_days": spend,
@@ -256,8 +283,9 @@ def _platform(gateway, app, key, this, month, days, in_month, recent, detail, fa
         "models": sorted(models, key=lambda m: (-m["calls"], -m["spend"])), "trouble": trouble}
 
 
-def _errors(row: dict) -> dict[str, int]:
-    return {k[4:]: int(v) for k, v in sorted(row.items(), key=lambda kv: -kv[1]) if k.startswith("err:")}
+def _errors(row: dict, kind: str = "err:") -> dict[str, int]:
+    """How calls failed ("err:"), or how single tries did, including those of calls answered in the end ("up:")."""
+    return {k[len(kind):]: int(v) for k, v in sorted(row.items(), key=lambda kv: -kv[1]) if k.startswith(kind)}
 
 
 def _tools(gateway, used: dict, recent, app: str) -> dict | None:
@@ -370,7 +398,7 @@ def _how(detail, month) -> dict:
             for name, n in row.items():
                 if name in TRYING:
                     trying += n
-                elif name == "pinned":
+                elif name in ("pinned", ONLY_CHOICE):
                     pinned += n
                 elif name == "ordered":
                     fixed += n
@@ -380,10 +408,11 @@ def _how(detail, month) -> dict:
     calls: dict[str, float] = {}
     for (app, _, model, _), row in month.items():
         calls[app] = calls.get(app, 0) + row.get("calls", 0)
-        if row.get("sel:pinned"):
-            by[app, model] = by.get((app, model), 0) + row["sel:pinned"]
-    forced_by = [{"app": a, "model": m, "calls": int(n), "share": n / calls[a]}
-                 for (a, m), n in sorted(by.items(), key=lambda kv: -kv[1])]
+        for name in ("pinned", ONLY_CHOICE):
+            if row.get("sel:" + name):
+                by[app, model, name] = by.get((app, model, name), 0) + row["sel:" + name]
+    forced_by = [{"app": a, "model": m, "how": how, "calls": int(n), "share": n / calls[a]}
+                 for (a, m, how), n in sorted(by.items(), key=lambda kv: -kv[1])]
     return {"chosen": int(chosen), "trying": int(trying), "forced": int(pinned + fixed), "fixed_order": int(fixed),
             "forced_by": forced_by}
 
@@ -410,7 +439,8 @@ def _decision(gateway, decisions, boards) -> dict | None:
     def line(model, why):
         r = rows.get(model, {})
         listed.append({"model": model, "why": why, "accuracy_lower_bound": r.get("accuracy_lower_bound"),
-                       "graded": r.get("graded", 0), "cost_per_correct_usd": r.get("cost_per_correct_usd"),
+                       "accuracy_upper_bound": r.get("accuracy_upper_bound"),
+                       "graded": r.get("graded", 0), "self_tests": r.get("self_tests", 0), "cost_per_correct_usd": r.get("cost_per_correct_usd"),
                        "latency_p95_ms": r.get("latency_p95_ms")})
     picked = d.get("picked")
     if picked:
@@ -430,9 +460,9 @@ def _decision(gateway, decisions, boards) -> dict | None:
 
 # -- savings --------------------------------------------------------------------------
 def _findings(gateway, month, boards) -> tuple[list[dict], list[dict]]:
-    """Where the same work would cost less at the same quality.
+    """Where the same work would cost less on a model not proven worse. That isn't proof the two are equal.
 
-    "Same quality" means the cheaper model passes the same bar routing uses (lower bound, graded answers,
+    "Not proven worse" means the cheaper model passes the same bar routing uses (lower bound, graded answers,
     reliability, speed, fresh evidence) and its likely range reaches the current model's. The saving is this app's
     own calls and tokens this month, at the cheaper model's price.
     """
@@ -447,11 +477,12 @@ def _findings(gateway, month, boards) -> tuple[list[dict], list[dict]]:
         x = rows.get(model)
         asked = max(((v, k[5:]) for k, v in u.items() if k.startswith("tier:")), default=(0, "standard"))[1]
         pinned = u.get("sel:pinned", 0) > u.get("calls", 0) / 2
+        limited = u.get("sel:" + ONLY_CHOICE, 0) > u.get("calls", 0) / 2       # the app wants this company
         base = {"app": app, "family": family, "model": model, "calls": int(done), "spend": u["cost"],
                 "asked_tier": asked, "pinned": pinned}
         cheaper = []
         for r in rows.values():
-            if not _may_use(gateway, app, r, provider):
+            if not _may_use(gateway, app, r, provider) or limited and r["provider"] != provider:
                 continue      # the Layer never moves an app to a company it has to name itself
             per_call = gateway._cost(r["model"], Usage(input_tokens=int(u.get("in", 0) / done),
                                                        output_tokens=int(u.get("out", 0) / done)))
@@ -461,7 +492,7 @@ def _findings(gateway, month, boards) -> tuple[list[dict], list[dict]]:
             continue
         if x is None or x["state"] != "proven":
             rejected.append({**base, "reason": "current_unproven", "graded": x["graded"] if x else 0,
-                             "restricted": family in RESTRICTED_FAMILIES})
+                             "restricted": family in HIGH_STAKES})
             continue
         good, blocked = [], []
         for cost, r in cheaper:
@@ -478,6 +509,7 @@ def _findings(gateway, month, boards) -> tuple[list[dict], list[dict]]:
         if good:
             _, cost, y, _ = min(good, key=lambda g: g[0])
             found.append({**base, "suggested": y["model"], "suggested_tier": y["tier"], "saving": u["cost"] - cost,
+                          "real": not x["self_tests"] and not y["self_tests"],     # false: it rests on the brain's own tests
                           "less": 1 - (cost / y["accuracy"]) / (u["cost"] / x["accuracy"]),
                           "rows": [_evidence(x, "used now", u["cost"]), _evidence(y, "suggested", cost)]})
         else:
@@ -502,7 +534,8 @@ def _may_use(gateway, app: str, row: dict, provider: str) -> bool:
 
 
 def _evidence(r: dict, role: str, cost: float) -> dict:
-    return {"model": r["model"], "role": role, "accuracy_lower_bound": r["accuracy_lower_bound"], "graded": r["graded"],
+    return {"model": r["model"], "role": role, "self_tests": r["self_tests"],
+            "accuracy_upper_bound": r["accuracy_upper_bound"], "accuracy_lower_bound": r["accuracy_lower_bound"], "graded": r["graded"],
             "cost_per_correct_usd": r["cost_per_correct_usd"], "latency_p95_ms": r["latency_p95_ms"], "cost": cost}
 
 
@@ -513,16 +546,17 @@ def _plan(o: dict) -> dict:
     for f in o["findings"]:   # one change can cover several models used today
         s = moves.setdefault((f["app"], f["family"], f["suggested"], f["asked_tier"], f["pinned"]), {
             "kind": "move", **{k: f[k] for k in ("app", "family", "suggested", "suggested_tier", "asked_tier", "pinned")},
-            "saving": 0.0, "cost_now": 0.0, "cost_after": 0.0, "model": f["model"],
+            "real": True, "saving": 0.0, "cost_now": 0.0, "cost_after": 0.0, "model": f["model"],
             "p95_now": f["rows"][0]["latency_p95_ms"], "p95_after": f["rows"][1]["latency_p95_ms"]})
         s["saving"] += f["saving"] * scale
+        s["real"] = s["real"] and f["real"]
         s["cost_now"] += f["rows"][0]["cost"]
         s["cost_after"] += f["rows"][1]["cost"]
     steps = sorted(moves.values(), key=lambda s: -s["saving"])
     moved = {f["app"] for f in o["findings"] if f["pinned"]}
     seen = set()
     for f in o["how"]["forced_by"]:
-        if f["share"] >= FORCED_SHARE and f["calls"] >= MIN_FINDING_CALLS and f["app"] not in moved | seen:
+        if f["how"] == "pinned" and f["share"] >= FORCED_SHARE and f["calls"] >= MIN_FINDING_CALLS and f["app"] not in moved | seen:
             seen.add(f["app"])
             steps.append({"kind": "stop_forcing", "app": f["app"], "model": f["model"], "share": f["share"],
                           "calls": f["calls"], "saving": None})
@@ -532,7 +566,8 @@ def _plan(o: dict) -> dict:
     steps += [{"kind": "set_budget", "app": p["id"], "saving": None}
               for p in o["platforms"] if p["spend_month"] > 0 and not p["budget"]]
     save = sum(s["saving"] or 0 for s in steps)
-    return {"month_now": now, "month_after": now - save, "saving": save, "steps": steps}
+    return {"month_now": now, "month_after": now - save, "saving": save, "steps": steps,
+            "saving_real": sum(s["saving"] for s in steps if s.get("real"))}
 
 
 # -- budgets and what needs a look -----------------------------------------------------------
@@ -567,6 +602,8 @@ def _attention(o: dict) -> list[dict]:
     for p in o["platforms"]:
         if "over_budget" in p["trouble"]:
             items.append({"kind": "over_budget", "app": p["id"], "spend": p["spend_month"], "cap": p["budget"]})
+        if p["daily_alert"] and p["spend_today"] >= p["daily_alert"]:
+            items.append({"kind": "daily_spend", "app": p["id"], "spend": p["spend_today"], "cap": p["daily_alert"]})
         if "errors" in p["trouble"]:
             items.append({"kind": "errors", "app": p["id"], "share": p["error_share_today"],
                           "mostly": next(iter(p["errors_today"]), None)})

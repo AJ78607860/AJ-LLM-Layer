@@ -24,8 +24,10 @@ import json
 import re
 import secrets
 
+from ..errors import ErrorKind, ProviderError
+from ..providers.anthropic import token_counts
 from ..providers.base import JSON_ONLY, cached_tokens
-from .items import Call, Conversation, Image, Msg, Result, Text, to_responses_items
+from .items import Call, Conversation, Image, Kept, Msg, Result, Text, to_responses_items
 
 WEB_SEARCH_TYPES = ("web_search", "web_search_preview", "web_search_2025_08_26")
 ANTHROPIC_WEB_SEARCH = {"type": "web_search_20250305", "name": "web_search", "max_uses": 5}
@@ -100,8 +102,10 @@ def _image_block(img: Image) -> dict:
     return {"type": "image", "source": {"type": "url", "url": img.url}}
 
 
-def _anthropic_messages(convo: Conversation) -> tuple[list[str], list[dict]]:
+def _anthropic_messages(convo: Conversation, model: str = "") -> tuple[list[str], list[dict]]:
     system, messages = [], []
+    asked = max((i for i, item in enumerate(convo.items) if isinstance(item, Msg) and item.role == "user"), default=-1)
+    said = 0         # plain items still to come that a kept turn has already said
 
     def push(role, block):
         if messages and messages[-1]["role"] == role:
@@ -109,8 +113,15 @@ def _anthropic_messages(convo: Conversation) -> tuple[list[str], list[dict]]:
         else:
             messages.append({"role": role, "content": [block]})
 
-    for item in convo.items:
-        if isinstance(item, Msg):
+    for i, item in enumerate(convo.items):
+        if isinstance(item, Kept):       # thinking matters while its tool loop runs; once the user speaks it is left out
+            if item.model == model and i > asked:
+                said = item.covers
+                for block in item.blocks:
+                    push("assistant", dict(block))
+        elif said:
+            said -= 1
+        elif isinstance(item, Msg):
             if item.role == "system":
                 system.extend(p.text for p in item.parts if isinstance(p, Text) and p.text)
                 continue
@@ -131,6 +142,8 @@ def _anthropic_messages(convo: Conversation) -> tuple[list[str], list[dict]]:
             push("user", {"type": "tool_result", "tool_use_id": item.call_id, "content": item.output or ""})
     if not messages or messages[0]["role"] != "user":
         messages.insert(0, {"role": "user", "content": [{"type": "text", "text": "(conversation continues)"}]})
+    if messages[-1]["role"] == "assistant" and messages[-1]["content"][-1].get("type") == "text":
+        push("user", {"type": "text", "text": "Continue."})      # Claude refuses to go on from its own half-written turn
     return system, messages
 
 
@@ -160,14 +173,28 @@ def _anthropic_tool_choice(choice):
     return None, None
 
 
+SHORT_ANSWER = 2048
+THINKING_ROOM = 1024
+_EFFORT = {"none": "low", "minimal": "low", "low": "low", "medium": "medium", "high": "high", "xhigh": "xhigh",
+           "max": "max"}
+
+
+def _asked_effort(req: dict) -> str:
+    return str((req.get("reasoning") or {}).get("effort") or "") if isinstance(req.get("reasoning"), dict) else ""
+
+
 def anthropic_request(model: str, instructions: str | None, convo: Conversation, req: dict) -> dict:
-    system, messages = _anthropic_messages(convo)
+    system, messages = _anthropic_messages(convo, model)
     if instructions:
         system.insert(0, instructions)
     if wants_json(req.get("text")):
         system.append(JSON_ONLY)
-    body = {"model": model, "messages": messages,
-            "max_tokens": int(req.get("max_output_tokens") or 4096)}
+    most, effort = int(req.get("max_output_tokens") or 4096), _EFFORT.get(_asked_effort(req))
+    if most < SHORT_ANSWER:       # Claude's thinking counts towards the limit, and used to leave nothing for the answer
+        most, effort = most + THINKING_ROOM, effort or "low"
+    body = {"model": model, "messages": messages, "max_tokens": most}
+    if effort:
+        body["output_config"] = {"effort": effort}
     if system:
         body["system"] = "\n\n".join(system)
     tools = _anthropic_tools(req.get("tools"))
@@ -182,27 +209,47 @@ def anthropic_request(model: str, instructions: str | None, convo: Conversation,
     return body
 
 
+def _citations(block: dict, start: int) -> list[dict]:
+    """The web pages Claude drew a piece of text from, as OpenAI's `url_citation` annotations."""
+    return [{"type": "url_citation", "url": c["url"], "title": str(c.get("title") or "")[:300],
+             "start_index": start, "end_index": start + len(block["text"])}
+            for c in block.get("citations") or [] if isinstance(c, dict)
+            and str(c.get("url") or "").startswith(("https://", "http://"))]
+
+
 def anthropic_output(payload: dict) -> tuple[list[dict], dict, str]:
-    texts, calls = [], []
+    texts, calls, searches, sources = [], [], [], []
     for block in payload.get("content") or []:
         if not isinstance(block, dict):
             continue
         if block.get("type") == "text" and block.get("text"):
+            sources += _citations(block, sum(map(len, texts)))
             texts.append(block["text"])
+        elif block.get("type") == "server_tool_use" and block.get("name") == "web_search":
+            searches.append({"type": "web_search_call", "id": new_id("ws"), "status": "completed", "action": {
+                "type": "search", "query": str((block.get("input") or {}).get("query") or "")[:500]}})
         elif block.get("type") == "tool_use":
             calls.append({"type": "function_call", "id": new_id("fc"), "call_id": block.get("id") or new_id("call"),
                           "name": block.get("name") or "", "arguments": json.dumps(block.get("input") or {}),
                           "status": "completed"})
-    items = []
+    if payload.get("stop_reason") == "refusal" and not texts and not calls:
+        raise ProviderError(ErrorKind.REFUSED, "anthropic", "refusal")
+    items = list(searches)
     if texts:
         items.append({"type": "message", "id": new_id("msg"), "role": "assistant", "status": "completed",
-                      "content": [{"type": "output_text", "text": "".join(texts), "annotations": []}]})
+                      "content": [{"type": "output_text", "text": "".join(texts), "annotations": sources}]})
     items.extend(calls)
     usage = payload.get("usage") or {}
     stop = payload.get("stop_reason")
     status = "incomplete" if stop == "max_tokens" else "completed"
-    return items, {"input_tokens": int(usage.get("input_tokens") or 0),
-                   "output_tokens": int(usage.get("output_tokens") or 0)}, status
+    return items, token_counts(usage), status
+
+
+def kept_turn(model: str, payload: dict, covers: int) -> list:
+    """Claude's own blocks of a turn that thought and then asked for tools, to send back with the results."""
+    blocks = [b for b in payload.get("content") or [] if isinstance(b, dict)]
+    kinds = {b.get("type") for b in blocks}
+    return [Kept(model, tuple(blocks), covers)] if "tool_use" in kinds and kinds & {"thinking", "redacted_thinking"} else []
 
 
 def items_to_conversation(items: list[dict]) -> list:

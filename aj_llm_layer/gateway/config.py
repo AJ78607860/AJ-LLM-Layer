@@ -25,6 +25,8 @@ AJ_LLM_AUTO_PROVIDERS                   providers the Layer may pick by itself f
                                         default "openai,anthropic"; others need naming in the request
 AJ_LLM_OFF_PROVIDERS                    companies not used even with a key set, default "qwen,moonshot,zai" (their models
                                         come from OpenRouter); "none" to use every company with a key
+AJ_LLM_SECOND_KEY_FIRST                 companies whose second key (<KEY>_2) is used first, with the first as its backup,
+                                        default "openrouter"; "none" to use the first key first
 AJ_LLM_BACKUP_PROVIDERS                 private providers used for a private call only once those have all failed,
                                         default "openrouter"; "none" for no backup
 AJ_LLM_PERSONAL_DATA_PROVIDERS          providers approved for personal data, default "openai"
@@ -34,14 +36,15 @@ AJ_LLM_CODE_PROVIDERS                   providers approved for private source co
 AJ_LLM_PRICES                           optional JSON {"model-id": [usd_in_per_million, usd_out_per_million]}
 AJ_LLM_SPEND_LIMITS                     optional JSON {"openai": 20, "anthropic": 50} USD per month;
                                         provider is skipped once reached (needs AJ_LLM_PRICES)
-OPENROUTER_MANAGEMENT_KEY / OPENAI_ADMIN_KEY / ANTHROPIC_ADMIN_KEY
+OPENROUTER_MANAGEMENT_KEY / OPENROUTER_MANAGEMENT_KEY_2 / OPENAI_ADMIN_KEY / ANTHROPIC_ADMIN_KEY
                                         optional; only read the account's balance, limit and spend for the
-                                        dashboard (balances.py). Never used for a call
+                                        dashboard and alerts (balances.py). Never used for a call
 AJ_LLM_APP_BUDGETS                      optional JSON {"aj_assistant": 300, "calibre": 420} USD per month
                                         for each app; only raises an alert on the dashboard, never
                                         blocks a call
 AJ_LLM_APP_WEEKLY_LIMITS                {"quadrahelm":250} USD per week for each app;
                                         stops its calls (app_limits.py)
+AJ_LLM_DAILY_ALERTS                     optional JSON {"caliber_qa": 20} USD a day before you are told; 0 switches one off
 AJ_LLM_STATE_REDIS_URL                  optional; shares credit/health state across replicas
 """
 from __future__ import annotations
@@ -74,6 +77,8 @@ BACKUP_PROVIDERS = ("openrouter",)
 # Not called directly even with a key set: these accounts hold no credit, and OpenRouter sells the same models.
 # Owner's choice, 31 Dec 2026.
 OFF_PROVIDERS = ("qwen", "moonshot", "zai")
+# The first account there is low on credit and kept refusing calls. Owner's choice, 31 Dec 2026.
+SECOND_KEY_FIRST = ("openrouter",)
 SWITCHED_OFF = "switched_off"
 ONLY_WHEN_NAMED = "only_when_named"
 NOT_PRIVATE = "not_private"
@@ -83,6 +88,12 @@ NOT_OPEN = "not_open"          # the call asked for published weights, and this 
 APP_RULES = ("private", "all", "compare")
 # `qa` is the name Quadrahelm's code review has its key under on staging.
 APP_MODELS = {"quadrahelm": "compare", "quadrahelm_qa": "compare", "qa": "compare", "aj_assistant": "all"}
+# Every call from these apps counts as one kind of task, whatever label it came with (AJ, 31 Dec 2026): Caliber is an
+# accounting system. High-stakes work keeps its own label, because routing must never settle it on evidence (router.resolve).
+APP_FAMILIES = {"calibre": "accounting", "caliber": "accounting", "caliber_qa": "code_review"}
+
+# Dollars a day an app may spend before the owner is told. It never blocks a call. AJ_LLM_DAILY_ALERTS adds to these.
+DAILY_ALERTS = {"caliber_qa": 20.0}
 
 # Per-tier models now come from the catalogue (catalog.json); env overrides apply
 # to "ordered" mode only.
@@ -101,6 +112,7 @@ class ProviderConfig:
     auto: bool | None = None            # None: whether AUTO_PROVIDERS lists it
     spec: dict = field(default_factory=dict)
     spare_key: str = field(default="", repr=False)      # a second account at the same company
+    spare_first: bool = False                            # that second account is asked first
 
     def refuses(self, request, model: str | None = None) -> str | None:
         """Why this provider may not take the request whatever its state, or None. `request.model_pool` is the
@@ -130,6 +142,7 @@ class GatewayConfig:
     selection: str = "routed"
     app_budgets: dict[str, float] = field(default_factory=dict)
     app_weekly_limits: dict[str, float] = field(default_factory=dict)
+    daily_alerts: dict[str, float] = field(default_factory=lambda: dict(DAILY_ALERTS))
     app_models: dict[str, str] = field(default_factory=lambda: dict(APP_MODELS))
     missing: dict[str, str] = field(default_factory=dict)   # known companies not loaded, and why
     backups: tuple[str, ...] = BACKUP_PROVIDERS
@@ -164,6 +177,7 @@ def load_config(env: dict[str, str] | None = None) -> GatewayConfig:
     confirmed = set(_csv(env.get("AJ_LLM_PRIVATE_PROVIDERS"), ""))
     auto = set(_csv(env.get("AJ_LLM_AUTO_PROVIDERS"), ",".join(AUTO_PROVIDERS)))
     off = set(_csv(env.get("AJ_LLM_OFF_PROVIDERS"), ",".join(OFF_PROVIDERS)))
+    second_first = set(_csv(env.get("AJ_LLM_SECOND_KEY_FIRST"), ",".join(SECOND_KEY_FIRST)))
     providers, missing = [], {}
     for name in order:
         if name in off:
@@ -190,11 +204,13 @@ def load_config(env: dict[str, str] | None = None) -> GatewayConfig:
         providers.append(ProviderConfig(
             name=name, api_key=key, models=models,
             personal_data_approved=name in personal, code_approved=name in code, base_url=base_url,
-            private=spec["privacy"] in PRIVATE_RATINGS or name in confirmed, auto=name in auto, spec=spec, spare_key=spare))
+            private=spec["privacy"] in PRIVATE_RATINGS or name in confirmed, auto=name in auto, spec=spec, spare_key=spare,
+            spare_first=name in second_first))
     return GatewayConfig(providers=tuple(providers), prices=_prices(env.get("AJ_LLM_PRICES")),
                          spend_limits=_limits(env.get("AJ_LLM_SPEND_LIMITS")),
                          app_budgets=_budgets(env.get("AJ_LLM_APP_BUDGETS")),
                          app_weekly_limits=_weekly(env.get("AJ_LLM_APP_WEEKLY_LIMITS")),
+                         daily_alerts=_daily(env.get("AJ_LLM_DAILY_ALERTS")),
                          app_models=_app_models(env.get("AJ_LLM_APP_MODELS")), missing=missing,
                          backups=tuple(_csv(env.get("AJ_LLM_BACKUP_PROVIDERS"), ",".join(BACKUP_PROVIDERS))),
                          selection="ordered" if (env.get("AJ_LLM_SELECTION") or "").strip().lower()
@@ -267,6 +283,15 @@ def _weekly(raw: str | None) -> dict[str, float]:
             log.error("AJ_LLM_APP_WEEKLY_LIMITS: the amount for %s can't be read, so its calls are stopped", app)
         out[str(app).strip().lower()] = float(usd) if good else 0.0
     return out
+
+
+def _daily(raw: str | None) -> dict[str, float]:
+    """The built-in daily amounts with the owner's on top. 0 switches one off."""
+    try:
+        off = {str(app).strip() for app, usd in json.loads(raw or "{}").items() if usd == 0}
+    except (ValueError, AttributeError):
+        off = set()
+    return {app: usd for app, usd in {**DAILY_ALERTS, **_budgets(raw)}.items() if app not in off}
 
 
 def _prices(raw: str | None) -> dict[str, tuple[float, float]]:

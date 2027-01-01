@@ -6,7 +6,8 @@ for the task and where the call came from (`ORIGIN`). No prompt, answer or key i
 What is kept (all days are UTC, all keys carry their own expiry):
 
 * `use:calls:<day>`   one row per call, 30 days (AJ_LLM_CALL_LOG_DAYS)
-* `use:detail:<day>`  per app: calls by task family, by selection reason and by quarter hour, 62 days
+* `use:detail:<day>`  per app: calls by task family, by selection reason and by quarter hour,
+                        and how many were answered or failed in each hour, 62 days
 * `use:auth:<day>`    failed sign-ins per app, 62 days
 * `use:day:<day>`     daily totals per app, provider and model, 430 days (more than 13 months)
 * `use:month:<month>` monthly totals per app, provider, model and task family, 430 days
@@ -26,6 +27,7 @@ from contextvars import ContextVar
 from dataclasses import asdict, dataclass
 from typing import Callable, Iterable
 
+from .errors import ErrorKind
 from .health import Add, Put, Store
 
 log = logging.getLogger("aj.llm_layer.gateway.usage")
@@ -36,6 +38,8 @@ KEEP_DETAIL = 62 * DAY
 KEEP_TOTALS = 430 * DAY   # 13 months is at most 397 days
 SEP = "|"
 UNMATCHED = "?"
+ONLY_CHOICE = "only_choice"   # the app named a company that sells one model of the tier asked for: nothing was chosen
+_FAILED = {k.value for k in ErrorKind}
 NONE = "-"                # no model was reached
 ANY_TOOL = "*"            # counts calls that carried tools; no real tool can have this name
 TOOLS_EVERY = 10          # seconds between writes of the tool counts
@@ -122,6 +126,7 @@ class Call:
     own_ms: float | None = None   # time spent in the Layer itself, not waiting for a provider
     tools_sent: int = 0
     tools_used: int = 0
+    tries: tuple[dict, ...] = ()  # every model and account asked, in order, when there is more to say than who answered
     purpose: str = ""             # the app's own label for the call: lower-case letters, digits and _ only
 
 
@@ -163,7 +168,7 @@ def increments(call: Call, at: float) -> list[Add]:
     add(month, m, f"tier:{call.tier}")
     if call.selection:
         add(month, m, f"sel:{call.selection}")
-    if call.first_pick and call.selection != "pinned":
+    if call.first_pick and call.selection not in ("pinned", ONLY_CHOICE):
         month[SEP.join((app, NONE, call.first_pick, call.family, "picked"))] = 1.0
     for b in call.billed:
         for to, prefix in ((day, SEP.join((app, b.provider, b.model))),
@@ -174,9 +179,14 @@ def increments(call: Call, at: float) -> list[Add]:
                 add(to, prefix, "unpriced")
             else:
                 add(to, prefix, "cost", b.cost_usd)
+    for t in call.tries:                  # what companies refused or failed, whether or not the call was answered
+        if t["outcome"] in _FAILED:
+            add(day, SEP.join((app, t["provider"], t["model"])), f"up:{t['outcome']}")
     detail = {f"{app}{SEP}family{SEP}{call.family}": 1.0, f"{app}{SEP}slot{SEP}{int(at % DAY // 900)}": 1.0}
     if call.selection:
         detail[f"{app}{SEP}sel{SEP}{call.selection}"] = 1.0
+    if call.ok or call.error != "stopped":
+        detail[f"{app}{SEP}{'ok' if call.ok else 'bad'}{SEP}{int(at % DAY // 3600)}"] = 1.0
     return [Add(f"use:day:{day_of(at)}", day, KEEP_TOTALS), Add(f"use:month:{month_of(at)}", month, KEEP_TOTALS),
             Add(f"use:detail:{day_of(at)}", detail, KEEP_DETAIL)]
 
@@ -210,6 +220,8 @@ class UsageLedger:
                    "cost_usd": None if any(b.cost_usd is None for b in call.billed)
                    else round(sum(b.cost_usd for b in call.billed), 8)}
             row.pop("billed")
+            if not call.tries:
+                row.pop("tries")
             row_id = row.pop("call_id") or "failed_" + secrets.token_hex(12)
             sets = [Put(f"use:calls:{day_of(now)}", row_id, json.dumps(row), self.keep_calls),
                     Put("use:last", clean(call.app), str(int(now)), KEEP_TOTALS),
@@ -360,7 +372,7 @@ class UsageLedger:
         return {m: _split(row, 4) for m, row in zip(months, self.store.read_many([f"use:month:{m}" for m in months]))}
 
     def detail(self, dates: Iterable[str]) -> dict:
-        """(app, "family" | "slot" | "sel") -> {name: calls}, over these days"""
+        """(app, "family" | "slot" | "sel" | "ok" | "bad") -> {name: calls}, over these days"""
         out: dict[tuple, dict[str, float]] = {}
         for day in self.store.read_many([f"use:detail:{d}" for d in dates]):
             for key, row in _split(day, 2).items():

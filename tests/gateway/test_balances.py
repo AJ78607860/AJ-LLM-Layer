@@ -65,11 +65,21 @@ def test_a_second_account_has_its_own_figures(setup):
     gw, sites, client, _ = setup(calls={**CALLS, "OPENROUTER_API_KEY_2": "call-second"})
     balances.refresh(gw, client)
     row = balances.accounts(gw)["openrouter"]
-    assert row["second"]["limit"]["amount"] == 500 and row["second"]["balance"]["state"] == "not_shared"
+    assert row["second"]["limit"]["amount"] == 500 and row["second"]["balance"] == {"state": "needs_key", "key": "OPENROUTER_MANAGEMENT_KEY_2"}
     assert {h["authorization"] for _, where, h, _ in sites.seen if where.endswith("/v1/key")} == {
         "Bearer call-openrouter", "Bearer call-second"}
     assert all("call-second" not in str(h) for _, where, h, _ in sites.seen if not where.startswith("openrouter.ai"))
     assert "second" not in balances.accounts(setup()[0])["openrouter"]
+
+
+def test_each_keys_limit_is_logged_once_and_never_the_key(setup, monkeypatch, caplog):
+    monkeypatch.setattr(balances, "_said", {})
+    gw, _, client, _ = setup(calls={**CALLS, "OPENROUTER_API_KEY_2": "call-second"})
+    with caplog.at_level("WARNING"):
+        balances.refresh(gw, client), balances.refresh(gw, client)
+    for account in (1, 2):
+        assert caplog.text.count(f"key_limit company=openrouter account={account} limit=500 left=38.25 every=month of=key") == 1
+    assert "call-openrouter" not in caplog.text and "call-second" not in caplog.text
 
 
 def short(figure):

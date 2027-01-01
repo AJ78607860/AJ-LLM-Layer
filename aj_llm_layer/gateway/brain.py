@@ -11,7 +11,8 @@ One background thread wakes every few minutes and does whatever is due:
   grades feed. That closes the loop: ask, mark, rank, route, and ask again where it is still unsure.
 * **Balances**, every few minutes: what each company says we have left, our key's limit and the spend (balances.py). Free.
 * **News**, once an hour and last of all: read the AI companies' news and the public rankings (news.py). It is free.
-* **Alerts**, if `AJ_LLM_ALERT_URL` is set: budgets, limits, empty balances, refused keys, outages.
+* **Alerts**, if `AJ_LLM_ALERT_URL` is set: budgets, limits, credit running low (credit.py), empty balances, refused
+  keys, outages.
 
 It can only move models up and down inside the rules: it never touches privacy, data approvals, spend limits or the
 quality bar, and high-stakes work is left out. Checks and practice cost money, so both stop for the day at
@@ -28,7 +29,7 @@ from typing import Callable
 
 import httpx
 
-from . import balances, judging, newcomers, news, practice, prices
+from . import balances, credit, judging, newcomers, news, practice, prices
 from .appkeys import parse_app_keys
 from .brain_settings import BrainSettings
 from .catalog import disabled_models
@@ -37,7 +38,7 @@ from .evidence import ENOUGH_REAL, tests_name
 from .health import Put
 from .insight import overview
 from .types import CompletionRequest, Message
-from .usage import DAY, day_of
+from .usage import DAY, KEEP_TOTALS, day_of
 
 log = logging.getLogger("aj.llm_layer.gateway.brain")
 HOUR = 3600
@@ -48,6 +49,7 @@ JUDGED_FOR = 30 * DAY            # how long a judge's exam result lasts
 AGAIN = 3 * DAY                  # then one more this often, so a model that gets worse is noticed
 PASSING = RETRY_KINDS | {ErrorKind.RATE_LIMIT}      # failures that clear by themselves, so a judge is tried again soon
 FOR_CHECKS = .1                  # share of the day's allowance self-tests leave alone, so the hourly checks never stop
+WANTED = {"accounting"}          # practised alongside what platforms already send: Caliber's work, so it is ready early
 CHECK = CompletionRequest(messages=(Message(role="user", content="Reply with one word: ready"),), tier="fast",
                           task_family="conversation", data_class="non_personal", max_tokens=64, timeout_seconds=20)
 
@@ -116,7 +118,8 @@ class Brain:
             raise
         cost = gw._cost(m.id, raw.usage, m.provider) if raw.cost_usd is None else raw.cost_usd
         gw.health.record_success(m.provider, cost)
-        log.warning("company_answered provider=%s model=%s for=%s", m.provider, m.id, kind)
+        log.warning("company_answered provider=%s model=%s for=%s%s", m.provider, m.id, kind,
+                    f" account={raw.account}" if raw.account else "")
         gw.health.note(m.provider, m.id, None)
         gw.usage.brain_spent(kind, cost or 0.0)
         return raw, cost, int((gw._clock() - t0) * 1000)
@@ -158,6 +161,23 @@ class Brain:
             except ProviderError as exc:
                 log.warning("company_check_failed provider=%s model=%s error=%s", name, m.id, exc.kind.value)
                 self.gw.usage.checked(name, m.id, exc.kind.value, None)
+        self._greet()
+
+    def _greet(self) -> None:
+        """The same one-word question to each model once a week. Self-tests take the cheapest models first, so without
+        this a dearer one that can't be reached would go unnoticed for days. One that fails is asked again next day."""
+        gw, question = self.gw, CHECK.model_copy(update={"model_pool": "all"})      # our own words: any host may see them
+        for m in sorted(gw.catalog.models, key=lambda m: (m.cost(20, CHECK.max_tokens), m.id)):
+            key, cost = f"greeted:{m.provider}:{m.id}", m.cost(20, CHECK.max_tokens)
+            if m.provider not in gw.selector.available or gw.health.blocked(m.provider) or cost > self.spare() \
+                    or gw.ledger.store.fetch(key):
+                continue
+            try:
+                self._ask(m, question, "checks")
+                gw.ledger.store.put(key, "ok", 7 * DAY)
+            except ProviderError as exc:
+                log.warning("model_check_failed provider=%s model=%s error=%s", m.provider, m.id, exc.kind.value)
+                gw.ledger.store.put(key, exc.kind.value, DAY)
 
     # -- news --------------------------------------------------------------------------
     def news(self) -> None:
@@ -170,8 +190,8 @@ class Brain:
         """The model and kind of task the brain knows least about, cheapest first among equals."""
         gw, now = self.gw, self.gw.wall()
         families = (*practice.MAKERS, *judging.MAKERS)
-        used = {f for f in families
-                if any(gw.ledger.store.hgetall(f"ev:{f}:{m.id}").get("calls") for m in gw.catalog.models)}
+        used = WANTED | {f for f in families
+                         if any(gw.ledger.store.hgetall(f"ev:{f}:{m.id}").get("calls") for m in gw.catalog.models)}
         due = []
         for family in families:
             for m in gw.catalog.models:
@@ -219,13 +239,13 @@ class Brain:
                 wait = HOUR if exc.kind is ErrorKind.RATE_LIMIT else DAY
                 self._leave[family, m.id] = self.gw.wall() + wait  # says nothing about how good its answers are
                 continue
-            right = q.right(raw.text) if judge is None else self._marked(judge, q, raw.text)
+            right, by = (q.right(raw.text), "") if judge is None else self._marked(judge, q, raw.text)
             if right is None:                       # the judge failed, not the model
                 self._leave[family, m.id] = self.gw.wall() + HOUR
                 continue
             self.gw.ledger.practised(family, m.id, right, latency_ms=ms, cost_usd=cost)
             learned.add(family)
-            results.append(f"{family}/{m.id}:{'right' if right else 'wrong'}" + ("" if judge is None else f":by:{judge.id}" if q.passes_checks(raw.text) else ":by:checks"))
+            results.append(f"{family}/{m.id}:{'right' if right else 'wrong'}{by}")
         if results:
             log.warning("self_tests asked=%d results=%s", asked, ",".join(results))
         for family in learned:
@@ -247,7 +267,7 @@ class Brain:
 
     def _examined(self, m) -> bool:
         """Whether this judge has marked enough known answers rightly. An exam the day's budget cuts short goes on later."""
-        store, key = self.gw.ledger.store, f"judge:3:{m.id}"     # 3: the way judges are asked and marked, so a change means a new exam
+        store, key = self.gw.ledger.store, f"judge:5:{m.id}"     # 5: the way judges are asked and marked, so a change means a new exam
         marked, mistakes = map(int, (store.fetch(key) or "0:0").split(":"))
         while marked < len(judging.EXAM) and mistakes <= judging.PASS:
             t, answer, good = judging.EXAM[marked]
@@ -257,27 +277,32 @@ class Brain:
             if said is None and ("judging", m.id) in self._leave and self._leave["judging", m.id] > self.gw.wall():
                 return False                        # it couldn't be reached: not a mistake
             # One that gives no verdict on a short, plain answer won't give one on real work: that fails it outright.
-            marked, mistakes = marked + 1, judging.PASS + 1 if said is None else mistakes + (said is not good)
+            marked, mistakes = marked + 1, judging.PASS + 1 if said is None else mistakes + ((not said) is not good)
             store.put(key, f"{marked}:{mistakes}", JUDGED_FOR)
             if marked == len(judging.EXAM) or mistakes > judging.PASS:
                 log.warning("judge_examined model=%s passed=%s mistakes=%d", m.id, mistakes <= judging.PASS, mistakes)
         return mistakes <= judging.PASS
 
-    def _verdict(self, judge, t, answer: str) -> bool | None:
+    def _verdict(self, judge, t, answer: str) -> list[int] | None:
+        """The requirements the judge says aren't met, or None if it couldn't say."""
         try:
             raw, _, _ = self._ask(judge, judging.verdict_request(t, answer), "judging")
         except ProviderError as exc:
             self._leave["judging", judge.id] = self.gw.wall() + (HOUR if exc.kind in PASSING else DAY)
             return None
-        said = judging.verdict(t, raw.text)
+        said = judging.missed(t, raw.text)
         if said is None:
             log.warning("verdict_unreadable model=%s finish=%s out_tokens=%d", judge.id, raw.finish_reason,
                         raw.usage.output_tokens)
         return said
 
-    def _marked(self, judge, t, text: str) -> bool | None:
-        """Right, wrong, or None if the judge couldn't say."""
-        return self._verdict(judge, t, text) if t.passes_checks(text) else False
+    def _marked(self, judge, t, text: str) -> tuple[bool | None, str]:
+        """Right, wrong, or None if the judge couldn't say. Then, for the log, who marked it and which requirements failed."""
+        if not t.passes_checks(text):
+            return False, ":by:checks"
+        said = self._verdict(judge, t, text)
+        return None if said is None else not said, \
+            f":by:{judge.id}" + (f":missed:{'+'.join(map(str, said))}" if said else "")
 
     def balances(self) -> None:
         if self._claim("balances", int(self.gw.wall() // EVERY), HOUR):
@@ -289,9 +314,14 @@ class Brain:
             return
         today = day_of(self.gw.wall())
         apps, skipped = parse_app_keys(os.getenv("AJ_LLM_GATEWAY_KEYS"))
-        for key, text in messages(overview(self.gw, apps=list(apps), skipped=skipped), today):
-            if key in self._unsent or self._claim("alert", key, 32 * DAY):
+        hello = credit.hello(self.gw, self.settings.alert_url)
+        for key, text in [hello, *messages(overview(self.gw, apps=list(apps), skipped=skipped), today), *credit.notices(self.gw)]:
+            if key in self._unsent or self._claim("alert", key, KEEP_TOTALS if key == hello[0] else 32 * DAY):
                 (self._unsent.discard if self._send(text) else self._unsent.add)(key)
+
+        for w in credit.due(self.gw, self.settings.low_credit):
+            if self._claim("credit", f"{w.key}:{w.level}:{int(self.gw.wall() // EVERY)}", HOUR) and self._send(w.text):
+                credit.sent(self.gw, w)
 
     def _send(self, text: str) -> bool:
         for _ in range(2):
@@ -315,6 +345,8 @@ def messages(o: dict, today: str) -> list[tuple[str, str]]:
     say = {"storage_down": "the history store can't be reached. Calls still work, but figures may be missing.",
            "provider_quota": "{provider} is out of credit. Its models are skipped until it is topped up.",
            "provider_auth": "{provider} refused our key. Its models are skipped until the key is fixed.",
+           "daily_spend": "{app} has spent ${spend:,.2f} today, past the ${cap:,.0f} a day you asked to be told about. "
+                          "Calls are still being answered.",
            "errors": "{app} has more errors than usual today ({share:.1%} of calls)."}
     for n in o["attention"]:
         if n["kind"] in say:

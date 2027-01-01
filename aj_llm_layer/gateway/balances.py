@@ -6,6 +6,7 @@ things, so each figure is known, or says why it isn't: never a guess, and never 
 
 | Company    | Balance                    | Limit                      | Spend                     | Checked in its docs, 30 Dec 2026 |
 | OpenRouter | OPENROUTER_MANAGEMENT_KEY  | our key                    | our key                   | /credits, /key                   |
+| its second | OPENROUTER_MANAGEMENT_KEY_2 | our second key           | our second key            | the same                         |
 | OpenAI     | not shared                 | OPENAI_ADMIN_KEY           | OPENAI_ADMIN_KEY          | /organization/costs, spend_limit |
 | Anthropic  | not shared                 | not shared                 | ANTHROPIC_ADMIN_KEY       | /organizations/analytics/cost    |
 | DeepSeek   | our key                    | not shared                 | not shared                | /user/balance                    |
@@ -184,6 +185,7 @@ SOURCES = (
     Source("openrouter", ("limit", "spend"), _openrouter_key),
     Source("openrouter", ("limit", "spend"), _openrouter_key, second=True),
     Source("openrouter", ("balance",), _openrouter_credits, "OPENROUTER_MANAGEMENT_KEY"),
+    Source("openrouter", ("balance",), _openrouter_credits, "OPENROUTER_MANAGEMENT_KEY_2", second=True),
     Source("openai", ("spend",), _openai_costs, "OPENAI_ADMIN_KEY"),
     Source("openai", ("limit",), _openai_limit, "OPENAI_ADMIN_KEY"),
     Source("anthropic", ("spend",), _anthropic_costs, "ANTHROPIC_ADMIN_KEY",
@@ -228,6 +230,22 @@ def refresh(gateway, client: httpx.Client) -> None:
     gateway.usage.store.apply([], [
         Put("balances:now", f"{_row(s)}:{name}", json.dumps({**kept.get(f"{_row(s)}:{name}", {}), **figure} if figure["error"] else figure), KEEP)
         for s, result in zip(due, results) for name, figure in result.items()])
+    for s, result in zip(due, results):
+        _say_limit(s, result.get("limit") or {})
+
+
+_said: dict[str, tuple] = {}
+
+
+def _say_limit(s: Source, limit: dict) -> None:
+    """Each key's spending limit in the log, at the start and when it changes, so an owner can tell which key we hold."""
+    if limit.get("error") or not limit:
+        return
+    now = (limit.get("amount"), limit.get("every") or "-", limit.get("of") or "-")
+    if _said.get(_row(s)) != now:
+        _said[_row(s)] = now
+        log.warning("key_limit company=%s account=%s limit=%s left=%s every=%s of=%s", s.company, 2 if s.second else 1,
+                    *("none" if limit.get(k) is None else f"{limit[k]:g}" for k in ("amount", "left")), now[1], now[2])
 
 
 def _row(s: Source) -> str:

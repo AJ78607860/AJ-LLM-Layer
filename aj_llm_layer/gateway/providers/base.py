@@ -20,6 +20,8 @@ class RawCompletion:
     tool_calls: tuple[ToolCall, ...] = ()
     replay: Replay | None = None
     cost_usd: float | None = None   # what the provider says it charged, where it says so
+    account: int = 0                # which of our two accounts there answered: 1 or 2. 0 when we have only one
+    refused: tuple[tuple[int, str], ...] = ()   # accounts that turned the call down first, and why
 
 
 @dataclass(frozen=True)
@@ -27,6 +29,7 @@ class Delta:
     """A streamed piece: kind "text" (with text) or "thinking" (the model is reasoning; no content)."""
     kind: str
     text: str = ""
+    part: str = ""     # which message of the answer it belongs to, for an answer that has several
 
 
 StreamItem = Union[Delta, ToolCall, RawCompletion]   # deltas and tool calls in order, then one RawCompletion

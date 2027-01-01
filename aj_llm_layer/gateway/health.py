@@ -17,7 +17,8 @@ Two layers of protection:
 State is shared across workers and replicas when `AJ_LLM_STATE_REDIS_URL` is set,
 otherwise kept in memory. If Redis is unreachable the gateway keeps working on
 in-memory state; health tracking must never be the thing that stops a reply. Nor may it slow one down: the live
-service (`build_store`) reads what it remembers and lets a background thread talk to Redis.
+service (`build_store`) reads what it remembers and lets a background thread talk to Redis. Writes Redis couldn't take
+are kept, in order, and written once it is back, unless the service itself restarts first.
 """
 from __future__ import annotations
 
@@ -26,6 +27,7 @@ import logging
 import queue
 import threading
 import time
+from collections import deque
 from dataclasses import dataclass
 from typing import Callable, NamedTuple, Protocol
 
@@ -41,6 +43,8 @@ STRUGGLING = frozenset({ErrorKind.TIMEOUT, ErrorKind.UNAVAILABLE, ErrorKind.NOT_
 FAILURES_IN_A_ROW = 3
 REMEMBER = 5.0            # seconds a value read from Redis is used before it is read again
 MAX_WAITING = 10_000      # writes waiting for a Redis that has stopped answering; more are dropped
+MOST_HELD = 30_000        # writes kept while Redis is away, about two thousand calls'; more are dropped
+TRY_AGAIN = 2.0           # seconds between tries to reach a Redis that is away
 LONGEST_FLUSH = 1.0       # seconds a reader waits for writes still on their way to Redis
 MOST_VALUES = 50_000      # single values (call records) held in memory; the oldest go first
 
@@ -188,11 +192,23 @@ class MemoryStore:
         with self._lock:
             return [{f: str(v) for f, v in self._rows.get(k, {}).items()} for k in keys]
 
+    def forget_rows(self):
+        with self._lock:
+            self._rows.clear()
+            self._expires.clear()
+
     def describe(self):
         return {"kind": "memory", "ok": True}
 
     def later(self, job):
         job()
+
+
+def _away(exc: Exception) -> bool:
+    """Redis can't take writes just now, so the same one is worth trying later. Anything else would fail again. Told by
+    name, because redis is only imported when it is used."""
+    return isinstance(exc, OSError) or type(exc).__name__ in {
+        "ConnectionError", "TimeoutError", "BusyLoadingError", "ReadOnlyError", "OutOfMemoryError", "MasterDownError"}
 
 
 class RedisStore:
@@ -213,20 +229,67 @@ class RedisStore:
         self._memo: dict[str, tuple[object, float]] = {}
         self._memo_lock = threading.Lock()
         self._jobs: queue.Queue = queue.Queue(maxsize=MAX_WAITING)
+        self._batch: dict[str, tuple[Callable, Callable]] | None = None    # values to read again together
         self._worker = None
+        self._held: deque[Callable[[], object]] = deque()     # used by the background thread only
+        self._try_at = 0.0
+        self._dropped = 0
         if remember:
             self._worker = threading.Thread(target=self._work, name="aj-llm-store", daemon=True)
             self._worker.start()
 
     def _work(self):
         while True:
-            job = self._jobs.get()
             try:
+                job = self._jobs.get(timeout=TRY_AGAIN if self._held else None)
+            except queue.Empty:
+                self._catch_up()
+                continue
+            try:
+                self._catch_up()
                 job()
             except Exception as exc:  # noqa: BLE001 - one bad job must not stop the rest
                 log.warning("health_store_job_failed error=%s", type(exc).__name__)
             finally:
                 self._jobs.task_done()
+
+    def _send(self, op, fallback) -> None:
+        """One write, on the background thread. If Redis is away it waits its turn behind those already kept."""
+        if not self._held:
+            try:
+                op()
+                return
+            except Exception as exc:  # noqa: BLE001 - an outage must not stop replies
+                log.warning("health_store_unavailable error=%s", type(exc).__name__)
+                if not _away(exc):
+                    fallback()
+                    return
+                self._try_at = time.monotonic() + TRY_AGAIN
+        fallback()
+        if len(self._held) < MOST_HELD:
+            self._held.append(op)
+        else:
+            self._dropped += 1
+
+    def _catch_up(self) -> None:
+        """Write what was kept while Redis was away, oldest first, stopping as soon as it is away again."""
+        if not self._held or time.monotonic() < self._try_at:
+            return
+        done = 0
+        while self._held:
+            try:
+                self._held[0]()
+            except Exception as exc:  # noqa: BLE001
+                if _away(exc):
+                    self._try_at = time.monotonic() + TRY_AGAIN
+                    break
+                log.warning("health_store_write_refused error=%s", type(exc).__name__)
+            self._held.popleft()
+            done += 1
+        if not self._held:
+            self._local.forget_rows()         # Redis has them now, so another outage must not show them twice
+            log.warning("health_store_back written=%d dropped=%d", done, self._dropped)
+            self._dropped = 0
 
     def flush(self) -> None:
         """Wait until everything written so far has reached Redis, but never longer than LONGEST_FLUSH: a Redis that
@@ -258,38 +321,64 @@ class RedisStore:
         if not self._remember:
             self._safe(op, fallback)
             return
-        try:
-            self._jobs.put_nowait(lambda: self._safe(op, fallback))
-        except queue.Full:
-            log.warning("health_store_write_dropped")
+        with self._memo_lock:
+            self._batch = None      # what is read again from now on must be read after this write
+            try:
+                self._jobs.put_nowait(lambda: self._send(op, fallback))
+            except queue.Full:
+                log.warning("health_store_write_dropped")
 
-    def _read(self, key, op, fallback):
-        """A value routing needs on every call: from memory, read again in the background once it is old."""
+    def _read(self, key, ask, parse, fallback):
+        """A value routing needs on every call: from memory, read again in the background once it is old. `ask` sends
+        the command to a client or a pipeline, and `parse` reads what Redis answered."""
         if not self._remember:
-            return self._safe(op, fallback)
+            return self._safe(lambda: parse(ask(self._r)), fallback)
         now = time.monotonic()
         with self._memo_lock:
             known = self._memo.get(key)
             if known and now - known[1] >= self._remember:
                 self._memo[key] = (known[0], now)       # one reload at a time
-        if known is None:
-            return self._reload(key, op, fallback)
-        if now - known[1] >= self._remember:
-            try:
-                self._jobs.put_nowait(lambda: self._reload(key, op, fallback))
-            except queue.Full:
-                pass
-        return known[0]
-
-    def _reload(self, key, op, fallback):
-        def last_known():
-            with self._memo_lock:       # this process's own counts alone would forget the history and the month's spend
-                known = self._memo.get(key)
-            return known[0] if known else fallback()
-        value = self._safe(op, last_known)
+                self._read_again(key, ask, parse)
+        if known is not None:
+            return known[0]
+        value = self._safe(lambda: parse(ask(self._r)), fallback) if not self._held else fallback()
         with self._memo_lock:
             self._memo[key] = (value, time.monotonic())
         return value
+
+    def _read_again(self, key, ask, parse):
+        """Add to the batch waiting its turn, with the memo lock held. The dashboard looks at every model for every kind
+        of question: one trip to Redis for all of them, not hundreds that everything else has to queue behind."""
+        if self._batch is None:
+            batch: dict[str, tuple[Callable, Callable]] = {}
+            try:
+                self._jobs.put_nowait(lambda: self._reload(batch))
+            except queue.Full:
+                return
+            self._batch = batch
+        self._batch[key] = (ask, parse)
+
+    def _reload(self, batch):
+        with self._memo_lock:
+            if self._batch is batch:
+                self._batch = None
+        if self._held:              # Redis doesn't know the latest yet: what is remembered here does
+            return
+
+        def op():
+            pipe = self._r.pipeline(transaction=False)
+            for ask, _ in batch.values():
+                ask(pipe)
+            return pipe.execute(raise_on_error=False)
+        # On a failure what is known stays: this process's own counts alone would forget the history and the month's spend
+        for (key, (_, parse)), raw in zip(batch.items(), self._safe(op, list)):
+            if isinstance(raw, Exception):
+                log.warning("health_store_unavailable error=%s", type(raw).__name__)
+                continue
+            value = self._safe(lambda: (parse(raw),), lambda: None)
+            if value:
+                with self._memo_lock:
+                    self._memo[key] = (value[0], time.monotonic())
 
     def _update(self, key, change):
         """Apply this process's own write to what it remembers."""
@@ -306,13 +395,13 @@ class RedisStore:
             return fallback()
 
     def get_bench(self, provider):
-        def op():
-            raw = self._r.get(self._p + "bench:" + provider)
+        def parse(raw):
             if not raw:
                 return None
             d = json.loads(raw)
             return Bench(ErrorKind(d["kind"]), float(d["until"]), int(d["strikes"]), float(d["since"]))
-        return self._read("bench:" + provider, op, lambda: self._local.get_bench(provider))
+        return self._read("bench:" + provider, lambda r: r.get(self._p + "bench:" + provider), parse,
+                          lambda: self._local.get_bench(provider))
 
     def set_bench(self, provider, bench):
         self._local.set_bench(provider, bench)
@@ -332,9 +421,10 @@ class RedisStore:
         key = f"{self._p}spend:{provider}:{month}"
 
         def op():
-            total = float(self._r.incrbyfloat(key, usd))
-            self._r.expire(key, 40 * 86400)
-            return total
+            pipe = self._r.pipeline(transaction=True)
+            pipe.incrbyfloat(key, usd)
+            pipe.expire(key, 40 * 86400)
+            return float(pipe.execute()[0])
         local = self._local.add_spend(provider, month, usd)
         if not self._remember:
             return self._safe(op, lambda: local)
@@ -344,10 +434,9 @@ class RedisStore:
         return total
 
     def get_spend(self, provider, month):
-        def op():
-            raw = self._r.get(f"{self._p}spend:{provider}:{month}")
-            return float(raw) if raw else 0.0
-        return self._read(f"spend:{provider}:{month}", op, lambda: self._local.get_spend(provider, month))
+        key = f"spend:{provider}:{month}"
+        return self._read(key, lambda r: r.get(self._p + key), lambda raw: float(raw) if raw else 0.0,
+                          lambda: self._local.get_spend(provider, month))
 
     # Evidence keys live for 180 days of inactivity.
     _EVIDENCE_TTL = 180 * 86400
@@ -356,30 +445,33 @@ class RedisStore:
         self._local.hincr(key, field, amount)
 
         def op():
-            self._r.hincrbyfloat(self._p + key, field, amount)
-            self._r.sadd(self._p + "index", key)
-            self._r.expire(self._p + key, self._EVIDENCE_TTL)
+            pipe = self._r.pipeline(transaction=True)       # all or nothing: it may be tried again
+            pipe.hincrbyfloat(self._p + key, field, amount)
+            pipe.sadd(self._p + "index", key)
+            pipe.expire(self._p + key, self._EVIDENCE_TTL)
+            pipe.execute()
         self._update(key, lambda h: {**h, field: h.get(field, 0.0) + amount})
         self._write(op)
 
     def hgetall(self, key):
-        def op():
-            raw = self._r.hgetall(self._p + key)
+        def parse(raw):
             return {(k.decode() if isinstance(k, bytes) else k): float(v) for k, v in raw.items()}
-        return dict(self._read(key, op, lambda: self._local.hgetall(key)))
+        return dict(self._read(key, lambda r: r.hgetall(self._p + key), parse, lambda: self._local.hgetall(key)))
 
     def push_capped(self, key, value, cap):
         self._local.push_capped(key, value, cap)
 
         def op():
-            self._r.lpush(self._p + key, value)
-            self._r.ltrim(self._p + key, 0, cap - 1)
-            self._r.expire(self._p + key, self._EVIDENCE_TTL)
+            pipe = self._r.pipeline(transaction=True)
+            pipe.lpush(self._p + key, value)
+            pipe.ltrim(self._p + key, 0, cap - 1)
+            pipe.expire(self._p + key, self._EVIDENCE_TTL)
+            pipe.execute()
         self._update(key, lambda items: [value, *items][:cap])
         self._write(op)
 
     def get_list(self, key):
-        return self._read(key, lambda: [float(v) for v in self._r.lrange(self._p + key, 0, -1)],
+        return self._read(key, lambda r: r.lrange(self._p + key, 0, -1), lambda raw: [float(v) for v in raw],
                           lambda: self._local.get_list(key))
 
     def put(self, key, value, ttl):
@@ -388,16 +480,18 @@ class RedisStore:
         self._write(lambda: self._r.set(self._p + key, value, ex=ttl))
 
     def fetch(self, key):
-        def op():
-            raw = self._r.get(self._p + key)
+        def ask(r):
+            return r.get(self._p + key)
+
+        def parse(raw):
             return raw.decode() if isinstance(raw, bytes) else raw
         if key.startswith("lastgrade:"):
-            return self._read(key, op, lambda: self._local.fetch(key))
+            return self._read(key, ask, parse, lambda: self._local.fetch(key))
         # A call id or a grade: what this process wrote is known here at once; anything else is asked of Redis.
         known = self._local.fetch(key) if self._remember else None
         if known is not None:
             return known
-        return self._safe(op, lambda: self._local.fetch(key))
+        return self._safe(lambda: parse(ask(self._r)), lambda: self._local.fetch(key))
 
     def keys(self, prefix):
         def op():
@@ -408,7 +502,7 @@ class RedisStore:
 
     def apply(self, adds, sets=()):
         def op():
-            pipe = self._r.pipeline(transaction=False)
+            pipe = self._r.pipeline(transaction=True)
             for key, amounts, ttl in adds:
                 for field, amount in amounts.items():
                     pipe.hincrbyfloat(self._p + key, field, amount)
@@ -444,7 +538,7 @@ class RedisStore:
 
     def describe(self):
         """`ok` is whether the last usage read or write reached Redis."""
-        return {"kind": "redis", "ok": self._ok}
+        return {"kind": "redis", "ok": self._ok, **({"waiting": n} if (n := len(self._held)) else {})}
 
 
 class ProviderHealth:

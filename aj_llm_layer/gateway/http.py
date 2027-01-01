@@ -17,6 +17,7 @@ import secrets
 import threading
 from contextlib import closing
 from functools import partial
+from itertools import chain
 from typing import Iterator, Literal
 
 import anyio
@@ -324,12 +325,27 @@ async def responses(request: Request, app: str = Depends(caller),
     if busy := _busy(app):
         return JSONResponse(status_code=503, headers=busy, content={"error": {
             "message": _BUSY_TEXT, "type": "server_error", "code": "upstream_unavailable"}})
+    ask = {"app": app, "data_class": (x_aj_data_class or "personal").strip().lower(), "model_pool": pool}
     try:
-        return await run_sync(partial(get_responses().respond, payload, app=app,
-                                      data_class=(x_aj_data_class or "personal").strip().lower(),
-                                      model_pool=pool), limiter=_call_slots())
+        if not (isinstance(payload, dict) and payload.get("stream")):
+            return await run_sync(partial(get_responses().respond, payload, **ask), limiter=_call_slots())
+        events = get_responses().stream(payload, **ask)
+        first = await run_sync(next, events, limiter=_call_slots())      # up to here, a failure is a plain HTTP error
+        return StreamingResponse(_in_slots(_response_events(first, events, app)), media_type="text/event-stream",
+                                 headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
     except ResponsesError as exc:
         return JSONResponse(status_code=exc.status, headers=_retry_header(exc.retry_after), content=exc.body())
+
+
+def _response_events(first: dict, events: Iterator[dict], app: str) -> Iterator[str]:
+    with closing(events):
+        try:
+            for event in chain((first,), events):
+                yield f"event: {event['type']}\ndata: {json.dumps(event)}\n\n"
+        except Exception:  # noqa: BLE001 — the stream has started: report the failure as an event, never a trace
+            log.exception("llm_responses_stream_failed app=%s", app)
+            yield ('event: error\ndata: {"type": "error", "code": "server_error", '
+                   '"message": "the Layer failed mid-stream", "param": null}\n\n')
 
 
 @router.post("/v1/feedback")

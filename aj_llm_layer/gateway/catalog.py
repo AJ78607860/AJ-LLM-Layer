@@ -16,6 +16,7 @@ from dataclasses import dataclass
 from importlib import resources
 
 TIER_RANK = {"fast": 0, "standard": 1, "smart": 2}
+STORING_COSTS = 0.25     # what Anthropic adds to the input price for text it keeps for the next call
 
 
 @dataclass(frozen=True)
@@ -44,12 +45,12 @@ class CatalogModel:
             return self.long_input, self.long_output
         return self.input, self.output
 
-    def cost(self, input_tokens: int, output_tokens: int, cached_tokens: int = 0) -> float:
+    def cost(self, input_tokens: int, output_tokens: int, cached_tokens: int = 0, stored_tokens: int = 0) -> float:
         inp, cac, out = self.input, self.cached, self.output
         if self.long_above is not None and input_tokens > self.long_above:
             inp, cac, out = self.long_input, self.long_cached, self.long_output
         fresh = max(0, input_tokens - cached_tokens)
-        return round((fresh * inp + cached_tokens * cac + output_tokens * out) / 1_000_000, 8)
+        return round(((fresh + STORING_COSTS * stored_tokens) * inp + cached_tokens * cac + output_tokens * out) / 1_000_000, 8)
 
 
 @dataclass(frozen=True)

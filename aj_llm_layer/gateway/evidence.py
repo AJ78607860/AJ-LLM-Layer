@@ -35,10 +35,20 @@ OK, FAILED, TIMED_OUT = 0.0, 1.0, 2.0    # how a try ended, in the `tries:` list
 ENOUGH_TRIES = 30    # tries after which the latest alone say how reliable a model is, not its whole history
 RECENT = 200         # with more grades than this, only the latest count: a model that gets worse is noticed
 
+# High-stakes work, where a wrong answer can cost someone their savings. The routing engine moves such work on evidence only
+# past this bar (routing/engine.py), and self-tests never count towards it. A model that does badly is held back at the
+# ordinary bar, self-tests included.
+HIGH_STAKES = frozenset({"financial_analysis"})
+HIGH_BAR = {"samples": 500, "quality": .95, "failure": .02}
+
+
+def grades_kept(family: str) -> int:
+    return HIGH_BAR["samples"] if family in HIGH_STAKES else RECENT
+
 
 # Self-tests of these kinds of work are kept under a new name, so marks given before a fault in the marking was fixed
-# no longer count. Writing: "six days" was marked wrong where the task said 6 days (31 Dec 2026).
-_MARKED_AGAIN = {"writing": "practice2"}
+# no longer count. Writing (31 Dec 2026): "six days" was marked wrong where the task said 6 days, then so were courtesies, twice.
+_MARKED_AGAIN = {"writing": "practice4"}
 
 
 def tests_name(family: str) -> str:
@@ -102,7 +112,7 @@ class EvidenceLedger:
         self.store.hincr(key, "graded", 1)
         if correct:
             self.store.hincr(key, "correct", 1)
-        self.store.push_capped(f"recent:{family}:{model}", float(correct), RECENT)
+        self.store.push_capped(f"recent:{family}:{model}", float(correct), grades_kept(family))
         self.store.put(f"lastgrade:{family}:{model}", str(int(self._clock())), 180 * 86400)
 
     def grade_call(self, call_id: str, correct: bool, *, app: str, new: bool = False) -> dict:
@@ -143,9 +153,10 @@ class EvidenceLedger:
     def _results(self, family: str, model: str, h: dict) -> tuple[int, int, int]:
         """(graded, correct, how many of those were self-tests)"""
         graded, correct = int(h.get("graded", 0)), int(h.get("correct", 0))
-        if graded > RECENT:
+        kept = grades_kept(family)
+        if graded > kept:
             recent = self.store.get_list(f"recent:{family}:{model}")
-            if len(recent) >= RECENT:
+            if len(recent) >= kept:
                 return len(recent), int(sum(recent)), 0
         if graded >= ENOUGH_REAL or not h.get(tests_name(family)):
             return graded, correct, 0

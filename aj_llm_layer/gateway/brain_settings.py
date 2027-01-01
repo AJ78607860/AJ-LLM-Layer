@@ -12,6 +12,7 @@ log = logging.getLogger("aj.llm_layer.gateway.brain")
 class BrainSettings:
     usd_per_day: float = 0.5
     alert_url: str = ""
+    low_credit: float = 10.0         # dollars left at a company that count as low
 
     @classmethod
     def from_env(cls, env: dict[str, str] | None = None) -> "BrainSettings":
@@ -27,4 +28,11 @@ class BrainSettings:
         if url and not url.startswith("https://"):
             log.warning("AJ_LLM_ALERT_URL must start with https:// : alerts are off")
             url = ""
-        return cls(usd, url)
+        try:
+            low = float(env.get("AJ_LLM_LOW_CREDIT_USD") or 10)
+        except ValueError:
+            low = -1.0
+        if not 0 < low <= 100_000:
+            log.warning("AJ_LLM_LOW_CREDIT_USD must be a sum in dollars above 0: using 10")
+            low = 10.0
+        return cls(usd, url, low)

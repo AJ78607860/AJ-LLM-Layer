@@ -35,6 +35,8 @@ class ProviderError(Exception):
     def __init__(self, kind: ErrorKind, provider: str, detail: str = "", status: int | None = None):
         self.kind = kind
         self.retry_after: float | None = None   # seconds the provider asked us to wait, where it said
+        self.account = 0                        # which of our two accounts there failed: 1 or 2. 0 when we have one
+        self.refused: tuple[tuple[int, str], ...] = ()   # accounts that turned the call down before it, and why
         self.provider = provider
         self.detail = detail
         self.status = status

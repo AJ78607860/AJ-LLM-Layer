@@ -38,13 +38,17 @@ services:
       # Most the brain may spend a day on checks and self-tests, in US dollars. 0 switches them off.
       - key: AJ_LLM_BRAIN_USD_PER_DAY
         value: "0.50"
-      # An https webhook (Slack-compatible) for budget and outage alerts. Off until set.
+      # An https webhook (Slack-compatible) for budget, low-credit and outage alerts. Off until set.
       - key: AJ_LLM_ALERT_URL
         sync: false
       - key: AJ_LLM_APP_BUDGETS
         sync: false
+      - key: AJ_LLM_DAILY_ALERTS
+        sync: false
       # Optional, for the dashboard's balances: they only read the account's figures and never take a call.
       - key: OPENROUTER_MANAGEMENT_KEY
+        sync: false
+      - key: OPENROUTER_MANAGEMENT_KEY_2
         sync: false
       - key: OPENAI_ADMIN_KEY
         sync: false

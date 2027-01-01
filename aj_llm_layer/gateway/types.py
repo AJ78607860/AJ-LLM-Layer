@@ -173,6 +173,8 @@ class Usage(_Strict):
     # How many of the input tokens the company had kept from earlier calls and bills at its lower price. Left out of
     # what apps receive, because an app holding an older copy of this class refuses fields it doesn't know.
     cached_tokens: int = Field(default=0, exclude=True)
+    # Anthropic only: input tokens it stored for the next call, billed at a quarter more. Left out for the same reason.
+    stored_tokens: int = Field(default=0, exclude=True)
 
 
 class Attempt(_Strict):
@@ -182,6 +184,10 @@ class Attempt(_Strict):
     model: str
     outcome: str  # "ok" or an ErrorKind value, or "skipped:<reason>"
     latency_ms: int = 0
+    # Where we hold two accounts at a company: which one this was (1 or 2), and any that turned the call down first, with
+    # why. For the owner's call log; left out of what apps receive, because an older copy of this class refuses new fields.
+    account: int = Field(default=0, exclude=True)
+    refused: tuple[tuple[int, str], ...] = Field(default=(), exclude=True)
 
 
 class CompletionResult(_Strict):

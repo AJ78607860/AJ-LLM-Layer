@@ -5,10 +5,11 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 TAXONOMY_VERSION = 'aj.tasks.v1'
 FAMILIES = {
     'conversation': {'text'}, 'reasoning': {'reasoning'}, 'research': {'research'},
-    'coding': {'code'}, 'mathematics': {'math', 'reasoning'},
+    'coding': {'code'}, 'code_review': {'code', 'reasoning'}, 'mathematics': {'math', 'reasoning'},
     'writing': {'text'}, 'extraction': {'structured'}, 'translation': {'translation'},
     'structured_data': {'structured'}, 'planning': {'reasoning'},
     'tool_planning': {'tools'}, 'financial_analysis': {'reasoning', 'finance'},
+    'accounting': {'math', 'reasoning'},
     'travel_planning': {'planning'}, 'document_understanding': {'documents'},
     'image_understanding': {'vision'}, 'multimodal': {'multimodal'},
 }

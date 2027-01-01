@@ -47,14 +47,14 @@ ROUTED = {"AJ_LLM_SELECTION": "routed"}
 
 def test_an_answer_is_counted_for_its_app_model_and_family():
     gw, _, _ = gateway(env=ROUTED)
-    out = gw.complete(ask(), app="calibre")
-    row = today(gw)["calibre", out.provider, out.model]
+    out = gw.complete(ask(), app="ledgers_lab")
+    row = today(gw)["ledgers_lab", out.provider, out.model]
     assert (row["calls"], row["in"], row["out"]) == (1, 1000, 500)
     assert row["cost"] == pytest.approx(out.cost_usd) and "failed" not in row and "fallback" not in row
-    month = gw.usage.months(["2026-12"])["2026-12"]["calibre", out.provider, out.model, "writing"]
+    month = gw.usage.months(["2026-12"])["2026-12"]["ledgers_lab", out.provider, out.model, "writing"]
     assert month["calls"] == 1 and month["tier:standard"] == 1 and month["sel:untested"] == 1
-    assert gw.usage.detail([TODAY])["calibre", "family"] == {"writing": 1}
-    assert gw.usage.latest()["last"] == {"calibre": int(T0)}
+    assert gw.usage.detail([TODAY])["ledgers_lab", "family"] == {"writing": 1}
+    assert gw.usage.latest()["last"] == {"ledgers_lab": int(T0)}
 
 
 def test_two_apps_are_kept_apart():
@@ -185,7 +185,7 @@ def test_no_prompt_answer_or_free_text_is_ever_stored():
     kept = json.dumps([store._rows, store._values, store._hashes], default=str)
     assert "from openai" not in kept and "from anthropic" not in kept   # what the fakes answer
     assert SECRET not in kept
-    assert set(gw.usage.calls()[0]) == {"id", "app", "family", "tier", "personal", "selection", "first_pick", "provider",
+    assert set(gw.usage.calls()[0]) - {"tries"} == {"id", "app", "family", "tier", "personal", "selection", "first_pick", "provider",
                                         "model", "ok", "fallback", "error", "latency_ms", "correct", "at", "tokens_in",
                                         "tokens_out", "cost_usd", "own_ms", "tools_sent", "tools_used", "purpose"}
     assert gw.usage.calls()[0]["purpose"] == "secret_purpose"     # a label of a-z, 0-9 and _, for the owner's call log

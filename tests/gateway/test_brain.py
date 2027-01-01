@@ -145,7 +145,7 @@ def test_the_brain_teaches_itself_and_routing_follows():
         first = gw.selector.shortlist(ask(tier=tier, task_family="mathematics"))[0]
         assert (first[0].provider, first[0].selection) == ("openai", "proven")
         assert all(c.selection != "proven" for c in first if c.provider == "anthropic")
-    assert gw.ledger.models("financial_analysis") == [] and gw.ledger.models("conversation") == []
+    assert gw.ledger.models("conversation") == []
     learned = gw.usage.latest()["learned"]
     assert {e["kind"] for e in learned} >= {"proven", "poor"} and all(e["self_tests"] >= 30 for e in learned)
 
@@ -163,7 +163,7 @@ def test_real_grades_replace_self_tests():
 
 def test_work_the_platforms_really_send_is_practised_first():
     gw, pupils, brain, _ = setup(usd=100)
-    gw.complete(ask(task_family="extraction"), app="calibre")
+    gw.complete(ask(task_family="extraction"), app="ledgers_lab")
     brain.practice()
     assert gw.ledger.models("extraction") and not gw.ledger.models("mathematics")
 
@@ -259,6 +259,44 @@ def test_a_check_logs_which_companies_answered(caplog):
     assert "company_answered provider=anthropic" in caplog.text and "company_answered provider=openai" not in caplog.text
 
 
+def test_every_model_is_asked_one_word_a_week_and_one_that_fails_again_next_day(caplog):
+    gw, pupils, brain, clock = setup()
+    ours = {m.id for m in gw.catalog.models if m.provider in pupils}
+    bad, answer = "claude-opus-5-5", pupils["anthropic"].complete
+
+    def complete(request, model):
+        if model == bad:
+            raise ProviderError(ErrorKind.NOT_CONFIGURED, "anthropic", "x")
+        return answer(request, model)
+    pupils["anthropic"].complete = complete
+    with caplog.at_level("WARNING"):
+        brain.checks()
+    said = [r.getMessage() for r in caplog.records]
+    assert {m for m in ours if any(f"company_answered provider={p} model={m} " in x for x in said for p in pupils)} == ours - {bad}
+    assert sum("model_check_failed" in x and bad in x for x in said) == 1
+
+    def asked():
+        caplog.clear()
+        with caplog.at_level("WARNING"):
+            brain.checks()
+        return [r.getMessage() for r in caplog.records]
+    clock.now += 3600
+    assert len([x for x in asked() if "company_answered" in x]) == len(pupils)        # only the hourly check
+    clock.now += 86400
+    gw.ledger.store.put(f"greeted:anthropic:{bad}", "", -1)      # a store's expiry runs on real time: the day is over
+    pupils["anthropic"].complete = answer
+    assert any(bad in x and "company_answered" in x for x in asked())
+    assert gw.usage.brain_day()["cost"] < .01
+
+
+def test_the_weekly_word_may_go_to_a_host_that_private_calls_avoid():
+    gw, pupils, brain, _ = setup()
+    asked, answer = [], pupils["openai"].complete
+    pupils["openai"].complete = lambda request, model: asked.append(request) or answer(request, model)
+    brain.checks()
+    assert asked[-1].model_pool == "all" and asked[-1].data_class == "non_personal"
+
+
 def test_each_alert_is_sent_once_and_holds_no_words(monkeypatch):
     sent = []
 
@@ -269,7 +307,7 @@ def test_each_alert_is_sent_once_and_holds_no_words(monkeypatch):
     gw, pupils, brain, clock = setup(alert="https://hooks.example/x", handler=hook,
                                      env={"AJ_LLM_APP_BUDGETS": '{"calibre": 0.001}'})
     brain.alerts()
-    assert sent == []
+    assert len(sent) == 1 and "alerts are on" in sent.pop()
     gw.complete(ask(messages=(Message(role="user", content="SECRET"),)), app="calibre")
     pupils["openai"].fail = ErrorKind.QUOTA
     brain.checks()
@@ -370,10 +408,10 @@ class SlowRedis(FakeRedis):
 def test_a_call_does_not_wait_for_a_slow_store_and_nothing_is_lost(monkeypatch):
     store = RedisStore(SlowRedis(), environment="t", remember=60)
     gw, *_ = setup(store=store)
-    gw.complete(ask(), app="calibre")                           # the first call reads the evidence once
+    gw.complete(ask(), app="ledgers_lab")                           # the first call reads the evidence once
     monkeypatch.setattr(SlowRedis, "slow", .02)
     t0 = time.perf_counter()
-    gw.complete(ask(), app="calibre")
+    gw.complete(ask(), app="ledgers_lab")
     assert time.perf_counter() - t0 < .1                        # over 20 operations at 20 ms each
     monkeypatch.setattr(SlowRedis, "slow", 0.0)
     store.flush()

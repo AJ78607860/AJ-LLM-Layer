@@ -23,6 +23,7 @@ import logging
 import re
 import time
 from contextlib import closing
+from dataclasses import replace
 from typing import Iterator
 
 import httpx
@@ -92,13 +93,19 @@ def _label(value) -> str:
     return str(value) if re.fullmatch(r"[A-Za-z_]{1,40}(\.[A-Za-z_]{1,40}){0,2}|\d{1,5}", str(value)) else "other"
 
 
+def _who(refused: list[ProviderError]) -> tuple[tuple[int, str], ...]:
+    return tuple((e.account, e.kind.value) for e in refused)
+
+
 class CompatibleProvider:
     def __init__(self, name: str, spec: dict, api_key: str, *, base_url: str, client: httpx.Client | None = None,
-                 spare_key: str = "", clock=time.monotonic):
+                 spare_key: str = "", spare_first: bool = False, clock=time.monotonic):
         self.name = name
         self._spec = spec
         self._keys = [k for k in (api_key, spare_key) if k]
+        self._first = 1 if spare_first and len(self._keys) > 1 else 0
         self._rest = [0.0] * len(self._keys)        # when each account is first choice again
+        self._short: set[int] = set()               # accounts whose last refusal was over credit or a limit
         self._clock = clock
         self._base = base_url.rstrip("/")
         self._url = self._base + "/chat/completions"
@@ -110,9 +117,9 @@ class CompatibleProvider:
 
     # -- two accounts ----------------------------------------------------------------
     def _accounts(self) -> list[int]:
-        """The accounts in the order to try them: the first, unless it has just turned a call down."""
+        """The accounts in the order to try them: our first choice, unless it has just turned a call down."""
         now = self._clock()
-        return sorted(range(len(self._keys)), key=lambda i: (self._rest[i] > now, i))
+        return sorted(range(len(self._keys)), key=lambda i: (self._rest[i] > now, i != self._first))
 
     def _turned_down(self, account: int, exc: ProviderError) -> bool:
         """Whether the other account may take the call that this one refused. It then goes first for a while."""
@@ -123,7 +130,12 @@ class CompatibleProvider:
             log.warning("account_resting provider=%s account=%s reason=%s seconds=%s", self.name, account + 1,
                         exc.kind.value, seconds)
         self._rest[account] = now + seconds
+        (self._short.add if exc.kind in (ErrorKind.QUOTA, ErrorKind.TOO_COSTLY) else self._short.discard)(account)
         return True
+
+    def short_of_credit(self) -> list[int]:
+        """Accounts resting because they turned a call down over credit or a limit: 1 is the first, 2 the second."""
+        return [i + 1 for i in sorted(self._short) if self._rest[i] > self._clock()]
 
     # -- errors --------------------------------------------------------------------
     def classify(self, status: int, payload: dict) -> ProviderError:
@@ -252,31 +264,47 @@ class CompatibleProvider:
                              usage=self.usage(usage), cost_usd=self._cost(usage))
 
     def complete(self, request: CompletionRequest, model: str) -> RawCompletion:
-        refused = []
+        refused: list[ProviderError] = []
         for account in self._accounts():
             try:
-                return self._complete(request, model, self._keys[account])
+                return self._named(self._complete(request, model, self._keys[account]), account, refused)
             except ProviderError as exc:
+                self._blame(exc, account, refused)
                 if not self._turned_down(account, exc):
                     raise
                 refused.append(exc)
-        raise min(refused, key=lambda exc: list(_ACCOUNT).index(exc.kind))
+        raise self._mildest(refused)
 
     def stream(self, request: CompletionRequest, model: str) -> Iterator[StreamItem]:
-        refused = []
+        refused: list[ProviderError] = []
         for account in self._accounts():
             started = False
             try:
                 with closing(self._stream(request, model, self._keys[account])) as items:
                     for item in items:
                         started = True
-                        yield item
+                        yield self._named(item, account, refused) if isinstance(item, RawCompletion) else item
                 return
             except ProviderError as exc:
+                self._blame(exc, account, refused)
                 if started or not self._turned_down(account, exc):
                     raise
                 refused.append(exc)
-        raise min(refused, key=lambda exc: list(_ACCOUNT).index(exc.kind))
+        raise self._mildest(refused)
+
+    # Which account did what, for the call log. Nothing is named where we have only one.
+    def _named(self, raw: RawCompletion, account: int, refused: list[ProviderError]) -> RawCompletion:
+        return replace(raw, account=account + 1, refused=_who(refused)) if len(self._keys) > 1 else raw
+
+    def _blame(self, exc: ProviderError, account: int, refused: list[ProviderError]) -> None:
+        if len(self._keys) > 1:
+            exc.account, exc.refused = account + 1, _who(refused)
+
+    @staticmethod
+    def _mildest(refused: list[ProviderError]) -> ProviderError:
+        exc = min(refused, key=lambda e: list(_ACCOUNT).index(e.kind))
+        exc.refused = _who([e for e in refused if e is not exc])
+        return exc
 
     def _complete(self, request: CompletionRequest, model: str, key: str) -> RawCompletion:
         payload = post_json(self._client, self.name, self._url, headers=self._headers(key),

@@ -133,8 +133,8 @@ def test_tasks_vary_and_can_be_marked(family, tier):
     assert len({t.prompt for t in tasks}) > 150
     for t in tasks:
         assert t.needs and not t.passes_checks("") and t.passes_checks(" ".join(t.facts) or "yes")
-        assert judging.verdict(t, json.dumps({"met": [True] * len(t.needs)})) is True
-        assert judging.verdict(t, json.dumps({"met": [True] * (len(t.needs) - 1) + [False]})) is False
+        assert judging.missed(t, json.dumps({"met": [True] * len(t.needs)})) == []
+        assert judging.missed(t, json.dumps({"met": [True] * (len(t.needs) - 1) + [False]})) == [len(t.needs)]
 
 
 def test_facts_count_in_any_script_and_length_is_checked():
@@ -144,7 +144,7 @@ def test_facts_count_in_any_script_and_length_is_checked():
 
 @pytest.mark.parametrize("text", ["", "yes", "[true]", '{"met": true}', '{"met": [true, true]}', '{"met": ["true"]}'])
 def test_a_verdict_that_is_not_as_asked_is_no_verdict(text):
-    assert judging.verdict(judging.Task("", ("x",)), text) is None
+    assert judging.missed(judging.Task("", ("x",)), text) is None
 
 
 def test_a_reseller_is_not_the_maker():
@@ -178,7 +178,7 @@ def school(rounds=300, usd=100, **kw):
     gw, _, brain, clock = setup(usd=usd)
     staff = {n: Judge(n, **kw.get(n, {})) for n in ("openai", "anthropic")}
     gw._providers.update(staff)
-    gw.complete(req(tier="fast", task_family="writing"), app="calibre")     # real work, so it is practised first
+    gw.complete(req(tier="fast", task_family="writing"), app="ledgers_lab")     # real work, so it is practised first
     for _ in range(rounds):
         clock.now += 300
         brain.practice()
@@ -186,7 +186,7 @@ def school(rounds=300, usd=100, **kw):
 
 
 def test_the_brain_learns_who_writes_well_and_routing_follows():
-    gw, staff, _ = school(rounds=60, anthropic={"answers": "bad"})
+    gw, staff, _ = school(rounds=90, anthropic={"answers": "bad"})
     rows = {r["model"]: r for r in gw.leaderboard("writing")["families"]["writing"]}
     assert rows["claude-haiku-5-5"]["self_tests"] >= 30 and rows["claude-haiku-5-5"]["correct"] == 0
     assert rows["gpt-6.1-terra"]["self_tests"] >= 30 and rows["gpt-6.1-terra"]["accuracy"] == 1
@@ -249,3 +249,8 @@ def test_the_log_says_who_was_tested_and_who_marked_but_not_what_was_said(caplog
     text = caplog.text
     assert "judge_examined model=" in text and "passed=True" in text and "writing/" in text and ":right:by:" in text
     assert "good " not in text and "Order" not in text
+
+
+def test_the_log_says_which_requirements_an_answer_missed(caplog):
+    school(rounds=3, anthropic={"answers": "bad"})
+    assert "writing/claude-haiku-5-5:wrong:by:" in caplog.text and ":missed:1+2+3+4" in caplog.text

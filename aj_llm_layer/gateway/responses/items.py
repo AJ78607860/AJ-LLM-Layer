@@ -51,6 +51,15 @@ class Result:
     output: str
 
 
+@dataclass(frozen=True)
+class Kept:
+    """Claude's own record of a turn that asked for tools, thinking included. It stands before the `covers` plain items
+    that say the same, and is sent in their place while that tool loop is still going on the same model."""
+    model: str
+    blocks: tuple
+    covers: int
+
+
 @dataclass
 class Conversation:
     items: list = field(default_factory=list)
@@ -68,7 +77,8 @@ class Conversation:
     def chars(self) -> int:
         """Length of everything a model has to read, however long, tool calls included."""
         return sum(sum(len(p.text) for p in i.parts if isinstance(p, Text)) if isinstance(i, Msg)
-                   else len(i.output) if isinstance(i, Result) else len(i.arguments) for i in self.items)
+                   else len(i.output) if isinstance(i, Result) else len(i.arguments) if isinstance(i, Call) else 0
+                   for i in self.items)
 
     def latest_user_text(self) -> str:
         for item in reversed(self.items):

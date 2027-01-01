@@ -43,17 +43,29 @@ app.add_middleware(ReceiverEnvelope)
 # off unless AJ_LLM_LAYER_CERTIFICATION_ENABLED=true). Never executes inference.
 from .certification.api import router as certification_router
 app.include_router(certification_router)
+import logging
 from contextlib import asynccontextmanager
 
 from .gateway import brain as _brain
 from .gateway import http as _gateway_http
 from .certification.diagnostics import log_startup as _log_certification_config
 
+
+def _show_calls() -> None:
+    """Python prints only warnings unless told otherwise, so the line for each answered call (labels and counts, no
+    content) was never seen."""
+    log = logging.getLogger("aj.llm_layer.gateway")
+    if not log.handlers:
+        log.addHandler(logging.StreamHandler())
+    log.setLevel(logging.INFO)
+
+
 _base_lifespan = app.router.lifespan_context
 
 
 @asynccontextmanager
 async def _lifespan(application):
+    _show_calls()
     # One content-free readiness line per process start (diagnostics never raise).
     _log_certification_config()
     # The brain works in its own thread, so no call waits for it. Only a live gateway has one.
