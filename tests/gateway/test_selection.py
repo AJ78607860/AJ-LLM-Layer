@@ -346,6 +346,23 @@ def test_feedback_says_who_decided(client, caplog, header, by):
     assert r.status_code == 200 and f"correct=True by={by}" in caplog.text
 
 
+@pytest.mark.parametrize("header, body, by", [(None, "check", "check"), ("check", "check", "check"), ("person", "check", "check"),
+                                              ("check", "person", "check"), (None, "person", "person")])
+def test_who_decided_can_be_said_in_the_body_and_the_weaker_word_counts(client, caplog, header, body, by):
+    c, _ = client
+    out = c.post("/v1/complete", json={"messages": [{"role": "user", "content": "hi"}],
+                                       "data_class": "non_personal"}, headers=H(KEY_A)).json()
+    sent = {"call_id": out["call_id"], "correct": True}
+    who = {**H(KEY_A), **({"X-AJ-Graded-By": header} if header else {})}
+    # a word or a field the Layer doesn't know is refused, never recorded as a person's: an app can count on that
+    for odd in ("robot", None):
+        assert c.post("/v1/feedback", json={**sent, "by": odd}, headers=who).status_code == 422
+    assert c.post("/v1/feedback", json={**sent, "graded_by": "check"}, headers=who).status_code == 422
+    with caplog.at_level("INFO"):
+        assert c.post("/v1/feedback", json={**sent, "by": body}, headers=who).status_code == 200
+    assert f"correct=True by={by}" in caplog.text
+
+
 def test_an_answer_can_still_be_graded_after_month_end(client):
     from aj_llm_layer.gateway.evidence import CALL_TTL
     assert CALL_TTL >= 31 * 86400

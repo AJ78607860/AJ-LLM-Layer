@@ -290,6 +290,7 @@ class Feedback(BaseModel):
     model_config = ConfigDict(extra="forbid")
     call_id: str = Field(pattern=r"^call_[a-f0-9]{24}$")
     correct: bool = Field(strict=True)
+    by: Literal["person", "check"] = "person"
 
 
 _responses = None
@@ -358,8 +359,10 @@ def _response_events(first: dict, events: Iterator[dict], app: str) -> Iterator[
 def feedback(body: Feedback, app: str = Depends(caller), x_aj_graded_by: str | None = Header(default=None)):
     """Grade an earlier answer (right / wrong). This is what teaches the Layer which model is best.
     `X-AJ-Graded-By: check` says a program decided, not a person. It is a header so that an app can send it to a Layer
-    that doesn't know it yet. Missing means a person; a word we don't know is taken as the weaker of the two."""
-    by = "person" if (x_aj_graded_by or "person").strip().lower() == "person" else "check"
+    that doesn't know it yet. Missing means a person; a word we don't know is taken as the weaker of the two.
+    `by` in the body says the same, for an app that must not have a check taken for a person's: a Layer that doesn't
+    know it refuses the whole request (422) instead. Where the two differ, the weaker one counts."""
+    by = "person" if (x_aj_graded_by or "person").strip().lower() == "person" and body.by != "check" else "check"
     try:
         return get_gateway().feedback(body.call_id, body.correct, app=app, by=by)
     except KeyError:

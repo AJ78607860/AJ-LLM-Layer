@@ -91,9 +91,10 @@ class LLMClient:
 
     def feedback(self, call_id: str, correct: bool, *, by: str = "person") -> dict:
         """Tell the Layer whether an answer was right; this is how it learns which model is best.
-        `by`: "person", or "check" when your own program decided."""
+        `by`: "person", or "check" when your own program decided. A check says so in the body too: a Layer too old to tell the two
+        apart then refuses it, instead of counting it as a person's."""
         response = self._client.post(f"{self._url}/v1/feedback", headers={**self._headers, "X-AJ-Graded-By": by},
-                                     json={"call_id": call_id, "correct": correct},
+                                     json={"call_id": call_id, "correct": correct, **({"by": by} if by != "person" else {})},
                                      timeout=self._timeout)
         response.raise_for_status()
         return response.json()
