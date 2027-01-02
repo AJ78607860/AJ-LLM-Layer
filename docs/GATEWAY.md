@@ -175,7 +175,7 @@ company and model that answered one of the brain's own test questions. Each mode
 
 - **Every call is measured automatically:** success or failure, timeouts, latency and real cost, recorded for each task family and model. Failures count over the latest 200 tries. Refusals about our own account (no credit, a bad key, too many requests) never count against a model.
 - **Correctness comes from grading.** Each reply includes a `call_id`. Send `POST /v1/feedback {"call_id": "...", "correct": true|false}` from the app's own checks, from a user's thumbs up or down, or from an evaluation run. A call can be graded once, within 35 days, and only by the app that made it. Without Redis, a busy Layer forgets calls sooner.
-- **Say who decided.** Send `X-AJ-Graded-By: check` when a program decided, and `person` (or nothing) when a person did. Both count the same, except for high-stakes work: there a program's verdict can only hold a model back.
+- **Say who decided.** Send `X-AJ-Graded-By: check` when a program decided, and `person` (or nothing) when a person did. Both count the same, except for high-stakes work: there a program's verdict can only hold a model back. To be sure that no older Layer takes a check for a person's, send `"by": "check"` in the body as well: a Layer that doesn't know it answers 422 and records nothing.
 - **Objective checks grade automatically.** If an answer was asked for as JSON and isn't valid JSON, it is graded wrong. A code fence round valid JSON is fine, and `/v1/complete` removes it.
 - **`GET /v1/models?task_family=coding`** is the leaderboard. For each model it shows price, calls, graded answers, accuracy and its lower bound, failure rate, p95 latency and cost per correct answer.
 
@@ -300,7 +300,7 @@ POST /v1/complete      {"messages":[...], "system":"...", "task_family":"writing
          "fallback_used","attempts"}
   → 503 {"error":"quota","attempts":[...]}   (also 400/422/429/502/504 by failure kind)
        503 with `Retry-After: 5` when 200 calls are already being answered
-POST /v1/feedback      {"call_id","correct"}   header X-AJ-Graded-By: person (default) or check
+POST /v1/feedback      {"call_id","correct","by"?}   header X-AJ-Graded-By: person (default) or check
 GET  /v1/models        leaderboard
 GET  /v1/supermarket   every model this app may choose, with price and privacy rating
 GET  /v1/status        per provider: key present, approval, available, bench, spend
