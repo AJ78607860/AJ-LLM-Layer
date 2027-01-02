@@ -21,7 +21,8 @@ ON = {"AJ_LLM_SELECTION": "routed"}
 def review(**kw):
     """What Caliber's review script sends."""
     return ask(**{"messages": (Message(role="user", content="Review this change: " + CODE),), "task_family": "auto",
-                  "tier": "smart", "providers": ("openai",), "json_mode": True, "max_tokens": 6000, **kw})
+                  "tier": "smart", "purpose": "caliber_pr_qa",
+                  "providers": ("openai",), "json_mode": True, "max_tokens": 6000, **kw})
 
 
 class Office:
@@ -51,8 +52,9 @@ def office(good=(ASTRA,), usd=20.0, store=None, **kw):
 
 
 def rounds(gw, brain, clock, n, **kw):
-    for _ in range(n):
-        out = gw.complete(review(**kw), app="caliber_qa")
+    for i in range(n):
+        change = (Message(role="user", content=f"PR #{i}: a change at {clock.now}\n{CODE}"),)
+        out = gw.complete(review(**{"messages": change, **kw}), app="caliber_qa")
         brain.reviews()
         clock.now += 300
     return out
@@ -151,12 +153,35 @@ def test_what_cannot_be_judged_counts_for_nobody(kw):
     assert learnt(gw) == {}
 
 
-def test_a_verdict_marks_missed_bugs_and_false_alarms_wrong():
+def test_one_change_reviewed_again_and_again_counts_once_a_day():
+    gw, brain, clock, _ = office()
+    again = (Message(role="user", content="PR #7: a change\n" + CODE),)
+    rounds(gw, brain, clock, 5, messages=again)
+    assert learnt(gw)[SOL][0] == 1
+    clock.now += 86400
+    rounds(gw, brain, clock, 1, messages=again)
+    assert learnt(gw)[SOL][0] == 2
+
+
+def test_a_very_big_review_is_left_out():
+    gw, brain, clock, _ = office()
+    rounds(gw, brain, clock, 1, messages=(Message(role="user", content="x" * 130_000),))
+    assert learnt(gw) == {}
+
+
+def test_other_work_on_the_same_key_is_not_a_code_review():
+    gw, *_ = office()
+    out = gw.complete(review(purpose="cfo_answer"), app="caliber_qa")
+    assert out.task_family == "accounting" and gw.sample is None
+
+
+def test_a_verdict_scores_the_share_found_and_false_alarms():
     def said(serious, untrue=()):
         return reviews.marks(json.dumps({"serious": [{"bug": "x", "found_by": f} for f in serious], "untrue": list(untrue)}), ["A", "B"])
-    assert said([["A"], ["A", "B"]]) == {"A": True, "B": False}
-    assert said([["A", "B"]], "A") == {"A": False, "B": True}
-    assert said([]) == {"A": True, "B": True}
+    assert said([["A"], ["A", "B"]]) == {"A": 1, "B": .5}
+    assert said([["A"], ["B"]]) == {"A": .5, "B": .5}                    # missing one of several is not missing them all
+    assert said([["A", "B"]], "A") == {"A": .5, "B": 1}
+    assert said([], "A") == {"A": 0, "B": 1}
 
 
 def test_a_review_of_code_about_money_is_still_a_code_review():

@@ -70,6 +70,7 @@ class Brain:
         self._priced = ""                                        # the day this process last read prices
         self._price_again = 0.0                                  # after a failed read, when to try again
         self._unsent: set[str] = set()                           # alerts that couldn't be delivered yet
+        self._compared: dict[str, float] = {}                    # changes compared in the last day, in memory only
         gateway.sampling = self.settings.usd_per_day > 0
         self._leave: dict[tuple[str, str], float] = {}           # (family, model) not to ask again before then
 
@@ -293,7 +294,11 @@ class Brain:
         family, allowed = request.task_family, gw.selector.allowed(request)
         first = next((m for m in allowed if m.id == result.model and m.provider == result.provider), None)
         known = {m.id: self._tested(family, m.id) for m in allowed}
-        size = estimated_input_tokens(request)
+        size, change = estimated_input_tokens(request), reviews.about(request)
+        now = gw.wall()
+        self._compared = {c: at for c, at in self._compared.items() if now - at < DAY}
+        if size > reviews.MOST_INPUT or change in self._compared:      # one change reviewed all night must not decide
+            return
         rivals = sorted((m for m in allowed if m is not first), key=lambda m: (min(known[m.id][0], TESTS), m.cost(size, 2000), m.id))[:RIVALS]
         judges = [m for m in allowed if m.tier == "smart"]
         if first is None or not rivals or not judges or not any(known[m.id][1] for m in (first, *rivals)):
@@ -329,10 +334,11 @@ class Brain:
             log.warning("verdict_unreadable model=%s finish=%s out_tokens=%d", judge.id, raw.finish_reason, raw.usage.output_tokens)
             return
         marked = {i: right[a] for a, i in who.items()}
+        self._compared[change] = now
         for i, (_, ms, cost) in said.items():
-            gw.ledger.practised(family, i, marked.get(i, False), latency_ms=ms, cost_usd=cost)
+            gw.ledger.practised(family, i, marked.get(i, 0.0), latency_ms=ms, cost_usd=cost)
         log.warning("reviews_compared family=%s by=%s results=%s", family, judge.id,
-                    ",".join(f"{i}:{'right' if marked.get(i) else 'wrong'}" for i in said))
+                    ",".join(f"{i}:{marked.get(i, 0.0):.2f}" for i in said))
         gw.learn(family)
 
     # -- judging -------------------------------------------------------------------------

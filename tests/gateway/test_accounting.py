@@ -93,13 +93,13 @@ def test_bookkeeping_with_investment_questions_in_it_stays_high_stakes():
 @pytest.mark.parametrize("app,sent,filed", [
     ("calibre", "extraction", "accounting"), ("Caliber", "writing", "accounting"), ("calibre", "auto", "accounting"),
     ("calibre", "financial_analysis", "financial_analysis"),                       # high-stakes work stays restricted
-    ("caliber_qa", "coding", "code_review"), ("aj_assistant", "extraction", "extraction")])
+    ("caliber_qa", "coding", "accounting"), ("aj_assistant", "extraction", "extraction")])
 def test_everything_from_caliber_counts_as_accounting(app, sent, filed):
     gw, *_ = setup()
     request = ask(task_family=sent, tier="fast")
     settled, how = gw.resolve(request, app)
     assert (settled.task_family, settled.tier, settled.messages) == (filed, "fast", request.messages)
-    assert (how["family_source"] == "app_rule") == (filed in ("accounting", "code_review"))
+    assert (how["family_source"] == "app_rule") == (filed == "accounting")
     assert gw.complete(request, app=app).task_family == filed
     assert gw.ledger.models(filed)                             # and that is where its results are kept
 

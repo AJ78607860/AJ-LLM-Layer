@@ -36,7 +36,7 @@ import httpx
 
 from .app_limits import TRIES, AppLimits, cost_of
 from .catalog import Catalog, load_catalog
-from .config import APP_FAMILIES, CORE_PROVIDERS, NOT_OPEN, ONLY_WHEN_NAMED, GatewayConfig, ProviderConfig, load_config
+from .config import APP_FAMILIES, CORE_PROVIDERS, NOT_OPEN, ONLY_WHEN_NAMED, PURPOSE_FAMILIES, GatewayConfig, ProviderConfig, load_config
 from .errors import FALLBACK_KINDS, MODEL_FAULTS, RETRY_KINDS, ErrorKind, GatewayError, ProviderError
 from .evidence import COMPARED, HIGH_STAKES, EvidenceLedger
 from .health import MemoryStore, ProviderHealth, build_store
@@ -293,7 +293,7 @@ class Gateway:
         answer: the app's own rule, narrowed to private or to open models if the call asks for that."""
         wants_open = request.wants_open
         request, understanding = resolve(request)
-        family = APP_FAMILIES.get(app.lower())
+        family = PURPOSE_FAMILIES.get((app.lower(), request.purpose)) or APP_FAMILIES.get(app.lower())
         # A review of code about money is still a code review.
         if family and request.task_family not in (family, *(() if family in COMPARED else HIGH_STAKES)):
             request = request.model_copy(update={"task_family": family})

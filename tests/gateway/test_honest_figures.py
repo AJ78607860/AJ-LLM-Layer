@@ -13,7 +13,7 @@ from .test_dashboard import fill
 from .test_two_accounts import BUSY, LOW, Company
 from .test_usage import ROUTED, TODAY, ask, gateway, today
 
-QA = dict(task_family="auto", tier="smart", providers=("openai",))
+QA = dict(task_family="auto", tier="smart", purpose="caliber_pr_qa", providers=("openai",))
 
 
 def test_a_review_is_filed_as_code_review_and_counted_as_restricted():
