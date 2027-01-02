@@ -92,7 +92,9 @@ APP_RULES = ("private", "all", "compare")
 APP_MODELS = {"quadrahelm": "compare", "quadrahelm_qa": "compare", "qa": "compare", "aj_assistant": "all"}
 # Every call from these apps counts as one kind of task, whatever label it came with (AJ, 31 Dec 2026): Caliber is an
 # accounting system. High-stakes work keeps its own label, because routing must never settle it on evidence (router.resolve).
-APP_FAMILIES = {"calibre": "accounting", "caliber": "accounting", "caliber_qa": "code_review"}
+APP_FAMILIES = {"calibre": "accounting", "caliber": "accounting", "caliber_qa": "accounting"}
+# Except calls with these purposes. Caliber's tests use the same key as its code reviews, and they are accounting work.
+PURPOSE_FAMILIES = {("caliber_qa", "caliber_pr_qa"): "code_review"}
 
 # Dollars a day an app may spend before the owner is told. It never blocks a call. AJ_LLM_DAILY_ALERTS adds to these.
 DAILY_ALERTS = {"caliber_qa": 20.0}

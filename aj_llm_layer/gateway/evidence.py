@@ -56,7 +56,8 @@ def grades_kept(family: str) -> int:
 
 # Self-tests of these kinds of work are kept under a new name, so marks given before a fault in the marking was fixed
 # no longer count. Writing (31 Dec 2026): "six days" was marked wrong where the task said 6 days, then so were courtesies, twice.
-_MARKED_AGAIN = {"writing": "practice4"}
+# Code reviews (2 Jan 2027): other work was compared as reviews, and a review that missed one bug of several scored nothing.
+_MARKED_AGAIN = {"writing": "practice4", "code_review": "practice2"}
 
 
 def tests_name(family: str) -> str:
@@ -161,9 +162,10 @@ class EvidenceLedger:
             self.store.later(lambda: self.on_grade(call_id, call, correct))
         return call
 
-    def practised(self, family: str, model: str, correct: bool, *, latency_ms: int, cost_usd: float | None,
+    def practised(self, family: str, model: str, correct: float, *, latency_ms: int, cost_usd: float | None,
                   private: bool = False) -> None:
-        """A self-test result. Kept apart from real calls, which replace it as they are graded. `private`: it was asked at a
+        """A self-test result. Kept apart from real calls, which replace it as they are graded. `correct` can be a share,
+        such as the part of the bugs a review found. `private`: it was asked at a
         host that keeps nothing, where a private app's call would go."""
         key, tests = self._key(family, model), tests_name(family)
         if private:
@@ -204,7 +206,7 @@ class EvidenceLedger:
         if graded >= ENOUGH_REAL or not h.get(tests_name(family)):
             return graded, correct, 0
         tests = self.store.get_list(f"{tests_name(family)}:{family}:{model}")
-        return graded + len(tests), correct + int(sum(tests)), len(tests)
+        return graded + len(tests), correct + round(sum(tests)), len(tests)
 
     def _reliability(self, family: str, model: str, h: dict) -> tuple[float, float]:
         """(failure rate, timeout rate) of the latest tries, so an old outage stops counting. Until there are enough real
