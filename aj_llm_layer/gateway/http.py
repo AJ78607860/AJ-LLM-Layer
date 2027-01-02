@@ -290,7 +290,7 @@ class Feedback(BaseModel):
     model_config = ConfigDict(extra="forbid")
     call_id: str = Field(pattern=r"^call_[a-f0-9]{24}$")
     correct: bool = Field(strict=True)
-    by: Literal["person", "check"] | None = None
+    by: Literal["person", "check"] = "person"
 
 
 _responses = None

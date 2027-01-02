@@ -141,3 +141,15 @@ def test_with_no_valid_entry_it_still_fails_closed(monkeypatch):
     monkeypatch.setenv("AJ_LLM_GATEWAY_ENABLED", "true")
     monkeypatch.setenv("AJ_LLM_GATEWAY_KEYS", "a:short,b:" + "x" * 10)
     assert TestClient(app).post("/v1/complete", json=BODY, headers=auth("short")).status_code == 503
+
+
+def test_the_client_says_in_the_body_that_a_check_decided_and_leaves_a_persons_as_every_version_takes_it():
+    import json
+
+    import httpx
+    from aj_llm_layer.client import LLMClient
+    sent = []
+    web = httpx.Client(transport=httpx.MockTransport(lambda r: sent.append(json.loads(r.content)) or httpx.Response(200, json={})))
+    for by in ("check", "person"):
+        LLMClient("https://layer.test", "k", client=web).feedback("call_1", True, by=by)
+    assert sent == [{"call_id": "call_1", "correct": True, "by": "check"}, {"call_id": "call_1", "correct": True}]
